@@ -1,0 +1,529 @@
+"""Installer A, offline: fake downloads, a fake model list, a temporary root and a temporary Hugging Face cache.
+Expected messages are typed here as literals (plan section 4), not imported from the installer."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from installer import __main__ as cli  # noqa: E402
+from installer import core, manifest as gen  # noqa: E402
+from kafka_sre_rag.catalogue import CATALOGUE_NAMES, manifest_for  # noqa: E402
+
+LOOP = "http://127.0.0.1:8000/v1"
+RERANK_REV = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+MODEL_REV = "696d436c404745a59f30e4939a658162b0a9e57f"
+DATASET_REV = "d" * 40
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode())
+    return path
+
+
+class Release:
+    """A tiny release: a 'remote' folder with index/, reranker/, catalogues/, model/ and a filled manifest."""
+
+    def __init__(self, tmp):
+        self.remote = Path(tmp) / "remote"
+        self.chunks = b'{"id": "a"}\n{"id": "b"}\n'
+        write(self.remote / "index/chunks.jsonl", self.chunks)
+        write(self.remote / "index/SHA256SUMS", f"{sha(self.chunks)}  chunks.jsonl\n")
+        self.rr = {"model.safetensors": b"rr-weights", "config.json": b"{}", "assets/tok.json": b"tok"}
+        for n, b in self.rr.items():
+            write(self.remote / "reranker" / n, b)
+        for n in CATALOGUE_NAMES:
+            write(self.remote / "catalogues" / (n + ".json"), '{"name": "%s"}' % n)
+        info = manifest_for(self.remote / "catalogues")
+        write(self.remote / "catalogues/CATALOGUES.json", json.dumps(info))
+        self.cat_hash = info["catalogue_hash"]
+        self.model = {"model-00001-of-00002.safetensors": b"w1", "model-00002-of-00002.safetensors": b"w2",
+                      "config.json": b"{\"m\": 1}"}
+        for n, b in self.model.items():
+            write(self.remote / "model" / n, b)
+        self.manifest = {
+            "schema": 1, "release": "v4.0.0", "config": "R", "runtime": {"tag": "v4.0.0"},
+            "index": {"repo": "owner/index", "repo_type": "dataset", "revision": DATASET_REV, "file": "chunks.jsonl",
+                      "install_to": "work/v3/chunks_s1.jsonl", "sha256": sha(self.chunks), "chunks": 2,
+                      "sha256sums": {"chunks.jsonl": sha(self.chunks)}},
+            "reranker": {"repo": "BAAI/bge-reranker-v2-m3", "revision": RERANK_REV,
+                         "files": {n: sha(b) for n, b in self.rr.items()}},
+            "catalogues": {"dir": "work/m4/catalogues", "hash": self.cat_hash, "files": info["files"]},
+            "model": {"repo": "mlx-community/gemma-4-31b-it-4bit", "revision": MODEL_REV,
+                      "omlx_model_id": "gemma-4-31b-it-4bit", "files": {n: sha(b) for n, b in self.model.items()}},
+            "launch": {"env": {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
+                       "argv": ["--backend", "openai", "--model", "gemma-4-31b-it-4bit", "--extra-body",
+                                "{\"chat_template_kwargs\": {\"enable_thinking\": false}}", "--lookup-cards"]},
+            "omlx_build": None,
+        }
+
+
+class FakeEnv(core.Env):
+    """Downloads copy from the remote folder; hardware, the model list and subprocesses are fakes."""
+
+    def __init__(self, root, rel, hf, models=("gemma-4-31b-it-4bit",), verify_rc=0, **kw):
+        super().__init__(root, hf_cache=hf, **kw)
+        self.rel, self.models, self.verify_rc = rel, list(models), verify_rc
+        self.fetched, self.commands = [], []
+        self.arch, self.mem, self.disk = ("Darwin", "arm64"), 64.0, 500.0
+
+    def machine(self):
+        return self.arch
+
+    def memory_gb(self):
+        return self.mem
+
+    def free_disk_gb(self, path):
+        return self.disk
+
+    def list_models(self):
+        return self.models
+
+    def fetch_index(self, dest, m):
+        self.fetched.append("index")
+        shutil.copytree(self.rel.remote / "index", dest, dirs_exist_ok=True)
+
+    def fetch_reranker(self, snapshot, m):
+        self.fetched.append("reranker")
+        shutil.copytree(self.rel.remote / "reranker", snapshot, dirs_exist_ok=True)
+
+    def fetch_model(self, m):
+        self.fetched.append("model")
+        shutil.copytree(self.rel.remote / "model", self.model_dir, dirs_exist_ok=True)
+
+    def fetch_catalogues(self, dest):
+        self.fetched.append("catalogues")
+        shutil.copytree(self.rel.remote / "catalogues", dest, dirs_exist_ok=True)
+
+    def run(self, cmd, cwd=None, env=None):
+        self.commands.append(cmd)
+        if "venv" in cmd:
+            (self.root / ".venv/bin").mkdir(parents=True, exist_ok=True)
+            (self.root / ".venv/bin/python").write_text("")
+        return self.verify_rc if "verify" in cmd else 0
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.rel = Release(self.tmp)
+        self.root = Path(self.tmp) / "root"
+        self.root.mkdir()
+        self.hf = Path(self.tmp) / "hf"
+        self.mpath = write(Path(self.tmp) / "manifest.json", json.dumps(self.rel.manifest))
+        p = mock.patch.dict(os.environ, {"OMLX_URL": LOOP}, clear=False)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ.pop("OMLX_API_KEY", None)
+
+    def env(self, **kw):
+        return FakeEnv(self.root, self.rel, self.hf, **kw)
+
+    def go(self, args, env=None, **kw):
+        out, err = io.StringIO(), io.StringIO()
+        env = env or self.env()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main([*args, "--manifest", str(self.mpath), "--root", str(self.root)], env=env, reexec=False, **kw)
+        return rc, out.getvalue(), err.getvalue(), env
+
+    def install(self, env=None):
+        rc, out, err, env = self.go([], env)
+        self.assertEqual(rc, 0, out + err)
+        return out, env
+
+    def snap(self):
+        return self.hf / "models--BAAI--bge-reranker-v2-m3" / "snapshots" / RERANK_REV
+
+
+class HappyPath(Base):
+    def test_install_runs_nine_steps_and_writes_installed_json(self):
+        out, env = self.install()
+        for n in range(1, 10):
+            self.assertIn(f"[{n}/9]", out)
+        self.assertEqual(sorted(env.fetched), ["catalogues", "index", "model", "reranker"])
+        self.assertEqual((self.root / "work/v3/chunks_s1.jsonl").read_bytes(), self.rel.chunks)
+        self.assertTrue((self.snap() / "assets/tok.json").is_file())
+        info = json.loads((self.root / "work/INSTALLED.json").read_text())
+        self.assertEqual(info["release"], "v4.0.0")
+        self.assertNotIn(LOOP, json.dumps(info))
+        self.assertIn([str(self.root / ".venv/bin/python"), "-m", "kafka_sre_rag", "verify"], env.commands)
+        self.assertIn([str(self.root / ".venv/bin/python"), "-m", "pip", "install", "-r", "requirements.txt"], env.commands)
+
+    def test_verify_failure_gives_error_code_2(self):
+        rc, out, err, _ = self.go([], self.env(verify_rc=1))
+        self.assertEqual(rc, 2)
+        self.assertIn("verify", err)
+
+    def test_check_passes_after_install(self):
+        self.install()
+        rc, out, err, _ = self.go(["check"])
+        self.assertEqual((rc, err), (0, ""))
+
+    def test_the_real_mirror_option_copies_and_verifies_in_place(self):
+        env = core.Env(self.root, mirror=self.rel.remote, hf_cache=self.hf)
+        env.machine, env.memory_gb, env.list_models = lambda: ("Darwin", "arm64"), lambda: 64.0, lambda: ["gemma-4-31b-it-4bit"]
+        env.run = lambda cmd, cwd=None, env=None: 0
+        rc, out, err, _ = self.go([], env)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(env.model_dir, self.rel.remote / "model")
+        self.assertFalse((self.root / "models").exists())
+
+
+class Messages(Base):
+    """Each damaged asset, from a good install: the exact text, exit code 2, via `check` and via the launcher."""
+
+    def setUp(self):
+        super().setUp()
+        self.install()
+
+    def both(self, expected, **kw):
+        rc, out, err, _ = self.go(["check"], self.env(**kw))
+        self.assertEqual((rc, err.strip()), (2, expected))
+        calls = []
+        rc, out, err, _ = self.go(["launch"], self.env(**kw), execve=lambda *a: calls.append(a))
+        self.assertEqual((rc, err.strip(), calls), (2, expected, []))     # chat never starts
+
+    def test_index_missing(self):
+        (self.root / "work/v3/chunks_s1.jsonl").unlink()
+        self.both("error: the documentation index is missing (work/v3/chunks_s1.jsonl). "
+                  "Run the installer again while online; answers need it.")
+
+    def test_index_corrupt(self):
+        p = self.root / "work/v3/chunks_s1.jsonl"
+        p.write_bytes(self.rel.chunks[:-1] + b"X")
+        self.both(f"error: the documentation index does not match this release (sha256 {sha(p.read_bytes())[:12]} "
+                  f"instead of {sha(self.rel.chunks)[:12]}). Run the installer with --repair while online.")
+
+    def test_reranker_missing(self):
+        shutil.rmtree(self.hf)
+        self.both("error: the reranker BAAI/bge-reranker-v2-m3 at revision 953dc6f6 is not in the local cache. "
+                  "Run the installer again while online.")
+
+    def test_reranker_other_revision(self):
+        snaps = self.snap().parent
+        self.snap().rename(snaps / ("a" * 40))
+        self.both("error: the reranker in the local cache is revision aaaaaaaa, not 953dc6f6 of this release. "
+                  "Run the installer with --repair while online.")
+
+    def test_reranker_file_altered_is_a_new_message(self):
+        (self.snap() / "config.json").write_bytes(b"{ }")
+        self.both("error: config.json of the reranker BAAI/bge-reranker-v2-m3 does not match revision 953dc6f6 "
+                  "(missing or sha256 differs). Run the installer with --repair while online.")
+
+    def test_catalogues_missing(self):
+        shutil.rmtree(self.root / "work/m4/catalogues")
+        self.both("error: the reference catalogues are missing (work/m4/catalogues); the lookup cards need them. "
+                  "Run the installer again while online.")
+
+    def test_catalogues_mismatch(self):
+        write(self.root / "work/m4/catalogues/kafka_config.json", "{}")
+        got = manifest_for(self.root / "work/m4/catalogues")["catalogue_hash"]
+        self.both(f"error: the reference catalogues do not match this release (hash {got[:12]} instead of "
+                  f"{self.rel.cat_hash[:12]}). Run the installer with --repair while online.")
+
+    def test_model_file_differs(self):
+        write(self.root / "models/gemma-4-31b-it-4bit/model-00002-of-00002.safetensors", b"zz")
+        self.both("error: model-00002-of-00002.safetensors of mlx-community/gemma-4-31b-it-4bit does not match "
+                  "commit 696d436c (sha256 differs). Delete it and run the installer again.")
+
+    def test_model_file_missing_is_a_new_message(self):
+        (self.root / "models/gemma-4-31b-it-4bit/config.json").unlink()
+        self.both("error: config.json of mlx-community/gemma-4-31b-it-4bit is missing (commit 696d436c). "
+                  "Run the installer again while online.")
+
+    def test_server_serves_another_model(self):
+        self.both("error: the model server at OMLX_URL serves no model named gemma-4-31b-it-4bit. "
+                  "Load it in oMLX, then try again.", models=["other-model"])
+
+    def test_nothing_is_damaged_launch_starts_chat(self):
+        calls = []
+        rc, out, err, _ = self.go(["launch"], execve=lambda *a: calls.append(a))
+        self.assertEqual((rc, len(calls)), (0, 1))
+
+
+class MessagesOnInstall(Base):
+    def test_corrupt_download_is_refused_and_leaves_no_index(self):
+        write(self.rel.remote / "index/chunks.jsonl", b"tampered\n")
+        rc, out, err, _ = self.go([])
+        self.assertEqual(rc, 2)
+        self.assertIn("the documentation index does not match this release", err)
+        self.assertFalse((self.root / "work/v3/chunks_s1.jsonl").exists())
+
+    def test_unreachable_server_stops_the_install(self):
+        env = self.env()
+        env.list_models = mock.Mock(side_effect=core.InstallError(core.msg_server_unreachable()))
+        rc, out, err, _ = self.go([], env)
+        self.assertEqual(rc, 2)
+        self.assertEqual(env.fetched, [])
+
+
+class Resume(Base):
+    def test_second_run_skips_everything(self):
+        self.install()
+        out, env = self.install(self.env())
+        self.assertEqual(env.fetched, [])
+        self.assertEqual(out.count("skipped"), 5)
+        self.assertEqual([c for c in env.commands if "pip" in c], [])
+
+    def test_interrupted_run_fetches_only_what_is_missing(self):
+        self.install()
+        shutil.rmtree(self.hf)
+        out, env = self.install(self.env())
+        self.assertEqual(env.fetched, ["reranker"])
+
+    def test_corrupt_is_not_overwritten_without_repair(self):
+        self.install()
+        p = self.root / "work/v3/chunks_s1.jsonl"
+        p.write_bytes(b"bad")
+        rc, out, err, env = self.go([])
+        self.assertEqual((rc, env.fetched), (2, []))
+        self.assertEqual(p.read_bytes(), b"bad")
+
+    def test_repair_refetches_only_what_failed(self):
+        self.install()
+        (self.root / "work/v3/chunks_s1.jsonl").write_bytes(b"bad")
+        write(self.root / "models/gemma-4-31b-it-4bit/config.json", b"nope")
+        (self.snap() / "model.safetensors").write_bytes(b"bad")
+        shutil.rmtree(self.root / "work/m4/catalogues")
+        sentinel = self.root / "models/gemma-4-31b-it-4bit/model-00001-of-00002.safetensors"
+        before = sentinel.stat().st_mtime_ns
+        rc, out, err, env = self.go(["--repair"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(sorted(env.fetched), ["catalogues", "index", "model", "reranker"])
+        self.assertEqual(sentinel.stat().st_mtime_ns, before)           # the good weight file was not touched
+        self.assertEqual((self.root / "models/gemma-4-31b-it-4bit/config.json").read_bytes(), b"{\"m\": 1}")
+
+    def test_repair_on_a_good_install_fetches_nothing(self):
+        self.install()
+        rc, out, err, env = self.go(["--repair"])
+        self.assertEqual((rc, env.fetched), (0, []))
+
+
+class Preflight(Base):
+    def test_non_loopback_url_warns_with_the_exact_text(self):
+        os.environ["OMLX_URL"] = "http://models.example.invalid:8000/v1"
+        rc, out, err, _ = self.go([])
+        self.assertEqual(rc, 0)
+        self.assertIn("warning: OMLX_URL is not on this machine; your questions and the retrieved documentation "
+                      "will leave it.", out)
+        self.assertNotIn("example.invalid", out + err)                  # the address is never printed
+
+    def test_loopback_url_does_not_warn(self):
+        for url in (LOOP, "http://localhost:8000/v1"):
+            os.environ["OMLX_URL"] = url
+            rc, out, err, _ = self.go([])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("warning", out)
+
+    def test_not_apple_silicon(self):
+        env = self.env()
+        env.arch = ("Linux", "x86_64")
+        rc, out, err, _ = self.go([], env)
+        self.assertEqual(rc, 2)
+        self.assertIn("Apple Silicon", err)
+        self.assertEqual(env.fetched, [])
+
+    def test_too_little_memory_or_disk(self):
+        for attr, val, word in (("mem", 16.0, "memory"), ("disk", 5.0, "free disk")):
+            env = self.env()
+            setattr(env, attr, val)
+            rc, out, err, _ = self.go([], env)
+            self.assertEqual(rc, 2)
+            self.assertIn(word, err)
+
+    def test_server_not_reachable_or_url_unset(self):
+        os.environ.pop("OMLX_URL")
+        real = core.Env(self.root, hf_cache=self.hf)
+        with self.assertRaises(core.InstallError) as c:
+            real.list_models()
+        self.assertEqual(str(c.exception), core.msg_server_unreachable())
+        self.assertIn("is not reachable", str(c.exception))
+
+
+class Manifest(Base):
+    def test_template_is_unfilled_and_a_real_run_refuses(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["check", "--root", str(self.root)], env=self.env(), reexec=False)   # the committed template
+        self.assertEqual(rc, 2)
+        self.assertIn("the release manifest is not filled in", err.getvalue())
+
+    def test_a_null_anywhere_refuses_not_skips(self):
+        m = json.loads(json.dumps(self.rel.manifest))
+        m["reranker"]["files"]["config.json"] = None
+        write(self.mpath, json.dumps(m))
+        rc, out, err, env = self.go([])
+        self.assertEqual((rc, env.fetched), (2, []))
+        self.assertIn("not filled in", err)
+
+    def test_omlx_build_may_stay_null(self):
+        core.load_manifest(self.mpath)
+
+    def test_dry_run_prints_the_plan_without_network_or_writes(self):
+        env = self.env()
+        env.list_models = mock.Mock(side_effect=AssertionError("network"))
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("network")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(["--dry-run", "--root", str(self.root)], env=env, reexec=False)   # the committed template
+        self.assertEqual(rc, 0)
+        for n in range(1, 10):
+            self.assertIn(f"[{n}/9]", out.getvalue())
+        self.assertIn("nothing was downloaded", out.getvalue())
+        self.assertEqual((env.fetched, env.commands, list(self.root.iterdir())), ([], [], []))
+
+    def test_install_sh_dry_run(self):
+        import subprocess
+        r = subprocess.run(["sh", str(ROOT / "install.sh"), "--dry-run"], capture_output=True, text=True,
+                           env={**os.environ, "PYTHON": sys.executable})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[9/9]", r.stdout)
+
+
+class Generator(Base):
+    def setUp(self):
+        super().setUp()
+        self.template = json.loads((ROOT / "installer/manifest_v4.0.0.json").read_text())
+        self.snapdir = Path(self.tmp) / "hfsrc" / RERANK_REV
+        shutil.copytree(self.rel.remote / "reranker", self.snapdir)
+        self.configs = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())
+        R = self.configs["R"]
+        R["index"]["sha256"] = sha(self.rel.chunks)
+        R["lookup_cards"]["catalogue_recorded_sha256"] = self.rel.cat_hash
+        self.frozen = {"index": {"sha256": sha(self.rel.chunks), "chunks": 2},
+                       "retrieval": {"reranker": {"model": "BAAI/bge-reranker-v2-m3", "revision": RERANK_REV}}}
+        R["reranker"] = dict(self.frozen["retrieval"]["reranker"])
+
+    def make(self, **over):
+        args = dict(template=self.template, configs=self.configs, frozen=self.frozen,
+                    index_dir=self.rel.remote / "index", dataset_revision=DATASET_REV,
+                    reranker_snapshot=self.snapdir, catalogues_dir=self.rel.remote / "catalogues",
+                    runtime_tag="v4.0.0")
+        args.update(over)
+        return gen.generate(**args)
+
+    def test_template_has_nulls_and_the_generator_fills_them_from_fixtures(self):
+        self.assertTrue(core.find_nulls(self.template))
+        m = self.make()
+        self.assertEqual([p for p in core.find_nulls(m) if p not in core.OPTIONAL_NULL], [])
+        R = self.configs["R"]["model"]
+        self.assertEqual(m["model"]["revision"], R["hf_repo_revision"])
+        self.assertEqual(m["model"]["files"]["model-00004-of-00004.safetensors"],
+                         R["sha256_weights"]["model-00004-of-00004.safetensors"])
+        self.assertEqual(m["model"]["files"]["config.json"], R["sha256_config_json"])
+        self.assertEqual(m["index"]["sha256"], sha(self.rel.chunks))
+        self.assertEqual(m["index"]["revision"], DATASET_REV)
+        self.assertEqual(m["reranker"]["files"], {n: sha(b) for n, b in self.rel.rr.items()})
+        self.assertEqual(m["catalogues"]["hash"], self.rel.cat_hash)
+        self.assertEqual(m["launch"]["env"], {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
+        out = json.dumps(m)
+        for p in (self.tmp, str(ROOT), os.path.expanduser("~")):
+            self.assertNotIn(p, out)                                 # no absolute path in the manifest
+
+    def test_generated_manifest_loads_in_the_installer(self):
+        path = write(Path(self.tmp) / "gen.json", json.dumps(self.make()))
+        self.assertEqual(core.load_manifest(path)["release"], "v4.0.0")
+
+    def test_cli_writes_the_file(self):
+        files = {"t": self.template, "c": self.configs, "f": self.frozen}
+        a = []
+        for k, v in files.items():
+            a.append(str(write(Path(self.tmp) / (k + ".json"), json.dumps(v))))
+        out = Path(self.tmp) / "out.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = gen.main(["--template", a[0], "--configs", a[1], "--frozen", a[2],
+                           "--index-dir", str(self.rel.remote / "index"), "--dataset-revision", DATASET_REV,
+                           "--reranker-snapshot", str(self.snapdir), "--catalogues", str(self.rel.remote / "catalogues"),
+                           "--runtime-tag", "v4.0.0", "--out", str(out)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.read_text())["runtime"]["tag"], "v4.0.0")
+
+    def test_every_disagreement_stops_the_generator(self):
+        with self.assertRaises(gen.ManifestError):
+            self.make(dataset_revision="short")
+        self.frozen["index"]["sha256"] = "0" * 64
+        with self.assertRaises(gen.ManifestError):
+            self.make()
+        self.frozen["index"]["sha256"] = sha(self.rel.chunks)
+        self.configs["R"]["lookup_cards"]["catalogue_recorded_sha256"] = "0" * 64
+        with self.assertRaises(gen.ManifestError):
+            self.make()
+
+    def test_snapshot_folder_must_be_the_frozen_revision(self):
+        other = Path(self.tmp) / "x" / ("b" * 40)
+        shutil.copytree(self.snapdir, other)
+        with self.assertRaises(gen.ManifestError):
+            self.make(reranker_snapshot=other)
+
+
+class Launcher(Base):
+    def r_command(self):
+        toks = shlex.split(json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["R"]["ask_command"])
+        i = toks.index("ask")
+        return toks[:i], toks[i + 1:]
+
+    def test_the_generator_derives_chat_flags_from_r(self):
+        _, rest = self.r_command()
+        argv, flags = gen.launch_argv(json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["R"]["ask_command"])
+        self.assertEqual(argv, rest[:-1][:rest.index("--json")] + rest[rest.index("--json") + 1:-1])
+        self.assertNotIn("--json", argv)
+        self.assertEqual(flags["extra_body"], {"chat_template_kwargs": {"enable_thinking": False}})
+
+    def test_launch_command_is_r_with_chat_and_offline_env(self):
+        self.install()
+        got = []
+        rc, out, err, env = self.go(["launch"], execve=lambda path, argv, e: got.append((path, argv, e)))
+        self.assertEqual(rc, 0)
+        path, argv, e = got[0]
+        py = str(self.root / ".venv/bin/python")
+        self.assertEqual(argv[:4], [py, "-m", "kafka_sre_rag", "chat"])
+        self.assertEqual(argv[4:], ["--backend", "openai", "--model", "gemma-4-31b-it-4bit", "--extra-body",
+                                    "{\"chat_template_kwargs\": {\"enable_thinking\": false}}", "--lookup-cards"])
+        self.assertEqual((e["HF_HUB_OFFLINE"], e["TRANSFORMERS_OFFLINE"]), ("1", "1"))
+
+    def test_chat_parser_accepts_the_argv_and_gets_r_values(self):
+        from kafka_sre_rag.__main__ import build_parser
+        self.install()
+        got = []
+        self.go(["launch"], execve=lambda path, argv, e: got.append(argv))
+        a = build_parser().parse_args(got[0][3:])
+        self.assertEqual((a.cmd, a.backend, a.model, a.lookup_cards, a.json), ("chat", "openai", "gemma-4-31b-it-4bit", True, False))
+        self.assertEqual(a.extra_body, {"chat_template_kwargs": {"enable_thinking": False}})
+        self.assertEqual((a.profile, a.mode, a.k, a.check, a.revise, a.answer_profile), ("frozen", "default", "k6", False, False, None))
+
+    def test_the_shell_launcher_sets_the_offline_variables(self):
+        text = (ROOT / "kafka-sre.sh").read_text()
+        self.assertIn("HF_HUB_OFFLINE=1", text)
+        self.assertIn("TRANSFORMERS_OFFLINE=1", text)
+        self.assertIn("-m installer launch", text)
+
+
+class NewFilesOnly(unittest.TestCase):
+    def test_no_secret_or_address_in_the_installer_files(self):
+        import re
+        for p in [*(ROOT / "installer").glob("*"), ROOT / "install.sh", ROOT / "kafka-sre.sh"]:
+            if p.is_file():
+                text = p.read_text()
+                self.assertIsNone(re.search(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", text.replace("127.0.0.1", "")), p)
+                self.assertNotIn("/Users/", text, p)
+
+
+if __name__ == "__main__":
+    unittest.main()

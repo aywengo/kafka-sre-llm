@@ -103,6 +103,25 @@ finished item is skipped.
    download time with their sizes. Bar: install time (without the downloads) under 30 min. After it, start oMLX (option
    A) and make sure it lists the model. 15 to 40 min, mostly the download (about 16 GB for the model).
 
+3b. **v4.0.0 installer acceptance (installer A, `GOAL.md` "Installs and works offline"; replaces the hand-typed
+   sequence of step 3 for the release configuration R).** On a clean macOS user account (empty home, no Hugging Face
+   cache) with oMLX installed and `OMLX_URL` set:
+   1. `git clone <the release tag>` and `cd` into it. `./install.sh --dry-run` prints the nine steps (no network).
+   2. `./install.sh`. Note the time and the bytes per step (a line per step). Expect `[1/9]` to `[9/9]`, and a
+      `warning: OMLX_URL is not on this machine ...` line only if the server is not on this machine.
+   3. Load `gemma-4-31b-it-4bit` in oMLX as documented (the folder is `models/gemma-4-31b-it-4bit`), then
+      `./install.sh check` (prints `ok:`).
+   4. Wi-Fi off as in step 4. `./kafka-sre.sh`, ask the fixed public question, one turn; then the same through
+      `.venv/bin/python -m kafka_sre_rag ask --json` with R's flags (`eval/m7/release_test/configs.json`). Pass: an
+      answer is printed; every cited chunk id is in the shipped index; a chunk known to support it is among them;
+      no outbound connection except the model endpoint (`lsof -i -n -P` during the answer).
+   5. Corrupt and missing, each from the good install, each followed by `./install.sh check` and `./kafka-sre.sh`
+      (message, exit code 2, no answer): delete `work/v3/chunks_s1.jsonl`; change one byte of it; delete the
+      reranker cache (`~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3`); delete `work/m4/catalogues`;
+      change one byte of a model weight file; unload the model from oMLX. Then `./install.sh --repair` (online)
+      must fix the repairable ones and fetch only what failed.
+   If any item fails or is not done before the go, the installer moves to v4.0.1 (MILESTONE.md W41).
+
 4. **Wi-Fi off.** Turn Wi-Fi off in the menu bar and unplug any network cable. Check that there is no route:
    `route -n get default` must fail ("not in table"). Keep it off until step 11. (The reranker and the model are
    already on disk; the environment variables `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` make any Hugging Face

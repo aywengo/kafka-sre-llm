@@ -1,0 +1,21 @@
+{
+ "schema": 1,
+ "release": "v4.0.0",
+ "config": "R",
+ "runtime": {"tag": null},
+ "index": {
+  "repo": "aywengo/kafka-sre-docs-index-v3",
+  "repo_type": "dataset",
+  "revision": null,
+  "file": "chunks.jsonl",
+  "install_to": "work/v3/chunks_s1.jsonl",
+  "sha256": null,
+  "chunks": null,
+  "sha256sums": null
+ },
+ "reranker": {"repo": null, "revision": null, "files": null},
+ "catalogues": {"dir": "work/m4/catalogues", "hash": null, "files": null},
+ "model": {"repo": null, "revision": null, "omlx_model_id": null, "files": null},
+ "launch": {"env": null, "argv": null},
+ "omlx_build": null
+}
