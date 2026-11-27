@@ -18,6 +18,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 MANIFEST_NAME = "manifest_v4.0.0.json"
 INDEX_REL = "work/v3/chunks_s1.jsonl"
+ENTRIES_REL = "work/m7/kb/entries_index.jsonl"
+ENTRIES_RECORD_REL = "kafka_sre_rag/kb_entries.json"
 CATALOGUES_REL = "work/m4/catalogues"
 INSTALLED_REL = "work/INSTALLED.json"
 MODEL_ID = "gemma-4-31b-it-4bit"
@@ -48,6 +50,26 @@ def msg_index_missing():
 def msg_index_mismatch(got, want):
     return (f"error: the documentation index does not match this release (sha256 {got[:12]} instead of {want[:12]}). "
             "Run the installer with --repair while online.")
+
+
+def msg_entries_missing():
+    return ("error: the fact entries index is missing (work/m7/kb/entries_index.jsonl); the release configuration needs it. "
+            "Run the installer again with the --mirror folder that holds it (the entries are not published yet).")
+
+
+def msg_entries_mismatch(got, want):
+    return (f"error: the fact entries index does not match this release (sha256 {got[:12]} instead of {want[:12]}). "
+            "Run the installer with --repair and the --mirror folder that holds it.")
+
+
+def msg_entries_record(got, want):
+    return (f"error: the entries record kafka_sre_rag/kb_entries.json does not match this release "
+            f"(sha256 {got[:12]} instead of {want[:12]}). Restore it from the release tag.")
+
+
+def msg_entries_unpublished():
+    return ("error: the fact entries are not published yet, so they cannot be downloaded. "
+            "Run the installer with --mirror DIR, where DIR/entries/entries_index.jsonl is the release's entries index.")
 
 
 def msg_reranker_missing(model, rev):
@@ -222,6 +244,18 @@ class Env:
         snapshot_download(m["index"]["repo"], repo_type="dataset", revision=m["index"]["revision"],
                           local_dir=str(dest))
 
+    def fetch_entries(self, dest, m):
+        """The entries index. Publishing it is not decided (W10): a mirror satisfies the source, nothing else does."""
+        src = m["entries"]["source"]
+        if not self.mirror:
+            raise InstallError(msg_entries_unpublished(), "missing")
+        f = self.mirror / src["folder"] / src["file"]
+        if not f.is_file():
+            raise InstallError(msg_entries_missing(), "missing")
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, dest)
+
     def fetch_reranker(self, snapshot, m):
         """Fill snapshots/<revision>/ of the cache the runtime reads."""
         if self.mirror:
@@ -254,6 +288,23 @@ def check_index(root, m):
     got, want = sha256_file(path), m["index"]["sha256"]
     if got != want:
         raise InstallError(msg_index_mismatch(got, want), "differs")
+
+
+def check_entries(root, m):
+    """Fails closed, as for the index: the file, its hash, and the tracked record it is checked against."""
+    e = m["entries"]
+    path = Path(root) / e["file"]
+    if not path.is_file():
+        raise InstallError(msg_entries_missing(), "missing")
+    got = sha256_file(path)
+    if got != e["sha256"]:
+        raise InstallError(msg_entries_mismatch(got, e["sha256"]), "differs")
+    rec = Path(root) / e["record"]
+    if not rec.is_file():
+        raise InstallError(msg_entries_record("0" * 12, e["record_sha256"]), "differs")
+    got = sha256_file(rec)
+    if got != e["record_sha256"]:
+        raise InstallError(msg_entries_record(got, e["record_sha256"]), "differs")
 
 
 def reranker_paths(env, m):
@@ -316,6 +367,7 @@ def check_assets(env, m):
     """The offline check of every asset, in the order of the plan. The runtime's `verify` is not enough: it
     passes with no reranker cache and no catalogues, and it exits 1 on a mismatch."""
     check_index(env.root, m)
+    check_entries(env.root, m)
     check_reranker(env, m)
     check_catalogues(env.root, m)
     check_model(env, m)
@@ -336,7 +388,8 @@ class Installer:
             f"preflight: Apple Silicon, memory >= {MIN_MEM_GB} GB, free disk >= {MIN_DISK_GB} GB, Python >= 3.10, "
             "oMLX reachable at OMLX_URL (a warning when it is not on this machine)",
             "venv: .venv and pip install -r requirements.txt",
-            f"index: {m['index']['repo']} (dataset) at {r8('index')} -> {INDEX_REL}; SHA256SUMS and the frozen.json hash checked",
+            f"index: {m['index']['repo']} (dataset) at {r8('index')} -> {INDEX_REL}; SHA256SUMS and the frozen.json hash checked; "
+            f"the fact entries index (--kb-entries) -> {ENTRIES_REL}, sha256 and record checked (from --mirror: not published yet)",
             f"reranker: {repo('reranker')} at {r8('reranker')} into the Hugging Face cache; every file checked",
             f"catalogues: fetch_sources.py, fetch_catalogue_sources.py, build_catalogues.py -> {CATALOGUES_REL}; hash checked",
             f"model: {repo('model')} at {r8('model')}; every file's sha256 checked",
@@ -354,6 +407,7 @@ class Installer:
         if self.after_venv:
             self.after_venv()
         self.index()
+        self.entries()
         self.reranker()
         self.catalogues()
         self.model()
@@ -419,6 +473,19 @@ class Installer:
         shutil.rmtree(tmp, ignore_errors=True)
         check_index(root, m)
         self.say(3, "index", "installed; SHA256SUMS and frozen.json agree")
+
+    def entries(self):
+        e, m, root = self.env, self.m, self.env.root
+        path = root / m["entries"]["file"]
+        try:
+            check_entries(root, m)
+            return self.say(3, "entries", "already installed and matching, skipped")
+        except InstallError as err:
+            if err.kind == "differs" and not self.repair:
+                raise
+        e.fetch_entries(path, m)
+        check_entries(root, m)
+        self.say(3, "entries", "installed; the hash and the tracked record agree")
 
     def reranker(self):
         e, m = self.env, self.m

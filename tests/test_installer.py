@@ -53,15 +53,23 @@ class Release:
         info = manifest_for(self.remote / "catalogues")
         write(self.remote / "catalogues/CATALOGUES.json", json.dumps(info))
         self.cat_hash = info["catalogue_hash"]
+        self.entries = b'{"id": "e1"}\n{"id": "e2"}\n{"id": "e3"}\n'
+        write(self.remote / "entries/entries_index.jsonl", self.entries)
+        self.record = json.dumps({"schema": 1, "file": "work/m7/kb/entries_index.jsonl", "sha256": sha(self.entries),
+                                  "entries": 3}).encode()
         self.model = {"model-00001-of-00002.safetensors": b"w1", "model-00002-of-00002.safetensors": b"w2",
                       "config.json": b"{\"m\": 1}"}
         for n, b in self.model.items():
             write(self.remote / "model" / n, b)
         self.manifest = {
-            "schema": 1, "release": "v4.0.0", "config": "R", "runtime": {"tag": "v4.0.0"},
+            "schema": 1, "release": "v4.0.0", "config": "RE", "runtime": {"tag": "v4.0.0"},
             "index": {"repo": "owner/index", "repo_type": "dataset", "revision": DATASET_REV, "file": "chunks.jsonl",
                       "install_to": "work/v3/chunks_s1.jsonl", "sha256": sha(self.chunks), "chunks": 2,
                       "sha256sums": {"chunks.jsonl": sha(self.chunks)}},
+            "entries": {"file": "work/m7/kb/entries_index.jsonl", "sha256": sha(self.entries), "entries": 3,
+                        "record": "kafka_sre_rag/kb_entries.json", "record_sha256": sha(self.record),
+                        "source": {"kind": "mirror", "folder": "entries", "file": "entries_index.jsonl",
+                                   "published": "not decided (W10)"}},
             "reranker": {"repo": "BAAI/bge-reranker-v2-m3", "revision": RERANK_REV,
                          "files": {n: sha(b) for n, b in self.rr.items()}},
             "catalogues": {"dir": "work/m4/catalogues", "hash": self.cat_hash, "files": info["files"]},
@@ -69,7 +77,7 @@ class Release:
                       "omlx_model_id": "gemma-4-31b-it-4bit", "files": {n: sha(b) for n, b in self.model.items()}},
             "launch": {"env": {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
                        "argv": ["--backend", "openai", "--model", "gemma-4-31b-it-4bit", "--extra-body",
-                                "{\"chat_template_kwargs\": {\"enable_thinking\": false}}", "--lookup-cards"]},
+                                "{\"chat_template_kwargs\": {\"enable_thinking\": false}}", "--lookup-cards", "--kb-entries"]},
             "omlx_build": None,
         }
 
@@ -81,6 +89,7 @@ class FakeEnv(core.Env):
         super().__init__(root, hf_cache=hf, **kw)
         self.rel, self.models, self.verify_rc = rel, list(models), verify_rc
         self.fetched, self.commands = [], []
+        self.entries_published = True         # the fake serves the entries like a mirror would
         self.arch, self.mem, self.disk = ("Darwin", "arm64"), 64.0, 500.0
 
     def machine(self):
@@ -98,6 +107,12 @@ class FakeEnv(core.Env):
     def fetch_index(self, dest, m):
         self.fetched.append("index")
         shutil.copytree(self.rel.remote / "index", dest, dirs_exist_ok=True)
+
+    def fetch_entries(self, dest, m):
+        self.fetched.append("entries")
+        if not self.mirror and not self.entries_published:
+            return super().fetch_entries(dest, m)
+        write(dest, (self.rel.remote / "entries/entries_index.jsonl").read_bytes())
 
     def fetch_reranker(self, snapshot, m):
         self.fetched.append("reranker")
@@ -127,6 +142,7 @@ class Base(unittest.TestCase):
         self.root = Path(self.tmp) / "root"
         self.root.mkdir()
         self.hf = Path(self.tmp) / "hf"
+        write(self.root / "kafka_sre_rag/kb_entries.json", self.rel.record)     # tracked in the checkout
         self.mpath = write(Path(self.tmp) / "manifest.json", json.dumps(self.rel.manifest))
         p = mock.patch.dict(os.environ, {"OMLX_URL": LOOP}, clear=False)
         p.start()
@@ -157,7 +173,7 @@ class HappyPath(Base):
         out, env = self.install()
         for n in range(1, 10):
             self.assertIn(f"[{n}/9]", out)
-        self.assertEqual(sorted(env.fetched), ["catalogues", "index", "model", "reranker"])
+        self.assertEqual(sorted(env.fetched), ["catalogues", "entries", "index", "model", "reranker"])
         self.assertEqual((self.root / "work/v3/chunks_s1.jsonl").read_bytes(), self.rel.chunks)
         self.assertTrue((self.snap() / "assets/tok.json").is_file())
         info = json.loads((self.root / "work/INSTALLED.json").read_text())
@@ -210,6 +226,26 @@ class Messages(Base):
         p.write_bytes(self.rel.chunks[:-1] + b"X")
         self.both(f"error: the documentation index does not match this release (sha256 {sha(p.read_bytes())[:12]} "
                   f"instead of {sha(self.rel.chunks)[:12]}). Run the installer with --repair while online.")
+
+    def test_entries_index_missing(self):
+        (self.root / "work/m7/kb/entries_index.jsonl").unlink()
+        self.both("error: the fact entries index is missing (work/m7/kb/entries_index.jsonl); the release configuration "
+                  "needs it. Run the installer again with the --mirror folder that holds it (the entries are not "
+                  "published yet).")
+
+    def test_entries_index_wrong_hash(self):
+        p = self.root / "work/m7/kb/entries_index.jsonl"
+        p.write_bytes(self.rel.entries[:-2] + b"X\n")
+        self.both(f"error: the fact entries index does not match this release (sha256 {sha(p.read_bytes())[:12]} "
+                  f"instead of {sha(self.rel.entries)[:12]}). Run the installer with --repair and the --mirror folder "
+                  "that holds it.")
+
+    def test_entries_record_changed(self):
+        p = self.root / "kafka_sre_rag/kb_entries.json"
+        p.write_bytes(self.rel.record + b" ")
+        self.both(f"error: the entries record kafka_sre_rag/kb_entries.json does not match this release "
+                  f"(sha256 {sha(p.read_bytes())[:12]} instead of {sha(self.rel.record)[:12]}). Restore it from the "
+                  "release tag.")
 
     def test_reranker_missing(self):
         shutil.rmtree(self.hf)
@@ -274,12 +310,56 @@ class MessagesOnInstall(Base):
         self.assertEqual(env.fetched, [])
 
 
+class Entries(Base):
+    def test_a_wrong_hash_in_the_mirror_is_refused_and_leaves_no_entries_index(self):
+        write(self.rel.remote / "entries/entries_index.jsonl", b"tampered\n")
+        rc, out, err, _ = self.go([])
+        self.assertEqual(rc, 2)
+        self.assertIn("the fact entries index does not match this release", err)
+
+    def test_the_mirror_satisfies_the_source_and_without_it_the_installer_refuses(self):
+        self.assertEqual(self.rel.manifest["entries"]["source"]["folder"], "entries")
+        env = self.env()
+        env.entries_published = False                 # no mirror, nothing published (W10)
+        rc, out, err, _ = self.go([], env)
+        self.assertEqual(rc, 2)
+        self.assertEqual(err.strip(), "error: the fact entries are not published yet, so they cannot be downloaded. "
+                         "Run the installer with --mirror DIR, where DIR/entries/entries_index.jsonl is the release's "
+                         "entries index.")
+        self.assertFalse((self.root / "work/m7/kb/entries_index.jsonl").exists())
+
+    def test_a_mirror_without_the_entries_file_refuses(self):
+        (self.rel.remote / "entries/entries_index.jsonl").unlink()
+        env = core.Env(self.root, mirror=self.rel.remote, hf_cache=self.hf)
+        env.machine, env.memory_gb, env.list_models = lambda: ("Darwin", "arm64"), lambda: 64.0, lambda: ["gemma-4-31b-it-4bit"]
+        env.run = lambda cmd, cwd=None, env=None: 0
+        rc, out, err, _ = self.go([], env)
+        self.assertEqual(rc, 2)
+        self.assertIn("the fact entries index is missing", err)
+
+    def test_repair_replaces_a_wrong_entries_index(self):
+        self.install()
+        (self.root / "work/m7/kb/entries_index.jsonl").write_bytes(b"bad")
+        rc, out, err, env = self.go([])
+        self.assertEqual((rc, env.fetched), (2, []))
+        rc, out, err, env = self.go(["--repair"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("entries", env.fetched)
+
+    def test_template_has_the_entries_section_and_a_named_source(self):
+        t = json.loads((ROOT / "installer/manifest_template.json").read_text())
+        self.assertEqual(t["config"], "RE")
+        self.assertIn("work/m7/kb/entries_index.jsonl", t["entries"]["file"])
+        self.assertEqual(t["entries"]["source"]["kind"], "mirror")
+        self.assertIsNone(t["entries"]["sha256"])
+
+
 class Resume(Base):
     def test_second_run_skips_everything(self):
         self.install()
         out, env = self.install(self.env())
         self.assertEqual(env.fetched, [])
-        self.assertEqual(out.count("skipped"), 5)
+        self.assertEqual(out.count("skipped"), 6)
         self.assertEqual([c for c in env.commands if "pip" in c], [])
 
     def test_interrupted_run_fetches_only_what_is_missing(self):
@@ -300,13 +380,14 @@ class Resume(Base):
         self.install()
         (self.root / "work/v3/chunks_s1.jsonl").write_bytes(b"bad")
         write(self.root / "models/gemma-4-31b-it-4bit/config.json", b"nope")
+        (self.root / "work/m7/kb/entries_index.jsonl").write_bytes(b"bad")
         (self.snap() / "model.safetensors").write_bytes(b"bad")
         shutil.rmtree(self.root / "work/m4/catalogues")
         sentinel = self.root / "models/gemma-4-31b-it-4bit/model-00001-of-00002.safetensors"
         before = sentinel.stat().st_mtime_ns
         rc, out, err, env = self.go(["--repair"])
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(sorted(env.fetched), ["catalogues", "index", "model", "reranker"])
+        self.assertEqual(sorted(env.fetched), ["catalogues", "entries", "index", "model", "reranker"])
         self.assertEqual(sentinel.stat().st_mtime_ns, before)           # the good weight file was not touched
         self.assertEqual((self.root / "models/gemma-4-31b-it-4bit/config.json").read_bytes(), b"{\"m\": 1}")
 
@@ -361,7 +442,8 @@ class Manifest(Base):
     def test_template_is_unfilled_and_a_real_run_refuses(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = cli.main(["check", "--root", str(self.root)], env=self.env(), reexec=False)   # the committed template
+            rc = cli.main(["check", "--manifest", str(ROOT / "installer/manifest_template.json"), "--root", str(self.root)],
+                          env=self.env(), reexec=False)
         self.assertEqual(rc, 2)
         self.assertIn("the release manifest is not filled in", err.getvalue())
 
@@ -382,12 +464,21 @@ class Manifest(Base):
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("network")):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                rc = cli.main(["--dry-run", "--root", str(self.root)], env=env, reexec=False)   # the committed template
+                rc = cli.main(["--dry-run", "--manifest", str(ROOT / "installer/manifest_template.json"),
+                               "--root", str(self.root)], env=env, reexec=False)
         self.assertEqual(rc, 0)
         for n in range(1, 10):
             self.assertIn(f"[{n}/9]", out.getvalue())
         self.assertIn("nothing was downloaded", out.getvalue())
-        self.assertEqual((env.fetched, env.commands, list(self.root.iterdir())), ([], [], []))
+        self.assertEqual((env.fetched, env.commands, [q.name for q in self.root.iterdir()]), ([], [], ["kafka_sre_rag"]))   # only the tracked record of setUp
+
+    def test_the_committed_manifest_is_filled_pins_the_entries_and_a_dataset_commit(self):
+        m = core.load_manifest()                                   # fails closed on any null
+        self.assertEqual((m["config"], m["entries"]["sha256"][:8], m["entries"]["entries"]), ("RE", "9722a8f3", 7028))
+        self.assertRegex(m["index"]["revision"], r"^[0-9a-f]{40}$")
+        self.assertNotEqual(m["index"]["revision"], "main")
+        self.assertIn("--kb-entries", m["launch"]["argv"])
+        self.assertIn("--lookup-cards", m["launch"]["argv"])
 
     def test_install_sh_dry_run(self):
         import subprocess
@@ -400,11 +491,14 @@ class Manifest(Base):
 class Generator(Base):
     def setUp(self):
         super().setUp()
-        self.template = json.loads((ROOT / "installer/manifest_v4.0.0.json").read_text())
+        self.template = json.loads((ROOT / "installer/manifest_template.json").read_text())
         self.snapdir = Path(self.tmp) / "hfsrc" / RERANK_REV
         shutil.copytree(self.rel.remote / "reranker", self.snapdir)
         self.configs = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())
-        R = self.configs["R"]
+        R = self.configs["RE"]
+        R["entries"].update(sha256=sha(self.rel.entries), entries=3, record_sha256=sha(self.rel.record))
+        self.entries_index = write(Path(self.tmp) / "ent/entries_index.jsonl", self.rel.entries)
+        self.entries_record = write(Path(self.tmp) / "ent/kb_entries.json", self.rel.record)
         R["index"]["sha256"] = sha(self.rel.chunks)
         R["lookup_cards"]["catalogue_recorded_sha256"] = self.rel.cat_hash
         self.frozen = {"index": {"sha256": sha(self.rel.chunks), "chunks": 2},
@@ -415,7 +509,7 @@ class Generator(Base):
         args = dict(template=self.template, configs=self.configs, frozen=self.frozen,
                     index_dir=self.rel.remote / "index", dataset_revision=DATASET_REV,
                     reranker_snapshot=self.snapdir, catalogues_dir=self.rel.remote / "catalogues",
-                    runtime_tag="v4.0.0")
+                    runtime_tag="v4.0.0", entries_index=self.entries_index, entries_record=self.entries_record)
         args.update(over)
         return gen.generate(**args)
 
@@ -423,7 +517,10 @@ class Generator(Base):
         self.assertTrue(core.find_nulls(self.template))
         m = self.make()
         self.assertEqual([p for p in core.find_nulls(m) if p not in core.OPTIONAL_NULL], [])
-        R = self.configs["R"]["model"]
+        R = self.configs["RE"]["model"]
+        self.assertEqual((m["config"], m["entries"]["sha256"], m["entries"]["entries"]),
+                         ("RE", sha(self.rel.entries), 3))
+        self.assertIn("--kb-entries", m["launch"]["argv"])
         self.assertEqual(m["model"]["revision"], R["hf_repo_revision"])
         self.assertEqual(m["model"]["files"]["model-00004-of-00004.safetensors"],
                          R["sha256_weights"]["model-00004-of-00004.safetensors"])
@@ -451,7 +548,8 @@ class Generator(Base):
             rc = gen.main(["--template", a[0], "--configs", a[1], "--frozen", a[2],
                            "--index-dir", str(self.rel.remote / "index"), "--dataset-revision", DATASET_REV,
                            "--reranker-snapshot", str(self.snapdir), "--catalogues", str(self.rel.remote / "catalogues"),
-                           "--runtime-tag", "v4.0.0", "--out", str(out)])
+                           "--runtime-tag", "v4.0.0", "--out", str(out),
+                           "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record)])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out.read_text())["runtime"]["tag"], "v4.0.0")
 
@@ -462,7 +560,11 @@ class Generator(Base):
         with self.assertRaises(gen.ManifestError):
             self.make()
         self.frozen["index"]["sha256"] = sha(self.rel.chunks)
-        self.configs["R"]["lookup_cards"]["catalogue_recorded_sha256"] = "0" * 64
+        self.configs["RE"]["lookup_cards"]["catalogue_recorded_sha256"] = "0" * 64
+        with self.assertRaises(gen.ManifestError):
+            self.make()
+        self.configs["RE"]["lookup_cards"]["catalogue_recorded_sha256"] = self.rel.cat_hash
+        self.entries_index.write_bytes(b"x\n")                      # entries index no longer matches record / configs
         with self.assertRaises(gen.ManifestError):
             self.make()
 
@@ -475,13 +577,14 @@ class Generator(Base):
 
 class Launcher(Base):
     def r_command(self):
-        toks = shlex.split(json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["R"]["ask_command"])
+        toks = shlex.split(json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["RE"]["ask_command"])
         i = toks.index("ask")
         return toks[:i], toks[i + 1:]
 
     def test_the_generator_derives_chat_flags_from_r(self):
         _, rest = self.r_command()
-        argv, flags = gen.launch_argv(json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["R"]["ask_command"])
+        argv, flags = gen.launch_argv(json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["RE"]["ask_command"])
+        self.assertIn("--kb-entries", argv)
         self.assertEqual(argv, rest[:-1][:rest.index("--json")] + rest[rest.index("--json") + 1:-1])
         self.assertNotIn("--json", argv)
         self.assertEqual(flags["extra_body"], {"chat_template_kwargs": {"enable_thinking": False}})
@@ -495,7 +598,7 @@ class Launcher(Base):
         py = str(self.root / ".venv/bin/python")
         self.assertEqual(argv[:4], [py, "-m", "kafka_sre_rag", "chat"])
         self.assertEqual(argv[4:], ["--backend", "openai", "--model", "gemma-4-31b-it-4bit", "--extra-body",
-                                    "{\"chat_template_kwargs\": {\"enable_thinking\": false}}", "--lookup-cards"])
+                                    "{\"chat_template_kwargs\": {\"enable_thinking\": false}}", "--lookup-cards", "--kb-entries"])
         self.assertEqual((e["HF_HUB_OFFLINE"], e["TRANSFORMERS_OFFLINE"]), ("1", "1"))
 
     def test_chat_parser_accepts_the_argv_and_gets_r_values(self):
@@ -505,6 +608,7 @@ class Launcher(Base):
         self.go(["launch"], execve=lambda path, argv, e: got.append(argv))
         a = build_parser().parse_args(got[0][3:])
         self.assertEqual((a.cmd, a.backend, a.model, a.lookup_cards, a.json), ("chat", "openai", "gemma-4-31b-it-4bit", True, False))
+        self.assertTrue(a.kb_entries)
         self.assertEqual(a.extra_body, {"chat_template_kwargs": {"enable_thinking": False}})
         self.assertEqual((a.profile, a.mode, a.k, a.check, a.revise, a.answer_profile), ("frozen", "default", "k6", False, False, None))
 

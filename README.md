@@ -182,12 +182,13 @@ What it does, for each question:
 
 `./install.sh` runs the nine steps below in one go and verifies every asset against
 `installer/manifest_v4.0.0.json` (the release manifest: model commit and file hashes, index dataset revision and
-hash, reranker revision and file hashes, catalogue hash). It needs a Mac with Apple Silicon, 32 GB or more of
+hash, the fact entries index and its record, reranker revision and file hashes, catalogue hash). It needs a Mac with Apple Silicon, 32 GB or more of
 memory, about 25 GB of free disk, and `OMLX_URL` (and `OMLX_API_KEY` if oMLX asks) in the environment; the
 network is used only during setup. `./install.sh --dry-run` prints the plan, `--repair` replaces only what failed
-its check, `--mirror DIR` takes the assets from a local folder (`index/`, `reranker/`, `catalogues/`, `model/`)
-instead of Hugging Face. Loading `gemma-4-31b-it-4bit` in oMLX stays your step. `./kafka-sre.sh` then checks every
-asset offline and opens `chat` with the flags of the measured configuration R and the offline variables set; a
+its check, `--mirror DIR` takes the assets from a local folder (`index/`, `entries/entries_index.jsonl`,
+`reranker/`, `catalogues/`, `model/`) instead of Hugging Face; the fact entries are not published yet, so only a
+mirror can supply them. Loading `gemma-4-31b-it-4bit` in oMLX stays your step. `./kafka-sre.sh` then checks every
+asset offline and opens `chat` with the flags of the release configuration RE (lookup cards and fact entries) and the offline variables set; a
 missing or corrupt asset gives a message and exit code 2 and no answer. The manual steps follow.
 
 ### Install
