@@ -270,8 +270,9 @@ class Env:
         snapshot_download(m["model"]["repo"], revision=m["model"]["revision"], local_dir=str(self.model_dir))
 
     def fetch_catalogues(self, dest):
-        """Build them from the pinned sources (network during setup only), or copy the mirror's built set."""
-        if self.mirror:
+        """Build them from the pinned sources (network during setup only), or copy the mirror's built set when
+        the mirror has one."""
+        if self.mirror and (self.mirror / "catalogues").is_dir():
             return copy_tree(self.mirror / "catalogues", dest)
         py = str(self.venv_python())
         for cmd in ([py, "scripts/fetch_sources.py", "--only", *CATALOGUE_SOURCES],

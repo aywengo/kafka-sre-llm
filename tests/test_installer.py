@@ -202,6 +202,18 @@ class HappyPath(Base):
         self.assertFalse((self.root / "models").exists())
 
 
+class MirrorWithoutCatalogues(Base):
+    def test_a_mirror_without_a_catalogues_folder_builds_them_from_the_pinned_sources(self):
+        shutil.rmtree(self.rel.remote / "catalogues")
+        env = core.Env(self.root, mirror=self.rel.remote, hf_cache=self.hf)
+        calls = []
+        env.run = lambda cmd, cwd=None, env=None: calls.append(cmd) or 0
+        env.fetch_catalogues(self.root / "work/m4/catalogues")
+        self.assertEqual([c[1] for c in calls], ["scripts/fetch_sources.py", "scripts/fetch_catalogue_sources.py",
+                                                 "scripts/build_catalogues.py"])
+        self.assertEqual(calls[0][2:], ["--only", *core.CATALOGUE_SOURCES])
+
+
 class Messages(Base):
     """Each damaged asset, from a good install: the exact text, exit code 2, via `check` and via the launcher."""
 
