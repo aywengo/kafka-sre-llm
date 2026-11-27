@@ -376,8 +376,9 @@ def check_assets(env, m):
 
 # ---- the installer
 class Installer:
-    def __init__(self, env, manifest, out=print, repair=False, after_venv=None):
-        self.env, self.m, self.out, self.repair = env, manifest, out, repair
+    def __init__(self, env, manifest, out=None, repair=False, after_venv=None):
+        self.env, self.m, self.repair = env, manifest, repair
+        self.out = out or (lambda text: print(text, flush=True))      # a line per step, at once, also into a pipe
         self.after_venv = after_venv      # the CLI re-executes under .venv/bin/python here (huggingface_hub lives there)
 
     def plan(self):
@@ -396,7 +397,7 @@ class Installer:
             f"model: {repo('model')} at {r8('model')}; every file's sha256 checked",
             f"server: the model list of oMLX must serve {MODEL_ID} (loading it in oMLX is your step)",
             f"verify: python -m kafka_sre_rag verify, then {INSTALLED_REL}",
-            "launcher: ./kafka-sre.sh (offline variables set; chat with the flags of configuration R)",
+            "launcher: ./kafka-sre.sh (offline variables set; chat with the flags of configuration RE)",
         ]
 
     def say(self, n, name, text):
