@@ -116,26 +116,70 @@ finished item is skipped.
    download time with their sizes. Bar: install time (without the downloads) under 30 min. After it, start oMLX (option
    A) and make sure it lists the model. 15 to 40 min, mostly the download (about 16 GB for the model).
 
-3b. **v4.0.0 installer acceptance (installer A, `GOAL.md` "Installs and works offline"; replaces the hand-typed
-   sequence of step 3 for the release configuration RE: lookup cards and fact entries, W43).** On a clean macOS user account (empty home, no Hugging Face
-   cache) with oMLX installed and `OMLX_URL` set:
-   1. `git clone <the release tag>` and `cd` into it. `./install.sh --dry-run` prints the nine steps (no network).
-   2. `./install.sh` (the fact entries are not published yet: add `--mirror DIR` with `DIR/entries/entries_index.jsonl`
-      next to the other assets, W10). Note the time and the bytes per step (a line per step). Expect `[1/9]` to `[9/9]`, and a
-      `warning: OMLX_URL is not on this machine ...` line only if the server is not on this machine.
-   3. Load `gemma-4-31b-it-4bit` in oMLX as documented (the folder is `models/gemma-4-31b-it-4bit`), then
-      `./install.sh check` (prints `ok:`).
-   4. Wi-Fi off as in step 4. `./kafka-sre.sh`, ask the fixed public question, one turn; then the same through
-      `.venv/bin/python -m kafka_sre_rag ask --json` with RE's flags (`eval/m7/release_test/configs.json`). Pass: an
-      answer is printed; every cited chunk id is in the shipped index; a chunk known to support it is among them;
-      no outbound connection except the model endpoint (`lsof -i -n -P` during the answer).
-   5. Corrupt and missing, each from the good install, each followed by `./install.sh check` and `./kafka-sre.sh`
-      (message, exit code 2, no answer): delete `work/v3/chunks_s1.jsonl`; change one byte of it; delete
-      `work/m7/kb/entries_index.jsonl`; change one byte of it; delete the
-      reranker cache (`~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3`); delete `work/m4/catalogues`;
-      change one byte of a model weight file; unload the model from oMLX. Then `./install.sh --repair` (online)
-      must fix the repairable ones and fetch only what failed.
-   If any item fails or is not done before the go, the installer moves to v4.0.1 (MILESTONE.md W41).
+3b. **v4.0.1 installer acceptance (installer A, `GOAL.md` "Installs and works offline"; replaces the hand-typed
+   sequence of step 3 for the release configuration RE: lookup cards and fact entries, W43).** On a new macOS user
+   account on the Mac Studio (empty home, no Hugging Face cache). Per the Owner's decision W51, this run is
+   the content of v4.0.1. Fill in the table at the end as you go.
+   - **(a) The code.** In the new account's home (not in Documents or Desktop):
+     `git clone -b release/v4.0.1 /Users/Shared/kafka-sre-llm-v4.0.1.bundle kafka-sre-llm`, then `cd kafka-sre-llm`.
+   - **(b) The keys.** `OMLX_URL` and `OMLX_API_KEY` go in the new account's environment or in
+     `~/.config/kafka-sre-llm/`, never in the repository. oMLX keeps running from the Owner's account, on loopback.
+   - **(c) The install.** `./install.sh --dry-run` (no network; prints the nine steps), then `./install.sh`. With no
+     mirror it downloads about 17 GB of model weights, about 2.1 GB of reranker, the index, the fact entries (the
+     public dataset `aywengo/kafka-sre-fact-entries-v4` at revision 45e2a57b) and the pip packages. Note each
+     step's time and bytes (the installer prints a line per step, `[1/9]` to `[9/9]`; a
+     `warning: OMLX_URL is not on this machine ...` line appears only if the server is not on this machine).
+   - **(d) The check.** Load `gemma-4-31b-it-4bit` in oMLX (the folder is `models/gemma-4-31b-it-4bit`), then
+     `./install.sh check`. Pass: it prints `ok:` and exits 0.
+   - **(e) The answer, network off.** Wi-Fi off as in step 4. Run `./kafka-sre.sh` and ask one turn, the fixed public
+     question, written out in full: `How do I check consumer lag?`. Pass criteria:
+     - an answer is printed;
+     - every cited chunk id is in the shipped index (`work/v3/chunks_s1.jsonl`);
+     - at least one of the supporting chunk ids is cited. They are the three chunks of the shipped index in the
+       prompt for this question whose text gives `kafka-consumer-groups.sh --describe --group ...` with the `LAG`
+       column: `42954a01d0559329` (runbooks, "Checking consumer position and managing consumer groups"),
+       `09cb0483fda34388` (apache-kafka, "Managing consumer groups") and `9362257a9f372398` (apache-kafka,
+       "Mirroring data between clusters & Geo-replication", which holds the "Checking consumer position" section);
+     - `lsof -i -n -P` during the answer shows no outbound connection except the model endpoint.
+   - **(f) Missing and corrupt assets.** Eight cases, each from the good install, one at a time. After each, run
+     `./install.sh check` and `./kafka-sre.sh`: each must print its message, exit with code 2 and give no answer.
+     The expected message starts with:
+
+     | # | Case | The message starts with |
+     |---|---|---|
+     | 1 | delete `work/v3/chunks_s1.jsonl` | `error: the documentation index is missing (work/v3/chunks_s1.jsonl).` |
+     | 2 | change one byte of `work/v3/chunks_s1.jsonl` | `error: the documentation index does not match this release (sha256` |
+     | 3 | delete `work/m7/kb/entries_index.jsonl` | `error: the fact entries index is missing (work/m7/kb/entries_index.jsonl);` |
+     | 4 | change one byte of `work/m7/kb/entries_index.jsonl` | `error: the fact entries index does not match this release (sha256` |
+     | 5 | delete the reranker cache `~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3` | `error: the reranker BAAI/bge-reranker-v2-m3 at revision 953dc6f6 is not in the local cache.` |
+     | 6 | delete `work/m4/catalogues` | `error: the reference catalogues are missing (work/m4/catalogues);` |
+     | 7 | change one byte of a model weight file | `error: model-0000N-of-00004.safetensors of mlx-community/gemma-4-31b-it-4bit does not match commit 696d436c (sha256 differs).` (N is the file you changed) |
+     | 8 | unload the model from oMLX | `error: the model server at OMLX_URL serves no model named gemma-4-31b-it-4bit.` |
+
+     Restore the good install between cases (case 8: load the model again).
+   - **(g) The repair.** Online: `./install.sh --repair`. It must fix the repairable cases and fetch only what failed.
+   - **(h) The acceptance template.** Fill in one row per step and per case, then send the table back.
+
+     | Step or case | Start time | End time | Bytes | Pass or fail | The message seen | Exit code | Notes |
+     |---|---|---|---|---|---|---|---|
+     | (a) clone | | | | | | | |
+     | (b) keys | | | | | | | |
+     | (c) `./install.sh --dry-run` | | | | | | | |
+     | (c) `./install.sh` | | | | | | | |
+     | (d) `./install.sh check` | | | | | | | |
+     | (e) `./kafka-sre.sh`, network off | | | | | | | |
+     | (f) 1 index deleted | | | | | | | |
+     | (f) 2 index changed | | | | | | | |
+     | (f) 3 entries deleted | | | | | | | |
+     | (f) 4 entries changed | | | | | | | |
+     | (f) 5 reranker cache deleted | | | | | | | |
+     | (f) 6 catalogues deleted | | | | | | | |
+     | (f) 7 model weight changed | | | | | | | |
+     | (f) 8 model unloaded | | | | | | | |
+     | (g) `./install.sh --repair` | | | | | | | |
+
+     **What to send back:** this table filled in, the cited chunk ids of (e), the `lsof` lines of (e), and the
+     full text of any message that does not start as listed.
 
 4. **Wi-Fi off.** Turn Wi-Fi off in the menu bar and unplug any network cable. Check that there is no route:
    `route -n get default` must fail ("not in table"). Keep it off until step 11. (The reranker and the model are
