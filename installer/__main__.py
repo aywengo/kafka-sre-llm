@@ -1,0 +1,65 @@
+"""Command line of installer A: `python3 -m installer [--dry-run] [--repair] [--mirror DIR] [check | launch]`."""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import core
+from .core import Env, InstallError, Installer
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="install.sh", description="Install and verify every asset of the release.")
+    ap.add_argument("command", nargs="?", choices=["setup", "check", "launch"], default="setup",
+                    help="setup (default): install; check: verify the installed assets offline; launch: check, then chat")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan; no network, nothing is written")
+    ap.add_argument("--repair", action="store_true", help="replace only the assets that fail their check (online)")
+    ap.add_argument("--mirror", metavar="DIR", help="take the assets from a local folder (index/, reranker/, "
+                    "catalogues/, model/) instead of Hugging Face; no download; the model is verified in place")
+    ap.add_argument("--root", default=str(core.ROOT), help="the checkout to install into (default: this one)")
+    ap.add_argument("--model-dir", help="where the model folder is (default: models/gemma-4-31b-it-4bit, "
+                    "or <mirror>/model)")
+    ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.0.0.json")
+    return ap
+
+
+def reexec_in_venv(env, argv):
+    """After step 2 the rest runs under .venv/bin/python (huggingface_hub is installed there)."""
+    py = str(env.venv_python())
+    if env.venv_python().exists() and Path(sys.prefix).resolve() != (env.root / ".venv").resolve():
+        os.execv(py, [py, "-m", "installer", *argv])
+
+
+def main(argv=None, env=None, execve=os.execve, reexec=True):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    a = build_parser().parse_args(argv)
+    env = env or Env(a.root, a.mirror, a.model_dir)
+    try:
+        if a.dry_run:
+            m = json.loads(Path(a.manifest or core.HERE / core.MANIFEST_NAME).read_text(encoding="utf-8"))
+            nulls = [p for p in core.find_nulls(m) if p not in core.OPTIONAL_NULL]
+            for i, line in enumerate(Installer(env, m).plan(), 1):
+                print(f"[{i}/9] {line}")
+            if nulls:
+                print(f"note: the release manifest is not filled in yet ({len(nulls)} values); a real run refuses until it is.")
+            print("dry run: nothing was downloaded or written.")
+            return 0
+        m = core.load_manifest(a.manifest)
+        if a.command == "check":
+            core.check_assets(env, m)
+            core.check_server(env)
+            print("ok: every asset matches the release manifest and the model is served.")
+            return 0
+        if a.command == "launch":
+            core.launch(env, m, execve)
+            return 0
+        hook = (lambda: reexec_in_venv(env, argv)) if reexec else None
+        return Installer(env, m, repair=a.repair, after_venv=hook).run()
+    except InstallError as e:
+        print(e, file=sys.stderr)
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
