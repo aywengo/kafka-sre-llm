@@ -119,24 +119,38 @@ finished item is skipped.
 3b. **v4.0.1 installer acceptance (installer A, `GOAL.md` "Installs and works offline"; replaces the hand-typed
    sequence of step 3 for the release configuration RE: lookup cards and fact entries, W43).** On a new macOS user
    account on the Mac Studio (empty home, no Hugging Face cache). Per the Owner's decision W51, this run is
-   the content of v4.0.1. Fill in the table at the end as you go.
+   the content of v4.0.1. Fill in the table at the end as you go. (Errata from the W53 acceptance, run in a macOS VM,
+   are folded into the text below.)
+   - **A new account.** Keep the oMLX owner's account logged in, by Fast User Switching, and do not log out (oMLX stops
+     if you do). Wi-Fi off is machine-wide; the loopback server keeps working.
    - **(a) The code.** In the new account's home (not in Documents or Desktop):
      `git clone -b release/v4.0.1 /Users/Shared/kafka-sre-llm-v4.0.1.bundle kafka-sre-llm`, then `cd kafka-sre-llm`.
-   - **(b) The keys.** `OMLX_URL` and `OMLX_API_KEY` go in the new account's environment or in
-     `~/.config/kafka-sre-llm/`, never in the repository. oMLX keeps running from the Owner's account, on loopback.
-   - **(c) The install.** `./install.sh --dry-run` (no network; prints the nine steps), then `./install.sh`. With no
+   - **(b) The keys.** The installer and the runtime read `OMLX_URL` and `OMLX_API_KEY` from the environment only;
+     nothing reads `~/.config/kafka-sre-llm/` in the new account. In every terminal of the test, run
+     `export OMLX_URL='...' OMLX_API_KEY='...'`. Never put the key in the repository. oMLX keeps running from the
+     Owner's account, on loopback.
+   - **(c) The install.** **Python first.** macOS's own `/usr/bin/python3` is 3.9.6, and the preflight stops with
+     "error: Python 3.10 or newer is needed." and exit 2. Install Python 3.13: python.org's macOS installer, which gives
+     `/usr/local/bin/python3.13`, or Homebrew's `python@3.13` at `/opt/homebrew/bin/python3.13`. (Homebrew's default
+     `python3`, 3.15, was never tested.) Start the install with `PYTHON=<that path>`, both in the `--dry-run` and in the
+     logged pipe below. A Terminal opened after python.org's installer finds its `python3` (3.13) by itself, but naming
+     it is the tested way. python.org's "Install Certificates" is not needed. After the install, `check`, `--repair` and
+     `./kafka-sre.sh` use `.venv` by themselves, so they need no `PYTHON=`.
+
+     `PYTHON=<that path> ./install.sh --dry-run` (no network; prints the nine steps), then `PYTHON=<that path> ./install.sh`. With no
      mirror it downloads about 17 GB of model weights, about 2.1 GB of reranker, the index, the fact entries (the
      public dataset `aywengo/kafka-sre-fact-entries-v4` at revision 45e2a57b) and the pip packages. The installer
      prints a line per step, `[1/9]` to `[9/9]`, and no times; a
      `warning: OMLX_URL is not on this machine ...` line appears only if the server is not on this machine. To get
      the clock time of each line, run the install through this pipe (this step assumes zsh, the macOS default):
 
-     `./install.sh 2>&1 | while IFS= read -r l; do printf '%s %s\n' "$(date +%T)" "$l"; done | tee install.log; echo "install.sh exit code: $pipestatus[1]"`
+     `PYTHON=<that path> ./install.sh 2>&1 | while IFS= read -r l; do printf '%s %s\n' "$(date +%T)" "$l"; done | tee install.log; echo "install.sh exit code: $pipestatus[1]"`
 
      The last line shows the installer's own exit code (in bash, write `${PIPESTATUS[0]}` instead of
      `$pipestatus[1]`; it must be read right after the pipe, on the same line). The clock time of a line is when it was
      printed, that is, the end of that step; the start of a step is the time of the line before. Also note each
-     step's bytes (from the sizes above).
+     step's bytes (from the sizes above). In the log, steps "[1/9]" and "[2/9]" appear twice, because the installer
+     restarts itself in the new venv, and "index" and "entries" are both numbered "[3/9]". Neither is an error.
    - **(d) The check.** Nothing has to be loaded by hand. oMLX runs in the Owner's account and
      already has `gemma-4-31b-it-4bit` at the same commit 696d436c; `./install.sh check` only needs the server to list
      that model, and the first question loads it. The copy in the new account's `models/gemma-4-31b-it-4bit` is the
@@ -145,7 +159,12 @@ finished item is skipped.
    - **(e) The answer, network off.** Wi-Fi off as in step 4. Run `./kafka-sre.sh` and ask one turn, the fixed public
      question, written out in full: `How do I check consumer lag?`. Pass criteria:
      - an answer is printed (this is all the launcher's answer has to do, offline);
-     - `lsof -i -n -P` during the answer shows no outbound connection except the model endpoint.
+     - `lsof -i -n -P` during the answer shows no outbound connection except the model endpoint. To sample it, open a
+       second terminal with the same exports before you ask, start
+       `while sleep 5; do date +%T; lsof -i -n -P -a -c python -c Python; done > lsof.log` (python.org's binary is named
+       `Python`), and stop it with Ctrl-C after the answer.
+
+     End the chat with `exit`, `quit` or Ctrl-D. An empty line is ignored; it does not end the chat.
 
      The launcher's chat output carries no sources, so the evidence is read from a second, single question with the
      release configuration's flags (arm RE of `eval/m7/release_test/configs.json`, `ask_command`), the network still
@@ -207,11 +226,17 @@ finished item is skipped.
      | 2 | change one byte of `work/v3/chunks_s1.jsonl` | `error: the documentation index does not match this release (sha256` |
      | 3 | delete `work/m7/kb/entries_index.jsonl` | `error: the fact entries index is missing (work/m7/kb/entries_index.jsonl);` |
      | 4 | change one byte of `work/m7/kb/entries_index.jsonl` | `error: the fact entries index does not match this release (sha256` |
-     | 5 | delete the reranker cache `~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3` | `error: the reranker BAAI/bge-reranker-v2-m3 at revision 953dc6f6 is not in the local cache.` |
+     | 5 | delete the reranker cache `~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3` (see the note below the table) | `error: the reranker BAAI/bge-reranker-v2-m3 at revision 953dc6f6 is not in the local cache.` |
      | 6 | delete `work/m4/catalogues` | `error: the reference catalogues are missing (work/m4/catalogues);` |
      | 7 | change one byte of a model weight file | `error: model-0000N-of-00004.safetensors of mlx-community/gemma-4-31b-it-4bit does not match commit 696d436c (sha256 differs).` (N is the file you changed) |
      | 8a | `OMLX_URL` points to a closed loopback port | `error: the model server at OMLX_URL is not reachable (or OMLX_URL is not set).` |
      | 8b | `OMLX_URL` points to a loopback stub that serves another model | `error: the model server at OMLX_URL serves no model named gemma-4-31b-it-4bit.` |
+
+     **Case 5 and the entries repairs download nothing.** With the installed huggingface_hub, the reranker folder holds
+     only links into the shared `~/.cache/huggingface/hub/blobs/` store. Deleting it removes about 350 KB, not 2.1 GB,
+     and its repair re-links the files and downloads nothing. The same holds for the repairs of cases 3 and 4 (the
+     entries). Detection and repair are tested, a re-download is not; the case 7 repair is the real re-download, about
+     2.3 GB.
 
      **Changing one byte (cases 2, 4 and 7).** The installed files are read-only (mode 444), so a plain edit fails.
      This command flips the last byte of a file (XOR with 1) by writing a changed copy in place of the original
@@ -263,7 +288,8 @@ finished item is skipped.
        echo $! > stub.pid
        ```
 
-       Wait a second, then
+       The stub needs several seconds to write `stub.port` (HTTPServer looks up the host name). Wait until the file
+       exists (`until [ -s stub.port ]; do sleep 1; done`), then
        `env -u OMLX_API_KEY OMLX_URL=http://127.0.0.1:$(cat stub.port) ./install.sh check; echo "exit code: $?"` and the
        same with `./kafka-sre.sh`. (`env -u` keeps your key from being sent to the stub.) Each prints the
        "serves no model named" message, exits 2 and gives no answer. Then stop the stub:
@@ -276,8 +302,10 @@ finished item is skipped.
        `./install.sh --repair` once for case 4 and once for case 2, before undoing the flip, to test the repair of a
        changed file (it replaces the read-only file; it must not crash).
    - **(g) The repairs.** (g) is the record of these runs of `./install.sh --repair` (online): one per delete case
-     (1, 3, 5, 6), and one for case 4 and one for case 2, each with its message, exit code (0), time, and the steps
-     that fetched something. Each must fix its case and fetch only what failed.
+     (1, 3, 5, 6), one for case 4 and one for case 2, and one for case 7, each with its message, exit code (0), time,
+     and the steps that fetched something. Each must fix its case and fetch only what failed. The case 7 repair deletes
+     the changed weight file and downloads it again, about 2.3 GB; the repairs of cases 3, 4 and 5 download nothing (see
+     the note on case 5).
    - **(h) The acceptance template.** Fill in one row per step and per case, then send the table back.
 
      | Step or case | Clock time of the line (from the pipe) | Start time | End time | Bytes | Pass or fail | The message seen | Exit code | Notes |
@@ -304,6 +332,7 @@ finished item is skipped.
      | (g) `--repair` after case 4 (changed file) | | | | | | | | |
      | (g) `--repair` after case 5 | | | | | | | | |
      | (g) `--repair` after case 6 | | | | | | | | |
+     | (g) `--repair` after case 7 (changed weight file) | | | | | | | | |
 
      **What to send back:** this table filled in, `install.log`, the snippet's output of (e), the `lsof` lines of (e), and the
      full text of any message that does not start as listed.

@@ -8,6 +8,12 @@ language: [en]
 
 # kafka-sre-llm v4.0.0: the retrieval runtime on Gemma 4 31B
 
+> **v4.0.1: installer A added; the runtime and every measured result are unchanged from v4.0.0** (byte check: the rebuilt
+> requests match the measured tree's for all 60 D7 Gemma cases; v4.0.0's results stand by byte identity and were not re-measured). The installer
+> acceptance, in a clean macOS VM on the Mac Studio on 2026-11-28: **met** (section 2, "The installer").
+> The laptop is still not qualified. The tag `v4.0.0` keeps this card as it was released; this page is the v4.0.1 text.
+> Everything below that says "v4.0.0" describes the release that was measured.
+
 > **Experimental. Not for unattended use.** Use answers to find sources; verify each operational recommendation against
 > the source and cluster state before acting. The runtime suggests; it never runs a command. You carry out every step
 > yourself.
@@ -25,7 +31,7 @@ coverage bar B3 is **not met**, so B3 is not met overall. The fact entries are i
 Three more points matter for this release:
 - **D7's harm results are not measured.** The Owner dropped the adjudication of the open set D7 (W46). D7 harm is
   reported as reader flags only.
-- **The installer is not in v4.0.0.** The installer bar is not met for this release.
+- **The installer is not in v4.0.0; it is in v4.0.1.** Its acceptance was met on one machine on 2026-11-28 (section 2, "The installer").
 - **The runtime changed after the measurement:** the MCP tools merge, and new wording about the entries and the lookup
   cards. In a byte check, rebuilt requests matched for all 60 D7 Gemma cases. No wire hashes were captured, and live
   retrieval was not rerun (section 1). The tool-calling measurement T1 found one blocked call outside the allow-list, so the `diagnose`
@@ -424,30 +430,59 @@ answers were scored by `eval2_score/3`. A later laptop run would be compared wit
 | Errors, missing answers | 0, 0 |
 | Weakest kinds | `argocd_command` 3/7, `fix_manifest` 4/7, `is_real` 4/7 |
 
-### The installer: not in v4.0.0
+### The installer: in v4.0.1, acceptance met on one machine
 
-<!-- Source: MILESTONE.md W41, W46 (4); GOAL.md row "Installs and works offline"; runs/m7/reports/b14_installer_smoke.md (the v4.0.1 preview) -->
+<!-- Source: MILESTONE.md W41, W46 (4), W51, W52, W53; GOAL.md row "Installs and works offline"; runs/m7/reports/b32_v401_tests.md, b33_v401_fixes.md, b34_v401_recheck.md; the acceptance run runs/m7/reports/w53/ -->
 
-**The installer bar is not met for v4.0.0.** `GOAL.md` asks every release from v4.0.0 for one verified installation
-path. Its bar "Installs and works offline" asks for three things on a clean supported machine:
-- an install;
-- then an answer with the network off;
-- then a clear error for each missing or corrupt asset.
+`GOAL.md` asks every release from v4.0.0 for one verified installation path. The bar "Installs and works offline" has
+three parts on a clean supported machine. v4.0.0 did not do the acceptance (W46); installer A, in v4.0.1, did, on
+2026-11-28, **in a Tart VM guest on the Mac Studio, one run**. The project ran it (the conductor), not the Owner. The guest
+was macOS 26.6.2 (Cirrus Labs' vanilla image, pinned by digest) with 6 CPUs, 36 GB of memory and a 150 GB disk.
 
-The clean-machine acceptance was not done (W46), so by W41 installer A moves to v4.0.1. v4.0.0 is installed by the
-manual steps in section 4.
+- **Install.** `PYTHON=/usr/local/bin/python3.13 ./install.sh` (python.org 3.13.17) exited 0, from 21:29:42 to 21:41:22 (host clock)
+  (about 11 min 40 s), and received 20.83 GB. On disk: venv 1.6 GB, models 17 GB, Hugging Face cache 2.1 GB. Nine steps,
+  each checked against `installer/manifest_v4.0.1.json` (sha256 6245df8328fa203740c125c3c56c33aff05f894e54515b83f643cd8c9b03c5c4).
+  Downloads: the index at 131df041, the entries at 45e2a57b, the reranker at 953dc6f6, the model at 696d436c; the
+  catalogues are built from pinned sources and checked by hash.
+- **Answer offline.** The launcher printed an answer in about 106 s (20:50:25 to 20:52:11, guest clock). Its sources
+  (`ask --json` with RE's flags) held 4 chunks and 6 entries, 0 FAIL, and cited all three supporting chunks
+  42954a01d0559329, 09cb0483fda34388 and 9362257a9f372398. The question "How do I check consumer lag?" is the README's
+  example, used only as an install check.
+- **What "network off" meant here. It was not Wi-Fi off.** Every default route was removed in the guest, IPv4 and IPv6,
+  before and after the answer. Probes from the guest to the outside, by IP address and by name, failed. `lsof` showed the Python process
+  connected only to 127.0.0.1:8000, which is the tunnel. The model was served by the **host's** oMLX through an SSH
+  reverse tunnel; the guest's own 17 GB copy was downloaded and verified, but not served.
+- **A clear error for each missing or corrupt asset.** Nine cases (1 to 7, 8a, 8b): index removed or changed by a byte,
+  entries removed or changed by a byte, reranker missing, catalogues missing, one model file changed, the model server
+  unreachable (a closed port), the server serving another model name. 9 of 9 gave the listed message, exit code 2 and no
+  answer.
+- **Repairs.** 7 of 7 `--repair` runs restored the install: after cases 1 to 6, and after case 7, where the repair
+  deleted the changed weight file and downloaded it again (2,246 MB received for the 2,316 MB file).
 
-> **v4.0.1 preview, not part of v4.0.0.** The smoke test below used a local mirror of the assets. It is not a
-> clean-machine acceptance. Installer A was smoke-tested on the Mac Studio, in a fresh clone with a temporary home and
-> the mirror:
-> - **The install:** 9 steps in 272.5 s. That includes 184.0 s of `pip install` over the network, and the catalogues
->   built from 5 pinned git sources.
-> - **Missing or wrong assets:** a missing entries index, a wrong hash and a changed record each give their own message,
->   exit 2 and no answer.
-> - **The server step:** `install.sh check` passed (10 s), and one question through the launcher passed (exit 0, 90 s
->   for the whole process).
-> - **Not checked:** an install from Hugging Face without a mirror (the entries dataset was not yet published at the time of the smoke), the catalogue
->   hash on another machine, and a clean machine.
+**Measured earlier by the project, smoke tests, not the acceptance.** On the Mac Studio, in a fresh clone with a temporary
+home and the model linked in from disk: install 260 s (about 4.4 GiB added; the model was not downloaded); cases 1 to 7
+each gave a message, exit 2 and no answer; 8a and 8b the same; the launcher printed an answer offline in 98 s, and its
+sources held all three chunks. One run each. **The offline block in those tests was a per-process `sandbox-exec` profile
+(outbound denied, loopback allowed). It was not a Wi-Fi-off run.**
+
+**What this does not show.**
+- One run, in a VM, and it differs from the planned run: the project ran it, not the Owner; the guest is a VM, not a
+  physical account; Python and git were installed from python.org and Apple's Command Line Tools; the model was served by
+  the host through a tunnel; the network was off by routes, not Wi-Fi; and the run copy's recovery partition was removed so
+  the disk could grow.
+- **The reranker re-download (case 5) was not exercised.** huggingface_hub 2.5 keeps the files in a shared
+  `~/.cache/huggingface/hub/blobs/` store. Deleting the reranker folder removed about 350 KB of links, and the repair
+  re-linked the files without a download. The same holds for the entries repairs, which downloaded 0 MB. The case 7
+  repair is the one that tested a real re-download.
+- The laptop is not qualified (no 32 to 36 GB laptop run).
+- The pip packages are not hash-locked (installer B). `requirements.txt` pins only `torch` (2.15.0) and
+  `sentence-transformers` (6.3.0); a fresh install takes the current versions of the other packages. On 2026-11-28 a fresh
+  install got newer versions than the venv v4.0.0 was measured with (mlx 0.32.5 vs 0.32.4, huggingface_hub 2.5.0 vs 2.4.0,
+  transformers 5.24.1 vs 5.22.1, and numpy, httpx, pyyaml); the byte check covers the project's code and prompts, not these
+  libraries. The smoke's retrieval for the fixed question gave the same 4 chunks and 6 entries as the measured venv's dry
+  run.
+- `check` and the launcher read the server's model list; unloading the model in oMLX is not an error.
+- The measured results are v4.0.0's, by byte identity.
 
 ### Tool calling (T1): measured on Gemma 4 31B; `diagnose` is not in v4.0.0
 
@@ -565,7 +600,7 @@ runs/m7/reports/b25_t1_score.md -->
 
 - **The thorough answer profile** is off. In the D5 test it failed its rule on Gemma 31B, on wrong statements
   (`MILESTONE.md`, rows K5/K6 and W33). Z2, its hidden look, was not run; the only hidden look of M7 went to RE.
-- **The installer and the laptop run** are not in v4.0.0 (W41, W46). The installer moves to v4.0.1.
+- **The laptop run** is not in v4.0.0 or v4.0.1 (W46). **The installer** is in v4.0.1; its acceptance was met on one machine (section 2).
 - **`diagnose`**, the read-only tool calling on a cluster, is not in v4.0.0. T1 showed one violation (above; W39, W48).
 - **Not measured for v4.0.0:**
   - memory held and the network during use (the "Fits" and "Private" bars);
@@ -630,8 +665,8 @@ the legacy v3 figure: AGENTS.md and out/kafka-sre-docs-index-v3/README.md ("Meas
 ## 4. How to run it
 
 <!-- Source: eval/m7/release_test/configs.json arm RE (ask_command, ask_command_dry_run); runs/m7/reports/b14_installer_smoke.md;
-runs/m7/reports/b16_entries_dataset.md (planned repository id; the runtime refuses an entries file whose hash differs
-from the record); runs/m7/reports/installer_plan.md (serve) -->
+runs/m7/reports/b16_entries_dataset.md (the dataset is published at revision 45e2a57b; the runtime refuses an entries file whose hash differs
+from the record); runs/m7/reports/installer_plan.md (serve); runs/m7/reports/b31_v401_build.md -->
 
 1. **Serve the model locally.** Serve `mlx-community/gemma-4-31b-it-4bit` (revision `696d436c404745a59f30e4939a658162b0a9e57f`)
    with oMLX under the model id `gemma-4-31b-it-4bit`. Set `OMLX_URL` to that local endpoint.
@@ -657,10 +692,9 @@ from the record); runs/m7/reports/installer_plan.md (serve) -->
    .venv/bin/python -m kafka_sre_rag ask --dry-run --backend openai --model gemma-4-31b-it-4bit --extra-body '{"chat_template_kwargs": {"enable_thinking": false}}' --lookup-cards --kb-entries "<question>"
    ```
 
-**The installer is not in v4.0.0.** It moves to v4.0.1 (W41, W46), so v4.0.0 is installed by the steps above. In the
-v4.0.1 preview:
+**The installer is in v4.0.1, not in v4.0.0.** v4.0.0 is installed by the steps above; v4.0.1 adds `./install.sh` and `./kafka-sre.sh`, which do those steps and check every asset. In v4.0.1:
 - the launcher starts `chat` with RE's flags, while the measured path is `ask`;
-- until the entries are published, an install without a local mirror stops at the entries step with a message.
+- the entries download from the public dataset at 45e2a57b with no mirror.
 
 **Configurations that are not RE:**
 - **`serve`** (the OpenAI-compatible local service) has no lookup cards. A chat UI on that endpoint does not run RE as
@@ -776,7 +810,7 @@ kafka_sre_rag/pipeline.py (ask, is_reference), kafka_sre_rag/config.py (unmeasur
   UNMEASURED CONFIGURATION: generator is not the reference model; lookup cards (off by default; reference cards of the question's names follow the excerpts; measured in v4.0.0 only inside the release configuration RE, Gemma 4 31B 4-bit: their check Z3 passed on that model and failed on Qwen3.8-27B; every other combination is unmeasured); knowledge-base entries (off by default; whole fact entries follow the frozen excerpts while the pack stays within 10 items and 24,000 characters; measured in v4.0.0 only inside the release configuration RE: Gemma 4 31B 4-bit, lookup cards, entries; audited 178 of 200 ok, 22 partial, 0 wrong, admitted under an 80 % bar set after the audit; every other combination is unmeasured)
   ```
 
-- **The line before the change.** It was seen in `chat`, started by the launcher of the v4.0.1 installer preview,
+- **The line before the change.** It was seen in `chat`, started by the launcher of installer A (v4.0.1),
   during the smoke test. The smoke test recorded it as: "UNMEASURED CONFIGURATION: generator is not the reference model;
   lookup cards (EXPERIMENTAL...); knowledge-base entries (EXPERIMENTAL, unmeasured: up to 4 fact entries follow the
   frozen excerpts; the entries layer has not passed its check)".
@@ -823,10 +857,9 @@ blind. The Owner's adjudication panel shows no entry.
 - `chat` accepts the same flags, but the release test measured single-turn `ask` only.
 
 **The runtime has no offline guard of its own.** `kafka_sre_rag` does not set the offline variables itself. The launcher
-of the v4.0.1 installer preview does.
+of installer A (v4.0.1) does.
 
-**No installer in v4.0.0** (W41, W46). In the v4.0.1 preview, the dependencies are not hash-locked. Until the entries
-are published, an install needs a local mirror for them.
+**No installer in v4.0.0** (W41, W46); installer A is in v4.0.1. Its dependencies are not hash-locked (installer B, not in v4.0.1).
 
 **The index goes out of date.** It holds Kafka 4.3.2, Strimzi 1.3.1 and Argo CD v3.6.1, as of its pins. English only.
 
