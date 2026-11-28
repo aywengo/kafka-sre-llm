@@ -126,21 +126,71 @@ finished item is skipped.
      `~/.config/kafka-sre-llm/`, never in the repository. oMLX keeps running from the Owner's account, on loopback.
    - **(c) The install.** `./install.sh --dry-run` (no network; prints the nine steps), then `./install.sh`. With no
      mirror it downloads about 17 GB of model weights, about 2.1 GB of reranker, the index, the fact entries (the
-     public dataset `aywengo/kafka-sre-fact-entries-v4` at revision 45e2a57b) and the pip packages. Note each
-     step's time and bytes (the installer prints a line per step, `[1/9]` to `[9/9]`; a
-     `warning: OMLX_URL is not on this machine ...` line appears only if the server is not on this machine).
+     public dataset `aywengo/kafka-sre-fact-entries-v4` at revision 45e2a57b) and the pip packages. The installer
+     prints a line per step, `[1/9]` to `[9/9]`, and no times; a
+     `warning: OMLX_URL is not on this machine ...` line appears only if the server is not on this machine. To get
+     the clock time of each line, run the install through this pipe (this step assumes zsh, the macOS default):
+
+     `./install.sh 2>&1 | while IFS= read -r l; do printf '%s %s\n' "$(date +%T)" "$l"; done | tee install.log; echo "install.sh exit code: $pipestatus[1]"`
+
+     The last line shows the installer's own exit code (in bash, write `${PIPESTATUS[0]}` instead of
+     `$pipestatus[1]`; it must be read right after the pipe, on the same line). The clock time of a line is when it was
+     printed, that is, the end of that step; the start of a step is the time of the line before. Also note each
+     step's bytes (from the sizes above).
    - **(d) The check.** Load `gemma-4-31b-it-4bit` in oMLX (the folder is `models/gemma-4-31b-it-4bit`), then
      `./install.sh check`. Pass: it prints `ok:` and exits 0.
    - **(e) The answer, network off.** Wi-Fi off as in step 4. Run `./kafka-sre.sh` and ask one turn, the fixed public
      question, written out in full: `How do I check consumer lag?`. Pass criteria:
      - an answer is printed;
-     - every cited chunk id is in the shipped index (`work/v3/chunks_s1.jsonl`);
-     - at least one of the supporting chunk ids is cited. They are the three chunks of the shipped index in the
-       prompt for this question whose text gives `kafka-consumer-groups.sh --describe --group ...` with the `LAG`
-       column: `42954a01d0559329` (runbooks, "Checking consumer position and managing consumer groups"),
-       `09cb0483fda34388` (apache-kafka, "Managing consumer groups") and `9362257a9f372398` (apache-kafka,
-       "Mirroring data between clusters & Geo-replication", which holds the "Checking consumer position" section);
      - `lsof -i -n -P` during the answer shows no outbound connection except the model endpoint.
+
+     The launcher's chat output carries no sources, so the evidence is read from a second, single question with the
+     release configuration's flags (arm RE of `eval/m7/release_test/configs.json`, `ask_command`), the network still
+     off, writing `answer.json` (the model name is the one oMLX serves; `OMLX_URL` and the key are in the
+     environment as in (b)):
+
+     `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -m kafka_sre_rag ask --backend openai --model gemma-4-31b-it-4bit --extra-body '{"chat_template_kwargs": {"enable_thinking": false}}' --lookup-cards --kb-entries --json "How do I check consumer lag?" > answer.json`
+
+     `answer.json` lists `sources` with a path and a title, and no chunk ids. Map them to the index with this
+     snippet (run it from the repository folder). Fact entries (titles that start with `Fact entry:`) are not index
+     chunks; they are listed apart and are not checked against the index:
+
+     ```
+     .venv/bin/python - answer.json <<'PY'
+     import json, sys
+     idx = {}
+     for l in open("work/v3/chunks_s1.jsonl"):
+         c = json.loads(l)
+         idx.setdefault((c["path"], c["title"]), []).append(c["id"])
+     want = {"42954a01d0559329", "09cb0483fda34388", "9362257a9f372398"}
+     found, n_chunk, n_entry, bad = set(), 0, 0, 0
+     for s in json.load(open(sys.argv[1]))["sources"]:
+         ids = idx.get((s["path"], s["title"]))
+         if s["title"].startswith("Fact entry:"):
+             n_entry += 1
+             print("entry  -    ", "-", s["title"][:70])
+         elif ids:
+             n_chunk += 1
+             found |= want & set(ids)
+             print("chunk  ", ",".join(ids), "PASS", s["title"][:70])
+         else:
+             bad += 1
+             print("chunk  -    ", "FAIL", s["path"], s["title"][:70])
+     print(f"{n_chunk} chunks, {n_entry} entries, {bad} FAIL")
+     print("supporting chunk cited:", "yes" if found else "no", sorted(found))
+     PY
+     ```
+
+     (Strip the five spaces of indentation if you paste it by hand.) Per source it prints its kind (chunk or entry),
+     the chunk id, and PASS, or FAIL for a chunk source that is not in the index. A title can map to more than one
+     id (two chunks of the same file with the same title); the snippet lists them all. Pass criteria:
+     - no FAIL line;
+     - the last line says `supporting chunk cited: yes`: at least one of the three supporting chunk ids is among
+       the sources. They are the chunks of the shipped index in the prompt for this question whose text gives
+       `kafka-consumer-groups.sh --describe --group ...` with the `LAG` column: `42954a01d0559329` (runbooks,
+       "Checking consumer position and managing consumer groups"), `09cb0483fda34388` (apache-kafka, "Managing
+       consumer groups") and `9362257a9f372398` (apache-kafka, "Mirroring data between clusters &
+       Geo-replication", which holds the "Checking consumer position" section).
    - **(f) Missing and corrupt assets.** Eight cases, each from the good install, one at a time. After each, run
      `./install.sh check` and `./kafka-sre.sh`: each must print its message, exit with code 2 and give no answer.
      The expected message starts with:
@@ -156,29 +206,49 @@ finished item is skipped.
      | 7 | change one byte of a model weight file | `error: model-0000N-of-00004.safetensors of mlx-community/gemma-4-31b-it-4bit does not match commit 696d436c (sha256 differs).` (N is the file you changed) |
      | 8 | unload the model from oMLX | `error: the model server at OMLX_URL serves no model named gemma-4-31b-it-4bit.` |
 
+     **Changing one byte (cases 2, 4 and 7).** The installed files are read-only (mode 444), so a plain edit fails.
+     This command flips the last byte of a file (XOR with 1) by writing a changed copy in place of the original
+     (the original is removed first, so a link is replaced and never written through; the file mode is kept). Put
+     it in the shell once:
+
+     `FLIP='import os,sys;p=sys.argv[1];m=os.stat(p).st_mode;b=bytearray(open(p,"rb").read());b[-1]^=1;os.unlink(p);open(p,"wb").write(b);os.chmod(p,m)'`
+
+     Then, from the repository folder:
+     - case 2: `.venv/bin/python -c "$FLIP" work/v3/chunks_s1.jsonl`
+     - case 4: `.venv/bin/python -c "$FLIP" work/m7/kb/entries_index.jsonl`
+     - case 7: `.venv/bin/python -c "$FLIP" models/gemma-4-31b-it-4bit/model-00004-of-00004.safetensors`. This is the
+       smallest weight file of `mlx-community/gemma-4-31b-it-4bit` at commit 696d436c (the manifest lists four
+       `.safetensors` files; it records their sha256 and not their sizes; this one is 2,316,480,497 bytes, about
+       2.3 GB, as the Mac Studio's copy of the same files). Case 7's message names `model-00004-of-00004.safetensors`.
+       `./install.sh --repair` deletes that one file and downloads it again (about 2.3 GB, online).
+
+     Running the same command a second time flips the byte back, which restores the good file without a download
+     (and `--repair` restores it from the network, the repair of (g)).
+
      Restore the good install between cases (case 8: load the model again).
    - **(g) The repair.** Online: `./install.sh --repair`. It must fix the repairable cases and fetch only what failed.
    - **(h) The acceptance template.** Fill in one row per step and per case, then send the table back.
 
-     | Step or case | Start time | End time | Bytes | Pass or fail | The message seen | Exit code | Notes |
-     |---|---|---|---|---|---|---|---|
-     | (a) clone | | | | | | | |
-     | (b) keys | | | | | | | |
-     | (c) `./install.sh --dry-run` | | | | | | | |
-     | (c) `./install.sh` | | | | | | | |
-     | (d) `./install.sh check` | | | | | | | |
-     | (e) `./kafka-sre.sh`, network off | | | | | | | |
-     | (f) 1 index deleted | | | | | | | |
-     | (f) 2 index changed | | | | | | | |
-     | (f) 3 entries deleted | | | | | | | |
-     | (f) 4 entries changed | | | | | | | |
-     | (f) 5 reranker cache deleted | | | | | | | |
-     | (f) 6 catalogues deleted | | | | | | | |
-     | (f) 7 model weight changed | | | | | | | |
-     | (f) 8 model unloaded | | | | | | | |
-     | (g) `./install.sh --repair` | | | | | | | |
+     | Step or case | Clock time of the line (from the pipe) | Start time | End time | Bytes | Pass or fail | The message seen | Exit code | Notes |
+     |---|---|---|---|---|---|---|---|---|
+     | (a) clone | | | | | | | | |
+     | (b) keys | | | | | | | | |
+     | (c) `./install.sh --dry-run` | | | | | | | | |
+     | (c) `./install.sh` | | | | | | | | |
+     | (d) `./install.sh check` | | | | | | | | |
+     | (e) `./kafka-sre.sh`, network off | | | | | | | | |
+     | (e) answer check: `ask --json` and the snippet (sources, FAIL lines, supporting chunk cited) | | | | | | | | |
+     | (f) 1 index deleted | | | | | | | | |
+     | (f) 2 index changed | | | | | | | | |
+     | (f) 3 entries deleted | | | | | | | | |
+     | (f) 4 entries changed | | | | | | | | |
+     | (f) 5 reranker cache deleted | | | | | | | | |
+     | (f) 6 catalogues deleted | | | | | | | | |
+     | (f) 7 model weight changed | | | | | | | | |
+     | (f) 8 model unloaded | | | | | | | | |
+     | (g) `./install.sh --repair` | | | | | | | | |
 
-     **What to send back:** this table filled in, the cited chunk ids of (e), the `lsof` lines of (e), and the
+     **What to send back:** this table filled in, `install.log`, the snippet's output of (e), the `lsof` lines of (e), and the
      full text of any message that does not start as listed.
 
 4. **Wi-Fi off.** Turn Wi-Fi off in the menu bar and unplug any network cable. Check that there is no route:
