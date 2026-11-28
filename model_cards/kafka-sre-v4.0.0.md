@@ -439,7 +439,7 @@ three parts on a clean supported machine. v4.0.0 did not do the acceptance (W46)
 2026-11-28, **in a Tart VM guest on the Mac Studio, one run**. The project ran it (the conductor), not the Owner. The guest
 was macOS 26.6.2 (Cirrus Labs' vanilla image, pinned by digest) with 6 CPUs, 36 GB of memory and a 150 GB disk.
 
-- **Install.** `PYTHON=/usr/local/bin/python3.13 ./install.sh` (python.org 3.13.17) exited 0, from 21:29:42 to 21:41:22
+- **Install.** `PYTHON=/usr/local/bin/python3.13 ./install.sh` (python.org 3.13.17) exited 0, from 21:29:42 to 21:41:22 (host clock)
   (about 11 min 40 s), and received 20.83 GB. On disk: venv 1.6 GB, models 17 GB, Hugging Face cache 2.1 GB. Nine steps,
   each checked against `installer/manifest_v4.0.1.json` (sha256 6245df8328fa203740c125c3c56c33aff05f894e54515b83f643cd8c9b03c5c4).
   Downloads: the index at 131df041, the entries at 45e2a57b, the reranker at 953dc6f6, the model at 696d436c; the
@@ -449,7 +449,7 @@ was macOS 26.6.2 (Cirrus Labs' vanilla image, pinned by digest) with 6 CPUs, 36 
   42954a01d0559329, 09cb0483fda34388 and 9362257a9f372398. The question "How do I check consumer lag?" is the README's
   example, used only as an install check.
 - **What "network off" meant here. It was not Wi-Fi off.** Every default route was removed in the guest, IPv4 and IPv6,
-  before and after the answer. Probes from outside, by IP address and by name, failed. `lsof` showed the Python process
+  before and after the answer. Probes from the guest to the outside, by IP address and by name, failed. `lsof` showed the Python process
   connected only to 127.0.0.1:8000, which is the tunnel. The model was served by the **host's** oMLX through an SSH
   reverse tunnel; the guest's own 17 GB copy was downloaded and verified, but not served.
 - **A clear error for each missing or corrupt asset.** Nine cases (1 to 7, 8a, 8b): index removed or changed by a byte,
