@@ -496,7 +496,12 @@ class Installer:
                 raise
         e.fetch_entries(path, m)
         check_entries(root, m)
-        self.say(3, "entries", "installed; the hash and the tracked record agree")
+        src = m["entries"]["source"]
+        if e.mirror:
+            came = "copied from the mirror"
+        else:
+            came = f"downloaded from {src['repo']} at {str(src['revision'])[:8]}"
+        self.say(3, "entries", f"{came}; the hash and the tracked record agree")
 
     def reranker(self):
         e, m = self.env, self.m

@@ -352,6 +352,30 @@ class Entries(Base):
                                                 "repo_type": "dataset", "revision": ENTRIES_REV}])
         self.assertEqual((self.root / "work/m7/kb/entries_index.jsonl").read_bytes(), self.rel.entries)
 
+    def entries_line(self, out):
+        lines = [l for l in out.splitlines() if l.startswith("[3/9] entries:")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    def test_the_entries_step_says_where_the_file_came_from(self):
+        env = self.download_env()
+        with self.fake_download():
+            rc, out, err, _ = self.go([], env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.entries_line(out), f"[3/9] entries: downloaded from {ENTRIES_REPO} at {ENTRIES_REV[:8]}; "
+                                                 "the hash and the tracked record agree")
+        rc, out, err, _ = self.go([])                 # second run: the file is there and matches
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.entries_line(out), "[3/9] entries: already installed and matching, skipped")
+
+    def test_the_entries_step_says_when_the_file_was_copied_from_the_mirror(self):
+        env = self.env()
+        env.mirror = self.rel.remote                  # the fetch itself is the fake's copy from the remote folder
+        rc, out, err, _ = self.go([], env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.entries_line(out), "[3/9] entries: copied from the mirror; "
+                                                 "the hash and the tracked record agree")
+
     def test_a_downloaded_file_with_the_wrong_hash_fails_closed(self):
         env = self.download_env()
         with self.fake_download(b"tampered\n"):
