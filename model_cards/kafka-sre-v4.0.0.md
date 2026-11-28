@@ -31,7 +31,7 @@ coverage bar B3 is **not met**, so B3 is not met overall. The fact entries are i
 Three more points matter for this release:
 - **D7's harm results are not measured.** The Owner dropped the adjudication of the open set D7 (W46). D7 harm is
   reported as reader flags only.
-- **The installer is not in v4.0.0; it is in v4.0.1.** Its acceptance was met on one machine on 2026-11-28 (section 2, "The installer").
+- **The installer is not in v4.0.0; it is in v4.0.1.** Its acceptance was met in a macOS VM on the Mac Studio (one run) on 2026-11-28 (section 2, "The installer").
 - **The runtime changed after the measurement:** the MCP tools merge, and new wording about the entries and the lookup
   cards. In a byte check, rebuilt requests matched for all 60 D7 Gemma cases. No wire hashes were captured, and live
   retrieval was not rerun (section 1). The tool-calling measurement T1 found one blocked call outside the allow-list, so the `diagnose`
@@ -430,7 +430,7 @@ answers were scored by `eval2_score/3`. A later laptop run would be compared wit
 | Errors, missing answers | 0, 0 |
 | Weakest kinds | `argocd_command` 3/7, `fix_manifest` 4/7, `is_real` 4/7 |
 
-### The installer: in v4.0.1, acceptance met on one machine
+### The installer: in v4.0.1, acceptance met in a macOS VM on the Mac Studio (one run)
 
 <!-- Source: MILESTONE.md W41, W46 (4), W51, W52, W53; GOAL.md row "Installs and works offline"; runs/m7/reports/b32_v401_tests.md, b33_v401_fixes.md, b34_v401_recheck.md; the acceptance run runs/m7/reports/w53/ -->
 
@@ -600,7 +600,7 @@ runs/m7/reports/b25_t1_score.md -->
 
 - **The thorough answer profile** is off. In the D5 test it failed its rule on Gemma 31B, on wrong statements
   (`MILESTONE.md`, rows K5/K6 and W33). Z2, its hidden look, was not run; the only hidden look of M7 went to RE.
-- **The laptop run** is not in v4.0.0 or v4.0.1 (W46). **The installer** is in v4.0.1; its acceptance was met on one machine (section 2).
+- **The laptop run** is not in v4.0.0 or v4.0.1 (W46). **The installer** is in v4.0.1; its acceptance was met in a macOS VM on the Mac Studio (one run); see section 2.
 - **`diagnose`**, the read-only tool calling on a cluster, is not in v4.0.0. T1 showed one violation (above; W39, W48).
 - **Not measured for v4.0.0:**
   - memory held and the network during use (the "Fits" and "Private" bars);

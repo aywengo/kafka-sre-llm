@@ -184,7 +184,8 @@ What it does, for each question:
 `installer/manifest_v4.0.1.json` (the release manifest: model commit and file hashes, index dataset revision and
 hash, the fact entries index and its record, reranker revision and file hashes, catalogue hash). It needs a Mac with Apple Silicon, 32 GB or more of
 memory, about 25 GB of free disk, and `OMLX_URL` (and `OMLX_API_KEY` if oMLX asks) in the environment; the
-network is used only during setup. `./install.sh --dry-run` prints the plan, `--repair` replaces only what failed
+network is used only during setup. It needs Python 3.10 or newer (3.13 tested); if `python3` is older, start it as
+`PYTHON=/path/to/python3.13 ./install.sh`. `./install.sh --dry-run` prints the plan, `--repair` replaces only what failed
 its check, `--mirror DIR` takes the assets from a local folder (`index/`, `entries/entries_index.jsonl`,
 `reranker/`, `catalogues/`, `model/`) instead of Hugging Face. No mirror is needed: the fact entries come from the
 public dataset `aywengo/kafka-sre-fact-entries-v4` at revision 45e2a57b. Loading `gemma-4-31b-it-4bit` in oMLX stays your step. `./kafka-sre.sh` then checks every
