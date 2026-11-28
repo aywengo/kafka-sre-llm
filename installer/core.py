@@ -174,11 +174,25 @@ def hf_cache_dir():
     return Path(os.environ.get("HF_HUB_CACHE", home / "hub"))
 
 
+def put_file(src, dst, **kw):
+    """Copy src to dst the way a first install does (data and mode of src), by writing a temporary file in the same
+    folder and replacing dst with it. An installed file is read-only (mode 444); copying over it would fail, a replace
+    does not (it needs the folder, not the file, to be writable). A link at dst is replaced, never written through."""
+    dst = Path(dst)
+    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.part")
+    try:
+        shutil.copy(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        if tmp.exists() or tmp.is_symlink():
+            tmp.unlink()
+
+
 def copy_tree(src, dst):
     src = Path(src)
     if not src.is_dir():
         raise InstallError(f"error: the mirror has no {src.name}/ folder.")
-    shutil.copytree(src, dst, dirs_exist_ok=True, copy_function=shutil.copy)
+    shutil.copytree(src, dst, dirs_exist_ok=True, copy_function=put_file)
 
 
 # ---- the world, injectable
@@ -261,7 +275,7 @@ class Env:
             except Exception:          # no network, repository or revision not found, offline mode: all the same to the user
                 raise InstallError(msg_entries_download(src["repo"], src["revision"]), "missing")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(f, dest)
+        put_file(f, dest)
 
     def fetch_reranker(self, snapshot, m):
         """Fill snapshots/<revision>/ of the cache the runtime reads."""
@@ -480,7 +494,7 @@ class Installer:
             shutil.rmtree(tmp, ignore_errors=True)
             raise InstallError(msg_index_mismatch(got, want), "differs")
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(src, path)
+        put_file(src, path)
         shutil.rmtree(tmp, ignore_errors=True)
         check_index(root, m)
         self.say(3, "index", "installed; SHA256SUMS and frozen.json agree")

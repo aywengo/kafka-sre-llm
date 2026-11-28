@@ -437,6 +437,69 @@ class Entries(Base):
             self.assertEqual(len(self.download_calls), 1)
             self.assertEqual(entries.read_bytes(), self.rel.entries)
 
+    def damage_read_only(self, path, data=b"bad"):
+        path.chmod(0o644)
+        path.write_bytes(data)
+        path.chmod(0o444)                              # as an installed file is left on the user's disk
+
+    def test_repair_replaces_a_changed_read_only_entries_file_from_the_download(self):
+        self.install()
+        entries = self.root / "work/m7/kb/entries_index.jsonl"
+        mode = entries.stat().st_mode & 0o777
+        self.damage_read_only(entries)
+        env = self.download_env()
+        with self.fake_download():
+            rc, out, err, _ = self.go(["--repair"], env)
+        self.assertEqual((rc, err), (0, ""), out + err)
+        self.assertEqual(entries.read_bytes(), self.rel.entries)
+        self.assertEqual(entries.stat().st_mode & 0o777, mode)
+        self.assertEqual([p.name for p in entries.parent.iterdir()], ["entries_index.jsonl"])    # no temporary file left
+
+    def test_repair_replaces_a_changed_read_only_entries_file_from_the_mirror(self):
+        self.install()
+        entries = self.root / "work/m7/kb/entries_index.jsonl"
+        self.damage_read_only(entries)
+        env = self.env()
+        env.real_entries = True
+        env.mirror = self.rel.remote
+        rc, out, err, _ = self.go(["--repair"], env)
+        self.assertEqual((rc, err), (0, ""), out + err)
+        self.assertEqual(entries.read_bytes(), self.rel.entries)
+        self.assertIn("copied from the mirror", out)
+
+    def test_a_read_only_entries_file_that_is_a_link_is_replaced_and_the_target_untouched(self):
+        self.install()
+        entries = self.root / "work/m7/kb/entries_index.jsonl"
+        target = Path(self.tmp) / "elsewhere.jsonl"
+        write(target, b"bad")
+        target.chmod(0o444)
+        entries.unlink()
+        entries.symlink_to(target)
+        env = self.download_env()
+        with self.fake_download():
+            rc, out, err, _ = self.go(["--repair"], env)
+        self.assertEqual((rc, err), (0, ""), out + err)
+        self.assertFalse(entries.is_symlink())
+        self.assertEqual(target.read_bytes(), b"bad")
+
+    def test_repair_replaces_a_changed_read_only_index_file(self):
+        self.install()
+        chunks = self.root / "work/v3/chunks_s1.jsonl"
+        self.damage_read_only(chunks, b"bad\n")
+        rc, out, err, env = self.go(["--repair"])
+        self.assertEqual((rc, err), (0, ""), out + err)
+        self.assertEqual(chunks.read_bytes(), self.rel.chunks)
+        self.assertIn("index", env.fetched)
+
+    def test_copy_tree_replaces_read_only_files_and_keeps_the_source_mode(self):
+        src, dst = Path(self.tmp) / "src", Path(self.tmp) / "dst"
+        write(src / "sub/a.txt", b"new")
+        write(dst / "sub/a.txt", b"old")
+        (dst / "sub/a.txt").chmod(0o444)
+        core.copy_tree(src, dst)
+        self.assertEqual((dst / "sub/a.txt").read_bytes(), b"new")
+        self.assertEqual((dst / "sub/a.txt").stat().st_mode & 0o777, (src / "sub/a.txt").stat().st_mode & 0o777)
+
     def test_template_has_the_entries_section_and_a_named_source(self):
         t = json.loads((ROOT / "installer/manifest_template.json").read_text())
         self.assertEqual(t["config"], "RE")
