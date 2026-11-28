@@ -19,8 +19,8 @@
   "entries": null,
   "record": "kafka_sre_rag/kb_entries.json",
   "record_sha256": null,
-  "source": {"kind": "mirror", "folder": "entries", "file": "entries_index.jsonl",
-             "published": "not decided (W10): until the entries are published the installer takes them from --mirror only"}
+  "source": {"kind": "hf_dataset", "repo": "aywengo/kafka-sre-fact-entries-v4", "repo_type": "dataset",
+             "revision": null, "file": "entries_index.jsonl", "folder": "entries"}
  },
  "reranker": {"repo": null, "revision": null, "files": null},
  "catalogues": {"dir": "work/m4/catalogues", "hash": null, "files": null},

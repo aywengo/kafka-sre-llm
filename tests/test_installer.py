@@ -24,6 +24,8 @@ LOOP = "http://127.0.0.1:8000/v1"
 RERANK_REV = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
 MODEL_REV = "696d436c404745a59f30e4939a658162b0a9e57f"
 DATASET_REV = "d" * 40
+ENTRIES_REPO = "owner/entries"
+ENTRIES_REV = "e" * 40
 
 
 def sha(b):
@@ -68,8 +70,8 @@ class Release:
                       "sha256sums": {"chunks.jsonl": sha(self.chunks)}},
             "entries": {"file": "work/m7/kb/entries_index.jsonl", "sha256": sha(self.entries), "entries": 3,
                         "record": "kafka_sre_rag/kb_entries.json", "record_sha256": sha(self.record),
-                        "source": {"kind": "mirror", "folder": "entries", "file": "entries_index.jsonl",
-                                   "published": "not decided (W10)"}},
+                        "source": {"kind": "hf_dataset", "repo": ENTRIES_REPO, "repo_type": "dataset",
+                                   "revision": ENTRIES_REV, "file": "entries_index.jsonl", "folder": "entries"}},
             "reranker": {"repo": "BAAI/bge-reranker-v2-m3", "revision": RERANK_REV,
                          "files": {n: sha(b) for n, b in self.rr.items()}},
             "catalogues": {"dir": "work/m4/catalogues", "hash": self.cat_hash, "files": info["files"]},
@@ -89,7 +91,7 @@ class FakeEnv(core.Env):
         super().__init__(root, hf_cache=hf, **kw)
         self.rel, self.models, self.verify_rc = rel, list(models), verify_rc
         self.fetched, self.commands = [], []
-        self.entries_published = True         # the fake serves the entries like a mirror would
+        self.real_entries = False             # True: run the real fetch_entries (the test mocks hf_hub_download)
         self.arch, self.mem, self.disk = ("Darwin", "arm64"), 64.0, 500.0
 
     def machine(self):
@@ -110,7 +112,7 @@ class FakeEnv(core.Env):
 
     def fetch_entries(self, dest, m):
         self.fetched.append("entries")
-        if not self.mirror and not self.entries_published:
+        if self.real_entries:
             return super().fetch_entries(dest, m)
         write(dest, (self.rel.remote / "entries/entries_index.jsonl").read_bytes())
 
@@ -242,15 +244,13 @@ class Messages(Base):
     def test_entries_index_missing(self):
         (self.root / "work/m7/kb/entries_index.jsonl").unlink()
         self.both("error: the fact entries index is missing (work/m7/kb/entries_index.jsonl); the release configuration "
-                  "needs it. Run the installer again with the --mirror folder that holds it (the entries are not "
-                  "published yet).")
+                  "needs it. Run the installer again while online.")
 
     def test_entries_index_wrong_hash(self):
         p = self.root / "work/m7/kb/entries_index.jsonl"
         p.write_bytes(self.rel.entries[:-2] + b"X\n")
         self.both(f"error: the fact entries index does not match this release (sha256 {sha(p.read_bytes())[:12]} "
-                  f"instead of {sha(self.rel.entries)[:12]}). Run the installer with --repair and the --mirror folder "
-                  "that holds it.")
+                  f"instead of {sha(self.rel.entries)[:12]}). Run the installer with --repair while online.")
 
     def test_entries_record_changed(self):
         p = self.root / "kafka_sre_rag/kb_entries.json"
@@ -329,16 +329,59 @@ class Entries(Base):
         self.assertEqual(rc, 2)
         self.assertIn("the fact entries index does not match this release", err)
 
-    def test_the_mirror_satisfies_the_source_and_without_it_the_installer_refuses(self):
-        self.assertEqual(self.rel.manifest["entries"]["source"]["folder"], "entries")
+    def download_env(self):
         env = self.env()
-        env.entries_published = False                 # no mirror, nothing published (W10)
-        rc, out, err, _ = self.go([], env)
+        env.real_entries = True                       # no mirror: the real fetch_entries, with hf_hub_download mocked
+        return env
+
+    def fake_download(self, content=None):
+        """A stand-in for hf_hub_download that returns a file as the real one would (a path in a cache)."""
+        data = self.rel.entries if content is None else content
+        def download(**kw):
+            self.download_calls.append(kw)
+            return str(write(Path(self.tmp) / "hfcache" / "entries_index.jsonl", data))
+        self.download_calls = []
+        return mock.patch("huggingface_hub.hf_hub_download", side_effect=download)
+
+    def test_without_a_mirror_the_entries_come_from_the_pinned_dataset_file(self):
+        env = self.download_env()
+        with self.fake_download():
+            rc, out, err, _ = self.go([], env)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.download_calls, [{"repo_id": ENTRIES_REPO, "filename": "entries_index.jsonl",
+                                                "repo_type": "dataset", "revision": ENTRIES_REV}])
+        self.assertEqual((self.root / "work/m7/kb/entries_index.jsonl").read_bytes(), self.rel.entries)
+
+    def test_a_downloaded_file_with_the_wrong_hash_fails_closed(self):
+        env = self.download_env()
+        with self.fake_download(b"tampered\n"):
+            rc, out, err, _ = self.go([], env)
         self.assertEqual(rc, 2)
-        self.assertEqual(err.strip(), "error: the fact entries are not published yet, so they cannot be downloaded. "
-                         "Run the installer with --mirror DIR, where DIR/entries/entries_index.jsonl is the release's "
-                         "entries index.")
-        self.assertFalse((self.root / "work/m7/kb/entries_index.jsonl").exists())
+        self.assertTrue(err.startswith("error: the fact entries index does not match this release (sha256 "), err)
+        rc, out, err, _ = self.go(["check"])                         # the checker refuses it too, and no answer starts
+        self.assertEqual(rc, 2)
+        self.assertIn("does not match this release", err)
+
+    def test_a_download_error_fails_closed_and_names_the_repository_and_revision(self):
+        env = self.download_env()
+        for exc in (OSError("network is unreachable"), ValueError("not found")):
+            with mock.patch("huggingface_hub.hf_hub_download", side_effect=exc):
+                rc, out, err, _ = self.go([], env)
+            self.assertEqual(rc, 2)
+            self.assertEqual(err.strip(), f"error: the fact entries index could not be downloaded from the dataset "
+                             f"{ENTRIES_REPO} at revision {ENTRIES_REV[:8]}. Check the network connection and run the "
+                             "installer again while online.")
+            self.assertNotIn("network is unreachable", err)
+            self.assertFalse((self.root / "work/m7/kb/entries_index.jsonl").exists())
+
+    def test_no_network_use_in_the_mirror_path(self):
+        env = core.Env(self.root, mirror=self.rel.remote, hf_cache=self.hf)
+        env.machine, env.memory_gb, env.list_models = lambda: ("Darwin", "arm64"), lambda: 64.0, lambda: ["gemma-4-31b-it-4bit"]
+        env.run = lambda cmd, cwd=None, env=None: 0
+        with mock.patch("huggingface_hub.hf_hub_download", side_effect=AssertionError("network")):
+            rc, out, err, _ = self.go([], env)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual((self.root / "work/m7/kb/entries_index.jsonl").read_bytes(), self.rel.entries)
 
     def test_a_mirror_without_the_entries_file_refuses(self):
         (self.rel.remote / "entries/entries_index.jsonl").unlink()
@@ -358,11 +401,26 @@ class Entries(Base):
         self.assertEqual((rc, err), (0, ""))
         self.assertIn("entries", env.fetched)
 
+    def test_repair_downloads_missing_and_corrupt_entries_again(self):
+        self.install()
+        entries = self.root / "work/m7/kb/entries_index.jsonl"
+        for damage in (lambda: entries.write_bytes(b"bad"), entries.unlink):
+            damage()
+            env = self.download_env()
+            with self.fake_download():
+                rc, out, err, _ = self.go(["--repair"], env)
+            self.assertEqual((rc, err), (0, ""), out)
+            self.assertEqual(len(self.download_calls), 1)
+            self.assertEqual(entries.read_bytes(), self.rel.entries)
+
     def test_template_has_the_entries_section_and_a_named_source(self):
         t = json.loads((ROOT / "installer/manifest_template.json").read_text())
         self.assertEqual(t["config"], "RE")
         self.assertIn("work/m7/kb/entries_index.jsonl", t["entries"]["file"])
-        self.assertEqual(t["entries"]["source"]["kind"], "mirror")
+        src = t["entries"]["source"]
+        self.assertEqual((src["kind"], src["repo"], src["repo_type"], src["file"], src["folder"]),
+                         ("hf_dataset", "aywengo/kafka-sre-fact-entries-v4", "dataset", "entries_index.jsonl", "entries"))
+        self.assertIsNone(src["revision"])
         self.assertIsNone(t["entries"]["sha256"])
 
 
@@ -521,7 +579,8 @@ class Generator(Base):
         args = dict(template=self.template, configs=self.configs, frozen=self.frozen,
                     index_dir=self.rel.remote / "index", dataset_revision=DATASET_REV,
                     reranker_snapshot=self.snapdir, catalogues_dir=self.rel.remote / "catalogues",
-                    runtime_tag="v4.0.0", entries_index=self.entries_index, entries_record=self.entries_record)
+                    runtime_tag="v4.0.0", entries_index=self.entries_index, entries_record=self.entries_record,
+                    entries_revision=ENTRIES_REV)
         args.update(over)
         return gen.generate(**args)
 
@@ -539,6 +598,9 @@ class Generator(Base):
         self.assertEqual(m["model"]["files"]["config.json"], R["sha256_config_json"])
         self.assertEqual(m["index"]["sha256"], sha(self.rel.chunks))
         self.assertEqual(m["index"]["revision"], DATASET_REV)
+        self.assertEqual(m["entries"]["source"], {"kind": "hf_dataset", "repo": "aywengo/kafka-sre-fact-entries-v4",
+                                                  "repo_type": "dataset", "revision": ENTRIES_REV,
+                                                  "file": "entries_index.jsonl", "folder": "entries"})
         self.assertEqual(m["reranker"]["files"], {n: sha(b) for n, b in self.rel.rr.items()})
         self.assertEqual(m["catalogues"]["hash"], self.rel.cat_hash)
         self.assertEqual(m["launch"]["env"], {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
@@ -561,9 +623,30 @@ class Generator(Base):
                            "--index-dir", str(self.rel.remote / "index"), "--dataset-revision", DATASET_REV,
                            "--reranker-snapshot", str(self.snapdir), "--catalogues", str(self.rel.remote / "catalogues"),
                            "--runtime-tag", "v4.0.0", "--out", str(out),
-                           "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record)])
+                           "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record),
+                           "--entries-revision", ENTRIES_REV])
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(out.read_text())["runtime"]["tag"], "v4.0.0")
+        written = json.loads(out.read_text())
+        self.assertEqual(written["runtime"]["tag"], "v4.0.0")
+        self.assertEqual(written["entries"]["source"]["revision"], ENTRIES_REV)
+
+    def test_the_generator_rejects_a_short_or_missing_entries_revision(self):
+        for bad in ("short", ENTRIES_REV[:39], ENTRIES_REV + "0", "E" * 40, "", None):
+            with self.assertRaises(gen.ManifestError, msg=repr(bad)):
+                self.make(entries_revision=bad)
+        files = {"t": self.template, "c": self.configs, "f": self.frozen}
+        a = [str(write(Path(self.tmp) / (k + ".json"), json.dumps(v))) for k, v in files.items()]
+        base = ["--template", a[0], "--configs", a[1], "--frozen", a[2],
+                "--index-dir", str(self.rel.remote / "index"), "--dataset-revision", DATASET_REV,
+                "--reranker-snapshot", str(self.snapdir), "--catalogues", str(self.rel.remote / "catalogues"),
+                "--runtime-tag", "v4.0.0", "--out", str(Path(self.tmp) / "o.json"),
+                "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record)]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(gen.main([*base, "--entries-revision", "abc1234"]), 2)
+        self.assertIn("40-character", err.getvalue())
+        self.assertFalse((Path(self.tmp) / "o.json").exists())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):      # the option is required
+            gen.main(base)
 
     def test_every_disagreement_stops_the_generator(self):
         with self.assertRaises(gen.ManifestError):

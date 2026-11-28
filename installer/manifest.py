@@ -4,6 +4,7 @@
 Inputs (all paths are arguments; nothing is read from the home directory and no path is written out):
   --config    RE (default)                          (the release configuration: lookup cards and fact entries)
   --entries-index work/m7/kb/entries_index.jsonl and --entries-record kafka_sre_rag/kb_entries.json
+  --entries-revision  the full 40-character commit of the public entries dataset (the template names the repository)
   --configs   eval/m7/release_test/configs.json     (the chosen config: model repo, commit, file hashes, the ask command)
   --frozen    kafka_sre_rag/frozen.json             (index hash and chunk count, reranker revision)
   --index-dir the uploaded dataset folder           (chunks.jsonl and SHA256SUMS)
@@ -18,6 +19,7 @@ Usage: .venv/bin/python installer/manifest.py --configs ... --out installer/mani
 """
 import argparse
 import json
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -56,7 +58,7 @@ def launch_argv(ask_command):
 
 
 def generate(template, configs, frozen, index_dir, dataset_revision, reranker_snapshot, catalogues_dir,
-             runtime_tag, entries_index, entries_record, omlx_build=None, config="RE"):
+             runtime_tag, entries_index, entries_record, entries_revision, omlx_build=None, config="RE"):
     R, m = configs[config], json.loads(json.dumps(template))
     m["config"] = config
     index_dir, snap, cat = Path(index_dir), Path(reranker_snapshot), Path(catalogues_dir)
@@ -85,7 +87,10 @@ def generate(template, configs, frozen, index_dir, dataset_revision, reranker_sn
     need(rgot == E["record_sha256"], f"the entries record has sha256 {rgot}, configs.json {config} says {E['record_sha256']}")
     need(count == rec["entries"] == E["entries"], f"entries: file {count}, record {rec['entries']}, configs.json {E['entries']}")
     need(rec["file"] == E["index"] == m["entries"]["file"], "the entries file name differs between record, configs.json and template")
+    need(re.fullmatch(r"[0-9a-f]{40}", entries_revision or ""),
+         "the entries revision must be a full 40-character commit (lower-case hex)")
     m["entries"].update(sha256=egot, entries=count, record_sha256=rgot)
+    m["entries"]["source"]["revision"] = entries_revision
 
     # reranker
     rr = frozen["retrieval"]["reranker"]
@@ -138,13 +143,14 @@ def main(argv=None):
     ap.add_argument("--config", default="RE")
     ap.add_argument("--entries-index", required=True)
     ap.add_argument("--entries-record", required=True)
+    ap.add_argument("--entries-revision", required=True)
     ap.add_argument("--omlx-build", default=None)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     load = lambda p: json.loads(Path(p).read_text(encoding="utf-8"))
     try:
         m = generate(load(a.template), load(a.configs), load(a.frozen), a.index_dir, a.dataset_revision,
-                     a.reranker_snapshot, a.catalogues, a.runtime_tag, a.entries_index, a.entries_record, a.omlx_build, a.config)
+                     a.reranker_snapshot, a.catalogues, a.runtime_tag, a.entries_index, a.entries_record, a.entries_revision, a.omlx_build, a.config)
     except ManifestError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

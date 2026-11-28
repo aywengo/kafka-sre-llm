@@ -54,12 +54,12 @@ def msg_index_mismatch(got, want):
 
 def msg_entries_missing():
     return ("error: the fact entries index is missing (work/m7/kb/entries_index.jsonl); the release configuration needs it. "
-            "Run the installer again with the --mirror folder that holds it (the entries are not published yet).")
+            "Run the installer again while online.")
 
 
 def msg_entries_mismatch(got, want):
     return (f"error: the fact entries index does not match this release (sha256 {got[:12]} instead of {want[:12]}). "
-            "Run the installer with --repair and the --mirror folder that holds it.")
+            "Run the installer with --repair while online.")
 
 
 def msg_entries_record(got, want):
@@ -67,9 +67,9 @@ def msg_entries_record(got, want):
             f"(sha256 {got[:12]} instead of {want[:12]}). Restore it from the release tag.")
 
 
-def msg_entries_unpublished():
-    return ("error: the fact entries are not published yet, so they cannot be downloaded. "
-            "Run the installer with --mirror DIR, where DIR/entries/entries_index.jsonl is the release's entries index.")
+def msg_entries_download(repo, rev):              # a failed download: no network, file or revision not found
+    return (f"error: the fact entries index could not be downloaded from the dataset {repo} at revision {rev[:8]}. "
+            "Check the network connection and run the installer again while online.")
 
 
 def msg_reranker_missing(model, rev):
@@ -245,14 +245,21 @@ class Env:
                           local_dir=str(dest))
 
     def fetch_entries(self, dest, m):
-        """The entries index. Publishing it is not decided (W10): a mirror satisfies the source, nothing else does."""
+        """The entries index: from the mirror's entries/ folder, else that one file of the public dataset at the
+        pinned revision. The caller checks its sha256 and record either way."""
         src = m["entries"]["source"]
-        if not self.mirror:
-            raise InstallError(msg_entries_unpublished(), "missing")
-        f = self.mirror / src["folder"] / src["file"]
-        if not f.is_file():
-            raise InstallError(msg_entries_missing(), "missing")
         dest = Path(dest)
+        if self.mirror:
+            f = self.mirror / src["folder"] / src["file"]
+            if not f.is_file():
+                raise InstallError(msg_entries_missing(), "missing")
+        else:
+            try:
+                from huggingface_hub import hf_hub_download
+                f = Path(hf_hub_download(repo_id=src["repo"], filename=src["file"], repo_type=src["repo_type"],
+                                         revision=src["revision"]))
+            except Exception:          # no network, repository or revision not found, offline mode: all the same to the user
+                raise InstallError(msg_entries_download(src["repo"], src["revision"]), "missing")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(f, dest)
 
@@ -386,12 +393,14 @@ class Installer:
         unset = "(filled in at release)"
         r8 = lambda k: str(m[k]["revision"])[:8] if m[k]["revision"] else unset
         repo = lambda k: m[k]["repo"] or unset
+        es = m["entries"]["source"]
+        entries_src = f"{es.get('repo') or unset} (dataset) at {str(es['revision'])[:8] if es.get('revision') else unset}"
         return [
             f"preflight: Apple Silicon, memory >= {MIN_MEM_GB} GB, free disk >= {MIN_DISK_GB} GB, Python >= 3.10, "
             "oMLX reachable at OMLX_URL (a warning when it is not on this machine)",
             "venv: .venv and pip install -r requirements.txt",
             f"index: {m['index']['repo']} (dataset) at {r8('index')} -> {INDEX_REL}; SHA256SUMS and the frozen.json hash checked; "
-            f"the fact entries index (--kb-entries) -> {ENTRIES_REL}, sha256 and record checked (from --mirror: not published yet)",
+            f"the fact entries index (--kb-entries): {entries_src} -> {ENTRIES_REL}, sha256 and record checked (from --mirror: its entries/ folder)",
             f"reranker: {repo('reranker')} at {r8('reranker')} into the Hugging Face cache; every file checked",
             f"catalogues: fetch_sources.py, fetch_catalogue_sources.py, build_catalogues.py -> {CATALOGUES_REL}; hash checked",
             f"model: {repo('model')} at {r8('model')}; every file's sha256 checked",
