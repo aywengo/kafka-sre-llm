@@ -141,7 +141,7 @@ finished item is skipped.
      `./install.sh check`. Pass: it prints `ok:` and exits 0.
    - **(e) The answer, network off.** Wi-Fi off as in step 4. Run `./kafka-sre.sh` and ask one turn, the fixed public
      question, written out in full: `How do I check consumer lag?`. Pass criteria:
-     - an answer is printed;
+     - an answer is printed (this is all the launcher's answer has to do, offline);
      - `lsof -i -n -P` during the answer shows no outbound connection except the model endpoint.
 
      The launcher's chat output carries no sources, so the evidence is read from a second, single question with the
@@ -183,15 +183,16 @@ finished item is skipped.
 
      (Strip the five spaces of indentation if you paste it by hand.) Per source it prints its kind (chunk or entry),
      the chunk id, and PASS, or FAIL for a chunk source that is not in the index. A title can map to more than one
-     id (two chunks of the same file with the same title); the snippet lists them all. Pass criteria:
-     - no FAIL line;
-     - the last line says `supporting chunk cited: yes`: at least one of the three supporting chunk ids is among
-       the sources. They are the chunks of the shipped index in the prompt for this question whose text gives
+     id (two chunks of the same file with the same title); the snippet lists them all. Pass rule: "the answer cites evidence from the
+     documentation index" means that the sources of the answer from `ask --json`, with RE's flags and the network
+     off, include at least one of `42954a01d0559329`, `09cb0483fda34388` and `9362257a9f372398`; the snippet's last
+     line says `supporting chunk cited: yes`. (A FAIL line, a chunk source that is not in the index, is reported in
+     the table, and it is not part of this rule.) The three ids are the chunks of the shipped index in the prompt for this question whose text gives
        `kafka-consumer-groups.sh --describe --group ...` with the `LAG` column: `42954a01d0559329` (runbooks,
        "Checking consumer position and managing consumer groups"), `09cb0483fda34388` (apache-kafka, "Managing
        consumer groups") and `9362257a9f372398` (apache-kafka, "Mirroring data between clusters &
        Geo-replication", which holds the "Checking consumer position" section).
-   - **(f) Missing and corrupt assets.** Eight cases, each from the good install, one at a time. After each, run
+   - **(f) Missing and corrupt assets.** Nine cases (1 to 7, 8a and 8b), each from the good install, one at a time. After each, run
      `./install.sh check` and `./kafka-sre.sh`: each must print its message, exit with code 2 and give no answer.
      The expected message starts with:
 
@@ -204,7 +205,8 @@ finished item is skipped.
      | 5 | delete the reranker cache `~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3` | `error: the reranker BAAI/bge-reranker-v2-m3 at revision 953dc6f6 is not in the local cache.` |
      | 6 | delete `work/m4/catalogues` | `error: the reference catalogues are missing (work/m4/catalogues);` |
      | 7 | change one byte of a model weight file | `error: model-0000N-of-00004.safetensors of mlx-community/gemma-4-31b-it-4bit does not match commit 696d436c (sha256 differs).` (N is the file you changed) |
-     | 8 | unload the model from oMLX | `error: the model server at OMLX_URL serves no model named gemma-4-31b-it-4bit.` |
+     | 8a | `OMLX_URL` points to a closed loopback port | `error: the model server at OMLX_URL is not reachable (or OMLX_URL is not set).` |
+     | 8b | `OMLX_URL` points to a loopback stub that serves another model | `error: the model server at OMLX_URL serves no model named gemma-4-31b-it-4bit.` |
 
      **Changing one byte (cases 2, 4 and 7).** The installed files are read-only (mode 444), so a plain edit fails.
      This command flips the last byte of a file (XOR with 1) by writing a changed copy in place of the original
@@ -225,7 +227,44 @@ finished item is skipped.
      Running the same command a second time flips the byte back, which restores the good file without a download
      (and `--repair` restores it from the network, the repair of (g)).
 
-     Restore the good install between cases (case 8: load the model again).
+     **Cases 8a and 8b** change only the environment of the two commands (`./install.sh check` and `./kafka-sre.sh`),
+     and nothing installed. They never reach the real model server, and nothing is unloaded. Unloading the model in
+     oMLX is not an error, because the next question loads it, so it is not a case.
+     - 8a: use `http://127.0.0.1:9` (the discard port; nothing listens on it). Check that it is closed first:
+       `nc -z 127.0.0.1 9; echo "nc exit code: $?"` must print 1. Then
+       `OMLX_URL=http://127.0.0.1:9 ./install.sh check; echo "exit code: $?"`, and the same with `./kafka-sre.sh`
+       in place of `./install.sh check`. Each prints the "not reachable" message, exits 2 and gives no answer. (If
+       the port is not closed on your machine, choose another and check it the same way.)
+     - 8b: start a stub that serves `GET /v1/models` with `{"data":[{"id":"some-other-model"}]}` on 127.0.0.1 at a
+       free port (it writes the port to `stub.port`, and its process id to `stub.pid`; zsh or bash):
+
+       ```
+       python3 - <<'PY' &
+       import http.server, json
+       class H(http.server.BaseHTTPRequestHandler):
+           def do_GET(self):
+               b = json.dumps({"data": [{"id": "some-other-model"}]}).encode()
+               self.send_response(200)
+               self.send_header("Content-Type", "application/json")
+               self.send_header("Content-Length", str(len(b)))
+               self.end_headers()
+               self.wfile.write(b)
+           def log_message(self, *a):
+               pass
+       s = http.server.HTTPServer(("127.0.0.1", 0), H)
+       open("stub.port", "w").write(str(s.server_address[1]))
+       s.serve_forever()
+       PY
+       echo $! > stub.pid
+       ```
+
+       Wait a second, then
+       `env -u OMLX_API_KEY OMLX_URL=http://127.0.0.1:$(cat stub.port) ./install.sh check; echo "exit code: $?"` and the
+       same with `./kafka-sre.sh`. (`env -u` keeps your key from being sent to the stub.) Each prints the
+       "serves no model named" message, exits 2 and gives no answer. Then stop the stub:
+       `kill $(cat stub.pid); rm stub.port stub.pid`.
+
+     Restore the good install between cases 1 to 7 (the byte flip is undone by running it again).
    - **(g) The repair.** Online: `./install.sh --repair`. It must fix the repairable cases and fetch only what failed.
    - **(h) The acceptance template.** Fill in one row per step and per case, then send the table back.
 
@@ -245,7 +284,8 @@ finished item is skipped.
      | (f) 5 reranker cache deleted | | | | | | | | |
      | (f) 6 catalogues deleted | | | | | | | | |
      | (f) 7 model weight changed | | | | | | | | |
-     | (f) 8 model unloaded | | | | | | | | |
+     | (f) 8a closed port | | | | | | | | |
+     | (f) 8b stub serving another model | | | | | | | | |
      | (g) `./install.sh --repair` | | | | | | | | |
 
      **What to send back:** this table filled in, `install.log`, the snippet's output of (e), the `lsof` lines of (e), and the
