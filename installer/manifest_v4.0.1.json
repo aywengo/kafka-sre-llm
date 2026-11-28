@@ -3,7 +3,7 @@
  "release": "v4.0.1",
  "config": "RE",
  "runtime": {
-  "tag": "v4.0.0"
+  "tag": "v4.0.1"
  },
  "index": {
   "repo": "aywengo/kafka-sre-docs-index-v3",
@@ -29,10 +29,12 @@
   "record": "kafka_sre_rag/kb_entries.json",
   "record_sha256": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577",
   "source": {
-   "kind": "mirror",
-   "folder": "entries",
+   "kind": "hf_dataset",
+   "repo": "aywengo/kafka-sre-fact-entries-v4",
+   "repo_type": "dataset",
+   "revision": "45e2a57bdb58889f80097542d1c8c940513d3215",
    "file": "entries_index.jsonl",
-   "published": "not decided (W10): until the entries are published the installer takes them from --mirror only"
+   "folder": "entries"
   }
  },
  "reranker": {
