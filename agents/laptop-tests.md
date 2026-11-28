@@ -137,8 +137,11 @@ finished item is skipped.
      `$pipestatus[1]`; it must be read right after the pipe, on the same line). The clock time of a line is when it was
      printed, that is, the end of that step; the start of a step is the time of the line before. Also note each
      step's bytes (from the sizes above).
-   - **(d) The check.** Load `gemma-4-31b-it-4bit` in oMLX (the folder is `models/gemma-4-31b-it-4bit`), then
-     `./install.sh check`. Pass: it prints `ok:` and exits 0.
+   - **(d) The check.** Nothing has to be loaded by hand. oMLX runs in the Owner's account and
+     already has `gemma-4-31b-it-4bit` at the same commit 696d436c; `./install.sh check` only needs the server to list
+     that model, and the first question loads it. The copy in the new account's `models/gemma-4-31b-it-4bit` is the
+     one the installer verifies, and the one case 7 changes. Run `./install.sh check`. Pass: it prints `ok:` and
+     exits 0.
    - **(e) The answer, network off.** Wi-Fi off as in step 4. Run `./kafka-sre.sh` and ask one turn, the fixed public
      question, written out in full: `How do I check consumer lag?`. Pass criteria:
      - an answer is printed (this is all the launcher's answer has to do, offline);
@@ -192,6 +195,8 @@ finished item is skipped.
        "Checking consumer position and managing consumer groups"), `09cb0483fda34388` (apache-kafka, "Managing
        consumer groups") and `9362257a9f372398` (apache-kafka, "Mirroring data between clusters &
        Geo-replication", which holds the "Checking consumer position" section).
+   - **Network on again.** After (e), turn Wi-Fi back on. The `check` and the launcher of every case in (f) work
+     either way, but the repairs need the network.
    - **(f) Missing and corrupt assets.** Nine cases (1 to 7, 8a and 8b), each from the good install, one at a time. After each, run
      `./install.sh check` and `./kafka-sre.sh`: each must print its message, exit with code 2 and give no answer.
      The expected message starts with:
@@ -264,8 +269,15 @@ finished item is skipped.
        "serves no model named" message, exits 2 and gives no answer. Then stop the stub:
        `kill $(cat stub.pid); rm stub.port stub.pid`.
 
-     Restore the good install between cases 1 to 7 (the byte flip is undone by running it again).
-   - **(g) The repair.** Online: `./install.sh --repair`. It must fix the repairable cases and fetch only what failed.
+     **Restoring between cases** (network on):
+     - after a delete case (1, 3, 5, 6), run `./install.sh --repair` before the next case. Note its time (use the
+       pipe of (c)) and that it fetched only what failed (the other steps say `skipped`);
+     - a byte flip (cases 2, 4, 7) is undone by running the same command again, without a download. Also run
+       `./install.sh --repair` once for case 4 and once for case 2, before undoing the flip, to test the repair of a
+       changed file (it replaces the read-only file; it must not crash).
+   - **(g) The repairs.** (g) is the record of these runs of `./install.sh --repair` (online): one per delete case
+     (1, 3, 5, 6), and one for case 4 and one for case 2, each with its message, exit code (0), time, and the steps
+     that fetched something. Each must fix its case and fetch only what failed.
    - **(h) The acceptance template.** Fill in one row per step and per case, then send the table back.
 
      | Step or case | Clock time of the line (from the pipe) | Start time | End time | Bytes | Pass or fail | The message seen | Exit code | Notes |
@@ -286,7 +298,12 @@ finished item is skipped.
      | (f) 7 model weight changed | | | | | | | | |
      | (f) 8a closed port | | | | | | | | |
      | (f) 8b stub serving another model | | | | | | | | |
-     | (g) `./install.sh --repair` | | | | | | | | |
+     | (g) `--repair` after case 1 | | | | | | | | |
+     | (g) `--repair` after case 2 (changed file) | | | | | | | | |
+     | (g) `--repair` after case 3 | | | | | | | | |
+     | (g) `--repair` after case 4 (changed file) | | | | | | | | |
+     | (g) `--repair` after case 5 | | | | | | | | |
+     | (g) `--repair` after case 6 | | | | | | | | |
 
      **What to send back:** this table filled in, `install.log`, the snippet's output of (e), the `lsof` lines of (e), and the
      full text of any message that does not start as listed.
