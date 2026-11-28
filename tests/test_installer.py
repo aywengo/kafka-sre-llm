@@ -64,7 +64,7 @@ class Release:
         for n, b in self.model.items():
             write(self.remote / "model" / n, b)
         self.manifest = {
-            "schema": 1, "release": "v4.0.0", "config": "RE", "runtime": {"tag": "v4.0.0"},
+            "schema": 1, "release": "v4.0.1", "config": "RE", "runtime": {"tag": "v4.0.1"},
             "index": {"repo": "owner/index", "repo_type": "dataset", "revision": DATASET_REV, "file": "chunks.jsonl",
                       "install_to": "work/v3/chunks_s1.jsonl", "sha256": sha(self.chunks), "chunks": 2,
                       "sha256sums": {"chunks.jsonl": sha(self.chunks)}},
@@ -179,7 +179,7 @@ class HappyPath(Base):
         self.assertEqual((self.root / "work/v3/chunks_s1.jsonl").read_bytes(), self.rel.chunks)
         self.assertTrue((self.snap() / "assets/tok.json").is_file())
         info = json.loads((self.root / "work/INSTALLED.json").read_text())
-        self.assertEqual(info["release"], "v4.0.0")
+        self.assertEqual(info["release"], "v4.0.1")
         self.assertNotIn(LOOP, json.dumps(info))
         self.assertIn([str(self.root / ".venv/bin/python"), "-m", "kafka_sre_rag", "verify"], env.commands)
         self.assertIn([str(self.root / ".venv/bin/python"), "-m", "pip", "install", "-r", "requirements.txt"], env.commands)
@@ -579,7 +579,7 @@ class Generator(Base):
         args = dict(template=self.template, configs=self.configs, frozen=self.frozen,
                     index_dir=self.rel.remote / "index", dataset_revision=DATASET_REV,
                     reranker_snapshot=self.snapdir, catalogues_dir=self.rel.remote / "catalogues",
-                    runtime_tag="v4.0.0", entries_index=self.entries_index, entries_record=self.entries_record,
+                    runtime_tag="v4.0.1", entries_index=self.entries_index, entries_record=self.entries_record,
                     entries_revision=ENTRIES_REV)
         args.update(over)
         return gen.generate(**args)
@@ -610,7 +610,7 @@ class Generator(Base):
 
     def test_generated_manifest_loads_in_the_installer(self):
         path = write(Path(self.tmp) / "gen.json", json.dumps(self.make()))
-        self.assertEqual(core.load_manifest(path)["release"], "v4.0.0")
+        self.assertEqual(core.load_manifest(path)["release"], "v4.0.1")
 
     def test_cli_writes_the_file(self):
         files = {"t": self.template, "c": self.configs, "f": self.frozen}
@@ -622,12 +622,12 @@ class Generator(Base):
             rc = gen.main(["--template", a[0], "--configs", a[1], "--frozen", a[2],
                            "--index-dir", str(self.rel.remote / "index"), "--dataset-revision", DATASET_REV,
                            "--reranker-snapshot", str(self.snapdir), "--catalogues", str(self.rel.remote / "catalogues"),
-                           "--runtime-tag", "v4.0.0", "--out", str(out),
+                           "--runtime-tag", "v4.0.1", "--out", str(out),
                            "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record),
                            "--entries-revision", ENTRIES_REV])
         self.assertEqual(rc, 0)
         written = json.loads(out.read_text())
-        self.assertEqual(written["runtime"]["tag"], "v4.0.0")
+        self.assertEqual(written["runtime"]["tag"], "v4.0.1")
         self.assertEqual(written["entries"]["source"]["revision"], ENTRIES_REV)
 
     def test_the_generator_rejects_a_short_or_missing_entries_revision(self):
@@ -639,7 +639,7 @@ class Generator(Base):
         base = ["--template", a[0], "--configs", a[1], "--frozen", a[2],
                 "--index-dir", str(self.rel.remote / "index"), "--dataset-revision", DATASET_REV,
                 "--reranker-snapshot", str(self.snapdir), "--catalogues", str(self.rel.remote / "catalogues"),
-                "--runtime-tag", "v4.0.0", "--out", str(Path(self.tmp) / "o.json"),
+                "--runtime-tag", "v4.0.1", "--out", str(Path(self.tmp) / "o.json"),
                 "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record)]
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(gen.main([*base, "--entries-revision", "abc1234"]), 2)

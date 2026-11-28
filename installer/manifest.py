@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate installer/manifest_v4.0.0.json from the release's own records, so that no hash is typed by hand.
+"""Generate installer/manifest_v4.0.1.json from the release's own records, so that no hash is typed by hand.
 
 Inputs (all paths are arguments; nothing is read from the home directory and no path is written out):
   --config    RE (default)                          (the release configuration: lookup cards and fact entries)
@@ -11,11 +11,11 @@ Inputs (all paths are arguments; nothing is read from the home directory and no 
   --dataset-revision  the commit of the dataset on Hugging Face (the one the folder was uploaded as)
   --reranker-snapshot <hf cache>/models--BAAI--bge-reranker-v2-m3/snapshots/<revision>
   --catalogues work/m4/catalogues                   (CATALOGUES.json; the hash is recomputed and compared)
-  --runtime-tag v4.0.0
+  --runtime-tag v4.0.1
   --omlx-build  optional text (the oMLX build in use); the one value allowed to stay null
 
 Every cross-check that fails stops the generator with a message and writes nothing.
-Usage: .venv/bin/python installer/manifest.py --configs ... --out installer/manifest_v4.0.0.json
+Usage: .venv/bin/python installer/manifest.py --configs ... --out installer/manifest_v4.0.1.json
 """
 import argparse
 import json

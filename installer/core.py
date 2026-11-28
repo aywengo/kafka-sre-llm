@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-MANIFEST_NAME = "manifest_v4.0.0.json"
+MANIFEST_NAME = "manifest_v4.0.1.json"
 INDEX_REL = "work/v3/chunks_s1.jsonl"
 ENTRIES_REL = "work/m7/kb/entries_index.jsonl"
 ENTRIES_RECORD_REL = "kafka_sre_rag/kb_entries.json"
