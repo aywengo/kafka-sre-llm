@@ -20,7 +20,7 @@ language: [en]
 >   and without`: `serve` with RE's flags sends the same request bytes as the measured tree's `ask`.
 >
 > So every measured result below is v4.0.0's, unchanged and not re-measured. The installer acceptance, in a new macOS VM
-> on the Mac Studio on {{date}}: **{{met / not met}}** (section 2, "The installer"). Every result was measured on one Mac
+> on the Mac Studio on 2026-11-29: **met** (section 2, "The installer"). Every result was measured on one Mac
 > Studio, and no other hardware was measured (section 2, "Hardware measured").
 > The tag `v4.0.0` keeps this card as it was released, and the tag `v4.0.1` keeps the v4.0.1 text; this page is the
 > v4.1.0 text. Everything below that says "v4.0.0" describes the release that was measured.
@@ -116,7 +116,7 @@ RE. What a run with RE's settings shows:
   note.
 - **A `--dry-run` with RE's flags is labelled RE.** It prints the line without the note, and with `--json` it gives
   `measured: true`, though no model is called. The label names the configuration, not an answer.
-- **The label does not look at `--check`, `--revise` or `--mark-destructive`.** They were off in RE, but they act after
+- **`--check`, `--revise` and `--mark-destructive` do not remove the label, but the line notes them.** They were off in RE, and they act after
   the answer and are not among the runtime's reasons. So a run with RE's settings and one of them is still labelled RE.
   The line then ends with the note ``; the answer shown was then changed by <option>, which was not part of the measurement``, after the streamed note when there is one; <option> is each of those flags that is on, in the order `--check`, `--revise`, `--mark-destructive`, joined as `--check and --revise` or `--check, --revise and --mark-destructive`.
 - **The label cannot check the model's revision.** The runtime sees only the model id it asks the server for, not the
@@ -515,7 +515,7 @@ answers were scored by `eval2_score/3`. A later run on other hardware would be c
 | Errors, missing answers | 0, 0 |
 | Weakest kinds | `argocd_command` 3/7, `fix_manifest` 4/7, `is_real` 4/7 |
 
-### The installer: in v4.0.1, acceptance met in a macOS VM on the Mac Studio (one run)
+### The installer: v4.1.0 (installer B), acceptance met in a fresh macOS VM on the Mac Studio; v4.0.1's run below
 
 #### v4.1.0: installer B, the hash-locked dependencies
 
@@ -580,39 +580,41 @@ The new cases fail on installer A and must pass on B.
 
 Not settled on the host:
 - case 1, the full suite with no failure beyond five known ones, by name, with the installer, golden and prompt tests,
-  `verify` and the frozen hashes: {{host case 1}};
-- case 6, one smoke answer through the launcher from a fresh clone, in an idle server window: {{host case 6}}.
+  `verify` and the frozen hashes: PASS on its second attempt: 3,073 tests, 5 FAIL or ERROR, none beyond the five known ones; `verify` exit 0 with 7 prompt lines matching; the frozen hashes equal;
+- case 6, one smoke answer through the launcher from a fresh clone, in an idle server window: PASS: the smoke install from the mirror (3 min 23 s), `check` said `ok:`, and one answer through the launcher (about 105 s).
 
 **In the VM.**
 
 | Field | Value |
 |---|---|
-| Date | {{date}} |
-| Guest | {{guest}} |
-| Python | {{python}} |
-| Install time | {{install time}} |
-| Bytes received | {{bytes received}} |
-| The manifest | `installer/manifest_v4.1.0.json`, sha256 {{manifest sha256}} |
-| The offline answer | {{offline answer}} |
-| The missing-asset cases | {{missing-asset cases}} |
-| The repairs | {{repairs}} |
-| The 3.12 install | {{3.12 install}} |
-| The acceptance | **{{met / not met}}** |
+| Date | 2026-11-29 |
+| Guest | macOS 26.6.2 in a fresh tart VM (6 CPUs, 36 GB, 150 GB disk) |
+| Python | python.org 3.13.17; also 3.12.10 (case 17); Apple's 3.9.6 is refused with the range message (case 8) |
+| Install time | 12 min 42 s |
+| Bytes received | 20.99 GB |
+| The manifest | `installer/manifest_v4.1.0.json`, sha256 `b688a902433f79a6c346f20f07bdae1f2d6d3c97e3992ffda12a22c9d73189c7` |
+| The offline answer | network off (no default route, both outside probes failed before and after): the launcher answered, 29 text lines with no `error:` line, in 104 s; `ask --json` cited a supporting chunk (case 11); a sandboxed `ask` made 0 denied outbound attempts (case 12) |
+| The missing-asset cases | 8 cases (index, entries, reranker cache, catalogues: each missing or changed; a model weight changed; a closed port; a server without the model), each through `check`, the launcher, `ask` and `serve`: a clear error, exit 2, no answer |
+| The repairs | `--repair` after each of 7 cases fetched only its own part (index 10 MB, entries 0 MB, reranker 0 MB, catalogues 17 MB, model 2,263 MB), then `check` said `ok:` |
+| The 3.12 install | PASS: install with `--model-dir` (the model skipped, every file matching), `check` said `ok:`, and the dry run equals the host reference `17163e4e…` |
+| The acceptance | **met** |
+
+Host case 1 passed on its second attempt, and case 15 had one harness stop (a CRLF line ending in a wheel's `RECORD`, fixed in the kit, W73), as in W53.
 
 | Case | What is checked | Pass | Result |
 |---|---|---|---|
-| 7. Setup | A new VM, cloned from the clean copy kept from the v4.0.1 run, with the recovery-partition edit on the new copy only; Apple's Command Line Tools, python.org 3.13 and 3.12; the bundle of the release branch | the key-path test passes; the bundle's sha256 equals the host's and `git bundle verify` is ok; the keys reach the guest only through the environment | {{case 7}} |
-| 8. Install | the bare `./install.sh` (Apple's Python 3.9.6); `PYTHON=<3.13> ./install.sh --dry-run`; `PYTHON=<3.13> ./install.sh` | the bare run prints the supported-range message and exits 2; the dry run exits 0; the install exits 0 and its venv line names the lock; `pip freeze` equals the lock, 67 of 67; `INSTALLED.json` holds the lock's sha256, and every wheel hash in pip's report is in the lock | {{case 8}} |
-| 9. The measured wheels (new) | for each of the 67 packages, the `RECORD` lines of the files from the wheel, against the host venv's (without `__pycache__/`, `../../../bin/`, `INSTALLER`, `REQUESTED`, `direct_url.json` and `RECORD`) | equal, 67 of 67 | {{case 9}} |
-| 10. Check and launcher, network off | no default route for IPv4 or IPv6, and both outside probes fail, before and after the answer; `./install.sh check` (now with the venv check); the launcher | `ok:` and exit 0; one answer, no `error:` line, exit 0; `lsof` of the Python process shows only loopback | {{case 10}} |
-| 11. The runtime offline | `ask --json` with RE's flags and the fixed question, run directly with the offline variables unset, network off | exit 0; a supporting chunk cited, with 0 FAIL; only loopback. It may also pass on A | {{case 11}} |
-| 12. The offline guard (new) | network on, the offline variables unset; the same `ask --json` under a per-process `sandbox-exec` profile that denies outbound connections except loopback, with the system log streamed for its denials; first a positive control: `curl https://huggingface.co` under the profile must log a denial | an answer and exit 0, with 0 denied outbound attempts from the Python process | {{case 12}} |
-| 13. `serve` with the lookup cards (new) | network off, the offline variables unset; `serve` with RE's flags on loopback; `GET /v1/models`; one non-streamed `POST /v1/chat/completions` with the fixed question | 200, and 200 with an answer; in `kafka_sre`, a supporting chunk among `chunk_ids`, `lookup_cards` with catalogue hash `e319653a…`, and `kb_entries`; only loopback | {{case 13}} |
-| 14. Missing and corrupt assets | cases 1 to 6, 8a and 8b of the v4.0.1 run (below), each from a good install, through `./install.sh check`, the launcher, and (new) the direct `ask --json` and `serve` start; case 7 (a model file) through the first two only; case 5 (the reranker) also through the direct `ask` with the network on; then the repairs, whose bytes are recorded (not a pass condition; the case 5 figure is measured again under huggingface_hub 2.4.0) | each prints its message, exits 2 and gives no answer, and `serve` does not start listening; in case 5 the refusal comes before any download, no reranker folder is left, and under 1 MB is received; each repair fetches only the damaged step, and `check` then says `ok:` | {{case 14}} |
-| 15. Dependency drift (new) | one byte flipped in a pure-Python file of a locked package in `.venv`, the file named before the run | `check` and the launcher print "the Python package <name> in .venv does not match the release lock", exit 2, no answer; `--repair` reinstalls only that package, and `check` then says `ok:` | {{case 15}} |
-| 16. pip refuses a bad lock (new) | a second fresh clone, network on: (a) one sha256 of a small package, named before, changed in the lock; (b) an extra line without a hash | (a) pip's "THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE", naming the package; (b) pip's "Hashes are required in --require-hashes mode"; exit 2 in both; the clone's `.venv` holds only pip, with no lock marker, and steps 3 to 9 never ran | {{case 16}} |
-| 17. The prompt in the VM (new) | the messages that `ask --dry-run` prints with RE's flags for the fixed question, on the 3.13 install with the network off; then on a third clone installed with `PYTHON=<3.12>`, the first install's verified model folder (`--model-dir`) and the shared Hugging Face cache | the same sha256 as the host's dry run on `a9c0cc0` with the measured venv, on 3.13 and on 3.12; the 3.12 install exits 0 and its `check` says `ok:` | {{case 17}} |
-| 18. Privacy and records | a search of the guest disk for the key; the network-off evidence of cases 10, 11 and 13 and the sandbox log of case 12; the model server | 0 files hold the key; the evidence is kept; nothing is unloaded that another client loaded | {{case 18}} |
+| 7. Setup | A new VM, cloned from the clean copy kept from the v4.0.1 run, with the recovery-partition edit on the new copy only; Apple's Command Line Tools, python.org 3.13 and 3.12; the bundle of the release branch | the key-path test passes; the bundle's sha256 equals the host's and `git bundle verify` is ok; the keys reach the guest only through the environment | PASS: VM with 6 CPUs, 36 GB, 150 GB; key-path test passed; bundle sha256 equal on host and guest, `git bundle verify` ok, HEAD 5f2c30d |
+| 8. Install | the bare `./install.sh` (Apple's Python 3.9.6); `PYTHON=<3.13> ./install.sh --dry-run`; `PYTHON=<3.13> ./install.sh` | the bare run prints the supported-range message and exits 2; the dry run exits 0; the install exits 0 and its venv line names the lock; `pip freeze` equals the lock, 67 of 67; `INSTALLED.json` holds the lock's sha256, and every wheel hash in pip's report is in the lock | PASS: the bare run printed the range message and exited 2; dry run exit 0; install exit 0, venv line names the lock; `pip freeze` 67/67 equal; `INSTALLED.json` and pip's report match the lock |
+| 9. The measured wheels (new) | for each of the 67 packages, the `RECORD` lines of the files from the wheel, against the host venv's (without `__pycache__/`, `../../../bin/`, `INSTALLER`, `REQUESTED`, `direct_url.json` and `RECORD`) | equal, 67 of 67 | PASS: 67/67 packages with the same RECORD lines as the host venv |
+| 10. Check and launcher, network off | no default route for IPv4 or IPv6, and both outside probes fail, before and after the answer; `./install.sh check` (now with the venv check); the launcher | `ok:` and exit 0; one answer, no `error:` line, exit 0; `lsof` of the Python process shows only loopback | PASS: `check` ok, exit 0; the launcher answered (29 text lines, no `error:` line); `lsof` loopback only; network off before and after |
+| 11. The runtime offline | `ask --json` with RE's flags and the fixed question, run directly with the offline variables unset, network off | exit 0; a supporting chunk cited, with 0 FAIL; only loopback. It may also pass on A | PASS: 4 chunks, 6 entries, 0 FAIL; a supporting chunk cited; loopback only |
+| 12. The offline guard (new) | network on, the offline variables unset; the same `ask --json` under a per-process `sandbox-exec` profile that denies outbound connections except loopback, with the system log streamed for its denials; first a positive control: `curl https://huggingface.co` under the profile must log a denial | an answer and exit 0, with 0 denied outbound attempts from the Python process | PASS: positive control logged a denial; the sandboxed `ask` exited 0 with 0 denied attempts |
+| 13. `serve` with the lookup cards (new) | network off, the offline variables unset; `serve` with RE's flags on loopback; `GET /v1/models`; one non-streamed `POST /v1/chat/completions` with the fixed question | 200, and 200 with an answer; in `kafka_sre`, a supporting chunk among `chunk_ids`, `lookup_cards` with catalogue hash `e319653a…`, and `kb_entries`; only loopback | PASS: GET 200 and POST 200; supporting chunks among 10 `chunk_ids`; `lookup_cards` with catalogue hash `e319653a…`; loopback only |
+| 14. Missing and corrupt assets | cases 1 to 6, 8a and 8b of the v4.0.1 run (below), each from a good install, through `./install.sh check`, the launcher, and (new) the direct `ask --json` and `serve` start; case 7 (a model file) through the first two only; case 5 (the reranker) also through the direct `ask` with the network on; then the repairs, whose bytes are recorded (not a pass condition; the case 5 figure is measured again under huggingface_hub 2.4.0) | each prints its message, exits 2 and gives no answer, and `serve` does not start listening; in case 5 the refusal comes before any download, no reranker folder is left, and under 1 MB is received; each repair fetches only the damaged step, and `check` then says `ok:` | PASS: each case printed its message, exit 2, no answer; the reranker case: 12,550 bytes received, no folder left; each repair fetched only its part, `check` then `ok:` |
+| 15. Dependency drift (new) | one byte flipped in a pure-Python file of a locked package in `.venv`, the file named before the run | `check` and the launcher print "the Python package <name> in .venv does not match the release lock", exit 2, no answer; `--repair` reinstalls only that package, and `check` then says `ok:` | PASS: `check` and the launcher named `mdurl` and exited 2; `--repair` reinstalled only `mdurl`; `check` then `ok:` |
+| 16. pip refuses a bad lock (new) | a second fresh clone, network on: (a) one sha256 of a small package, named before, changed in the lock; (b) an extra line without a hash | (a) pip's "THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE", naming the package; (b) pip's "Hashes are required in --require-hashes mode"; exit 2 in both; the clone's `.venv` holds only pip, with no lock marker, and steps 3 to 9 never ran | PASS: (a) pip refused the changed hash, exit 2; (b) the extra line without a hash was refused, exit 2; no install ran |
+| 17. The prompt in the VM (new) | the messages that `ask --dry-run` prints with RE's flags for the fixed question, on the 3.13 install with the network off; then on a third clone installed with `PYTHON=<3.12>`, the first install's verified model folder (`--model-dir`) and the shared Hugging Face cache | the same sha256 as the host's dry run on `a9c0cc0` with the measured venv, on 3.13 and on 3.12; the 3.12 install exits 0 and its `check` says `ok:` | PASS: the 3.13 and the 3.12 dry runs both equal the host reference `17163e4e…`; the 3.12 install exited 0 and `check` said `ok:` |
+| 18. Privacy and records | a search of the guest disk for the key; the network-off evidence of cases 10, 11 and 13 and the sandbox log of case 12; the model server | 0 files hold the key; the evidence is kept; nothing is unloaded that another client loaded | PASS: 0 files hold the key; the network-off evidence and the sandbox log are kept; nothing of another client unloaded |
 
 #### v4.0.1: installer A, the accepted run (history)
 
@@ -893,7 +895,7 @@ installer section above -->
   (`MILESTONE.md`, rows K5/K6 and W33). Z2, its hidden look, was not run; the only hidden look of M7 went to RE.
 - **Other hardware.** Every result is from one Mac Studio. No laptop and no other hardware was measured for v4.0.0,
   v4.0.1 or v4.1.0. **The installer** is in v4.0.1 (installer A; its acceptance was met in a macOS VM on the Mac
-  Studio, one run) and in v4.1.0 (installer B; its acceptance: **{{met / not met}}**); see section 2.
+  Studio, one run) and in v4.1.0 (installer B; its acceptance: **met**); see section 2.
 - **`diagnose`**, the read-only tool calling on a cluster, is not in v4.0.0 or v4.1.0. T1 showed one violation for
   Gemma (above; W39, W48); for v4.1.0, see "Tool calling" above.
 - **Not measured for v4.1.0:** the wheel files that pip installs on Python 3.12 (the builds for 3.12), and the mlx and
@@ -1165,7 +1167,7 @@ blind. The Owner's adjudication panel shows no entry.
 **The RE label has limits** (section 1).
 - It checks the model id that the server is asked for, not the weights that the server serves.
 - A `--dry-run` with RE's flags is labelled RE, though no model is called.
-- `--check`, `--revise` and `--mark-destructive` do not remove the label, though they were off in RE.
+- `--check`, `--revise` and `--mark-destructive` do not remove the label, though they were off in RE; the line then notes that the answer shown was changed by the option.
 - It needs `eval/m7/release_test/configs.json` in the checkout; without it, nothing counts as RE.
 
 **`serve` is not labelled RE.**
