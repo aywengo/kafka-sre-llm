@@ -2,7 +2,7 @@
 import time
 from dataclasses import dataclass, field
 
-from . import config, measured_config, profiles, prompts
+from . import config, profiles, prompts
 
 GROUNDED_MODES = tuple(prompts.GROUNDED)  # EXPERIMENTAL: grounded-g1, grounded-g2
 LOOKUP_REASON = ("lookup cards (off by default; reference cards of the question's names follow the excerpts; measured in v4.0.0 only "
@@ -117,6 +117,7 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
     t3 = time.monotonic()
     named, named_line = None, ""
     if reasons == [NOT_REFERENCE, LOOKUP_REASON, KB_ENTRIES_REASON]:  # RE's flags; RE's exact settings replace the reasons
+        from . import measured_config  # lazy: only RE's flags need it (the closed chains pin the modules they import)
         ident, xb = gen.identity, getattr(gen, "extra_body", None)
         if declared is not None and ident.get("backend") == "stub":
             ident, xb = declared, declared.get("extra_body")
