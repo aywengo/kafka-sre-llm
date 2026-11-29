@@ -40,14 +40,18 @@ help reading a failure, often with cluster details they cannot paste into a host
 The assistant runs entirely offline on the engineer's machine. A working machine also runs
 an IDE, a browser, containers and often a local cluster; a dedicated workstation or server
 may have ample memory for full precision. Instead of a single hardware size, the assistant
-ships across a spectrum of model precision and quantisation versions, from 2-bit through
-native `bf16`:
+delivers four local precision builds from the same checkpoint, spanning a spectrum from
+2-bit through native `bf16`:
 
-| Tier | Target hardware | Precision / build | Memory the assistant may hold |
+| Build | Target hardware | Build type | Memory the assistant may hold |
 |---|---|---|---|
-| **Constrained local** | Memory-constrained local machines | 2-bit quantisation | under 12 GB |
-| **Standard local** | Mainstream developer machines | 4-bit quantisation | about 16 to 20 GB |
-| **High-memory / Workstation** | High-memory workstations and local servers | 8-bit to native `bf16` (full precision) | 32 GB and above |
+| **2-bit** | Memory-constrained local machines | Independent 2-bit quantised build | under 12 GB |
+| **4-bit** | Mainstream developer machines | Independent 4-bit quantised build | about 16 to 20 GB |
+| **8-bit** | High-capacity developer machines | Independent 8-bit quantised build | about 28 to 32 GB |
+| **BF16** | High-memory workstations and local servers | Native BF16 master build | 56 GB and above |
+
+Each build has its own hardware needs and measured quality, with bars measured and reported
+per hardware target.
 
 Limits across the entire spectrum:
 
@@ -153,9 +157,9 @@ is judged by its worst line.
 
 From v4.1.0 (the Owner's decision W67 of M7, 2026-11-29), each bar is measured and reported
 per hardware target, on questions that were not used to build or tune the assistant. A
-hardware target is a class of machine that a version ships for, across the precision
-spectrum (from constrained local machines to high-memory workstations and servers). A
-release names its hardware targets and the hardware it was measured on. A bar that was not
+hardware target is a class of machine that a version ships for, across the four precision
+builds (from 2-bit on memory-constrained machines to native BF16 on workstations and servers).
+A release names its hardware targets and the hardware it was measured on. A bar that was not
 measured on a target is reported as "not measured" for that target. The installer bar
 ("Installs and works offline") stays a release step of every release: on macOS its
 acceptance runs in a fresh macOS VM, because it tests the installer, not the hardware.
@@ -167,7 +171,7 @@ acceptance runs in a fresh macOS VM, because it tests the installer, not the har
 | Fast enough, thorough profile | Time to a complete answer in the opt-in thorough profile | Median at most 180 s, 90th percentile at most 300 s | proposed 2026-11-23 (the Owner's decision V2 of M7: recorded as proposed now, agreed only after the profile is measured) |
 | Fits | Memory held, network off | The table above | agreed |
 | Helps | Judged score against the same model without the index, per task type | A gain beyond noise on every task type | agreed |
-| Costs little to shrink | The same evaluation for each quantised build against native bf16 full precision, same index, same serving path | Loss inside a margin fixed before the run (5 points on the mechanical tier of the M4 evaluation), or a stated and accepted loss | agreed; wording amended 2026-11-18 |
+| Costs little to shrink | The same evaluation for each quantised build (8-bit, 4-bit, 2-bit) against the native BF16 master, same index, same serving path | Loss inside a margin fixed before the run (5 points on the mechanical tier of the M4 evaluation), or a stated and accepted loss | agreed; wording amended 2026-11-18 |
 | Artefacts are valid | Generated manifests and resources checked against pinned schemas; configuration keys against the real key lists; code that compiles | 95 % valid resources, 100 % existing keys | agreed |
 | Honest about gaps | Wrong refusals where the excerpts cover the question | At most 1 in 10 | agreed |
 | Complete | Answers that drop an essential, supported step | At most 1 in 10 | agreed |
@@ -203,11 +207,11 @@ difference.
 In order. Each step is a question to answer by measurement, not a commitment to a method.
 
 1. **Ship v3.0.0:** the retrieval runtime and the documentation index on the base model.
-2. **Fit per hardware target:** the same retrieval across the precision spectrum (from 2-bit
-   through native `bf16`), served by oMLX and GGUF backends, measured for quality, memory
-   and speed on each hardware target that a version ships for. It gates no release. Because
-   intelligence comes first, the question is how much quality the shrink costs, before how
-   fast it is.
+2. **Fit per hardware target:** the same retrieval across the four precision builds (native
+   BF16 master plus independent 8-bit, 4-bit and 2-bit builds), served by oMLX and GGUF
+   backends, measured for quality, memory and speed on each hardware target that a version
+   ships for. It gates no release. Because intelligence comes first, the question is how much
+   quality the shrink costs, before how fast it is.
 3. **Evaluation for the whole goal:** fresh question sets per task type, with mechanical
    checks where they exist (schema validation, key lists, code that compiles) and a
    reviewer's reading where they do not.
