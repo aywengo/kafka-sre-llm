@@ -2,12 +2,13 @@
 import time
 from dataclasses import dataclass, field
 
-from . import config, profiles, prompts
+from . import config, measured_config, profiles, prompts
 
 GROUNDED_MODES = tuple(prompts.GROUNDED)  # EXPERIMENTAL: grounded-g1, grounded-g2
 LOOKUP_REASON = ("lookup cards (off by default; reference cards of the question's names follow the excerpts; measured in v4.0.0 only "
                  "inside the release configuration RE, Gemma 4 31B 4-bit: their check Z3 passed on that model and failed on "
                  "Qwen3.8-27B; every other combination is unmeasured)")
+NOT_REFERENCE = "generator is not the reference model"
 KB_ENTRIES_REASON = ("knowledge-base entries (off by default; whole fact entries follow the frozen excerpts while the pack stays "
                      "within 10 items and 24,000 characters; measured in v4.0.0 only inside the release configuration RE: "
                      "Gemma 4 31B 4-bit, lookup cards, entries; audited 178 of 200 ok, 22 partial, 0 wrong, admitted under an "
@@ -29,6 +30,8 @@ class Answer:
     thorough: dict = None  # EXPERIMENTAL answer profile only: first_pass_text, record, draft_info, seconds; else None
     lookup: dict = None  # EXPERIMENTAL lookup cards only: cards_found, cards, chars, seconds, catalogue_sha256; else None
     kb_entries: dict = None  # EXPERIMENTAL entries only: added ids, skipped counts, candidates, pack_chars, seconds; else None
+    measured_as: str = None  # "RE" only for RE's exact settings (measured_config); the reasons are then empty; else None
+    measured_line: str = ""  # the line printed for a named configuration; "" otherwise
 
 
 def is_reference(gen, cfg):
@@ -42,13 +45,15 @@ def is_reference(gen, cfg):
 
 def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_token=None, rerank=True,
         max_tokens=None, profile="frozen", thorough=None, thorough_checker=None, kb=None, lookup_cards=False, lookup_kb=None,
-        kb_entries=None):
+        kb_entries=None, declared=None):
     """lookup_cards: EXPERIMENTAL (M7 KA1), off by default: the reference cards of the names in the question and the search
     terms follow the excerpts in the prompt (lookup_kb: a kb_lookup.KbLookup, or None for the shared one).
     thorough: a verify_pass.Profile (EXPERIMENTAL answer profile, off by default) with thorough_checker a
     service.AnswerChecker; the answer is then not streamed (on_token must be None).
     kb_entries: EXPERIMENTAL (M7 I4), off by default: a kb_entries.KbEntries; up to 4 fact entries follow the frozen pack (frozen
-    profile only). None: the pack and the prompt stay exactly as retrieval.select made them."""
+    profile only). None: the pack and the prompt stay exactly as retrieval.select made them.
+    declared: --dry-run only (the generator is then a stub): {backend, model, extra_body} as given on the command line, so that
+    RE's flags are named as RE; ignored for any other generator. The label is never sent to the model."""
     t_start = time.monotonic()
     if thorough is not None and (on_token is not None or thorough_checker is None):
         raise ValueError("the thorough answer profile needs an answer checker and is not streamed")
@@ -63,7 +68,7 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
     if k != "k6":
         reasons.append(f"k {k}")
     if not is_reference(gen, cfg):
-        reasons.append("generator is not the reference model")
+        reasons.append(NOT_REFERENCE)
     if profile != "frozen":
         reasons.append(profiles.unmeasured_reason(profile))
     if index_path and str(index_path) != str(profiles.index_file(profile, cfg)):
@@ -110,6 +115,13 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
                                          thorough, thorough_checker, kb=kb, t_start=t_start)
         text, toks, trunc = th["text"], th["tokens"], th["truncated"]
     t3 = time.monotonic()
+    named, named_line = None, ""
+    if reasons == [NOT_REFERENCE, LOOKUP_REASON, KB_ENTRIES_REASON]:  # RE's flags; RE's exact settings replace the reasons
+        ident, xb = gen.identity, getattr(gen, "extra_body", None)
+        if declared is not None and ident.get("backend") == "stub":
+            ident, xb = declared, declared.get("extra_body")
+        if measured_config.matches(ident, xb, lookup, kb_entries):
+            named, named_line, reasons = measured_config.NAME, measured_config.line(streamed=on_token is not None), []
     sources = [{"source": c["source"], "title": c["title"], "path": c["path"],
                 "bm25_rank": c.get("bm25_rank"), "ce_score": c.get("ce_score")} for c in chunks]
     timings = {"expand_s": t1 - t0, "retrieve_s": t2 - t1, "answer_s": t3 - t2}
@@ -119,4 +131,5 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
         timings.update(draft_s=th["seconds"]["draft"], thinking_s=th["seconds"]["thinking"],
                        check_s=th["seconds"]["check"])
     return Answer(text, sources, exp, timings,
-                  not reasons, toks, trunc, reasons, msgs, profiles.manifest_fields(profile), th, lookup, kb_info)
+                  not reasons, toks, trunc, reasons, msgs, profiles.manifest_fields(profile), th, lookup, kb_info,
+                  measured_as=named, measured_line=named_line)

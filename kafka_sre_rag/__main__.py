@@ -356,6 +356,8 @@ def run_one(question, gen, cfg, a, checker=None):
         kw.update(lookup_cards=True, lookup_kb=a.lookup_kb)
     if getattr(a, "kb_entries_obj", None) is not None:  # off: the call stays exactly as it was
         kw["kb_entries"] = a.kb_entries_obj
+    if a.dry_run:  # B54: RE's flags are named as RE also in a dry run (the generator is a stub); the label is not sent
+        kw["declared"] = {"backend": a.backend, "model": a.model, "extra_body": a.extra_body}
     if thorough is not None:  # off: the call stays exactly as it was
         if thorough.verify and thorough.cards and getattr(a, "thorough_kb", None) is None:  # loaded once (chat)
             from .kb_lookup import KbLookup
@@ -394,6 +396,7 @@ def run_one(question, gen, cfg, a, checker=None):
         out = {"question": question, "text": ans.text if shown is None else shown, "sources": ans.sources,
                "expansion": ans.expansion, "timings": ans.timings, "measured": ans.measured, "tokens": ans.tokens,
                "truncated": ans.truncated, "unmeasured_reasons": ans.unmeasured_reasons}
+        out.update({"measured_as": ans.measured_as} if ans.measured_as else {})  # B54: only for a named configuration (RE)
         out.update(ans.profile_fields)  # nothing for frozen
         if mark_d:
             out["destructive_marks"] = n_marks
@@ -420,7 +423,7 @@ def run_one(question, gen, cfg, a, checker=None):
                 out["revise"] = revise_mod.public(rec)
         print(json.dumps(out, ensure_ascii=False))
         return
-    banner = config.unmeasured_banner(ans.unmeasured_reasons)
+    banner = ans.measured_line or config.unmeasured_banner(ans.unmeasured_reasons)  # B54: RE's line, else the banner
     if flt and not gate:
         print(flt.finish(), end="")
     if stream:
