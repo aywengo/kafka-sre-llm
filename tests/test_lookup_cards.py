@@ -155,6 +155,7 @@ class Cli(unittest.TestCase):
             rc = cli.main(["ask", "--dry-run", "--no-rerank-in-dry-run", *extra, Q])
         return rc, out.getvalue()
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_dry_run_shows_block_only_with_the_option(self):
         rc, on = self.run_ask("--lookup-cards")
         self.assertEqual(rc, 0)

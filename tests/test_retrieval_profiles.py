@@ -206,6 +206,7 @@ class TestCli(unittest.TestCase):
             cli.main(["ask", "--dry-run", "q?"])
         self.assertNotIn("retrieval profile", buf.getvalue())
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_json_output_fields(self):
         import io
         buf = io.StringIO()

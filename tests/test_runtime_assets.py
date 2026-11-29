@@ -81,7 +81,13 @@ class Installed(unittest.TestCase):
             {"release": m["release"], "manifest_sha256": hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()}))
         for p in (mock.patch.object(assets, "ROOT", self.root),
                   mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.hf), "OMLX_URL": "http://127.0.0.1:9"}),
-                  mock.patch.object(assets, "list_models", return_value=[MODEL])):
+                  mock.patch.object(assets, "list_models", return_value=[MODEL]),
+                  # what runs after the asset check passes (--lookup-cards, --kb-entries) loads the git-ignored
+                  # work/m4/catalogues and work/m7/kb/entries_index.jsonl of the real repository, not of the fixture root;
+                  # loading them is not the subject here, the asset check is (and stays real)
+                  mock.patch("kafka_sre_rag.service.AnswerChecker"),
+                  mock.patch("kafka_sre_rag.kb_lookup.KbLookup"),
+                  mock.patch("kafka_sre_rag.kb_entries.KbEntries.load")):
             p.start()
             self.addCleanup(p.stop)
         os.environ.pop("OMLX_API_KEY", None)

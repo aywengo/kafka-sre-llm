@@ -191,6 +191,7 @@ class TestBind(unittest.TestCase):
         for host in ("127.0.0.1", "localhost"):
             service.make_server(svc, host, 0).server_close()
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_cli_refuses_and_warns(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

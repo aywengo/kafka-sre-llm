@@ -172,6 +172,7 @@ class HashRefusal(Base):
         self.assertIn("rendered text differs", self.refused())
         self.assertEqual(len(rows), self.rec["entries"])
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_cli_exits_2_not_a_traceback(self):
         self.record.write_text(json.dumps(dict(self.rec, sha256="0" * 64)))
         err = io.StringIO()
@@ -367,6 +368,7 @@ class OptionOffIsByteIdentical(Base):
         self.assertNotIn("knowledge-base", " ".join(extra["unmeasured_reasons"]))
         self.assertEqual(r["messages"][1]["content"], prompts.user_message(Q, self.fz()))
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_cli_dry_run_off_is_identical_with_and_without_the_module(self):
         def run():
             out, g = io.StringIO(), Gen()
@@ -416,6 +418,7 @@ class OptionOn(Base):
         with self.assertRaises(ValueError):
             evalhooks.run_item(Q, Gen(), config.load(), kb_entries=kb, pack_ids=["c01"])
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_cli_dry_run_with_the_option_and_the_refusals(self):
         with mock.patch.object(KE, "_index_path", return_value=self.P["entries_index.jsonl"]), \
                 mock.patch("kafka_sre_rag.retrieval.select", return_value=self.fz()):
