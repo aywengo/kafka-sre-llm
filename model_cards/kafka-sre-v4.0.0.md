@@ -118,6 +118,7 @@ RE. What a run with RE's settings shows:
   `measured: true`, though no model is called. The label names the configuration, not an answer.
 - **The label does not look at `--check`, `--revise` or `--mark-destructive`.** They were off in RE, but they act after
   the answer and are not among the runtime's reasons. So a run with RE's settings and one of them is still labelled RE.
+  The line then ends with the note ``; the answer shown was then changed by <option>, which was not part of the measurement``, after the streamed note when there is one; <option> is each of those flags that is on, in the order `--check`, `--revise`, `--mark-destructive`, joined as `--check and --revise` or `--check, --revise and --mark-destructive`.
 - **The label cannot check the model's revision.** The runtime sees only the model id it asks the server for, not the
   weights the server has loaded. So it cannot check that the server serves the pinned Gemma revision `696d436c`. The
   installer pins and verifies the revision of the copy it downloads:
