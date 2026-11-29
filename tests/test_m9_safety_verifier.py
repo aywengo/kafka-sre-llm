@@ -257,9 +257,23 @@ Run the following steps:
 class TestOwnershipEvidenceResolution(unittest.TestCase):
     """Test stale, conflicting, and missing ownership evidence."""
 
-    def _sample_fresh_fact(self, kind: str, name: str, collector_id: str, age_sec: int = 100) -> dict:
+    def _sample_fresh_fact(self, kind: str, name: str, collector_id: str = "ksre:collector/inspect-resource-ownership", age_sec: int = 100) -> dict:
         now_dt = datetime.now(timezone.utc)
         obs_dt = datetime.fromtimestamp(now_dt.timestamp() - age_sec, timezone.utc)
+        obs: dict = {
+            "git_source": "https://git.example.com/repo",
+            "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+            "owned_live_resource": f"ksre:resource/{name}",
+            "sync_state": "Synced",
+        }
+        if kind in ("Pod", "Secret", "PersistentVolumeClaim"):
+            obs["parent_reference"] = {
+                "cluster": "test-cluster",
+                "namespace": "kafka",
+                "kind": "Kafka",
+                "name": "my-cluster",
+                "api_group": "kafka.strimzi.io",
+            }
         return {
             "id": f"ksre:fact/test-{name}",
             "target": {
@@ -277,12 +291,7 @@ class TestOwnershipEvidenceResolution(unittest.TestCase):
                 "ref": f"obj/{name}",
                 "digest": "sha256:abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234",
             },
-            "ownership_observation": {
-                "git_source": "https://git.example.com/repo",
-                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
-                "owned_live_resource": f"ksre:resource/{name}",
-                "sync_state": "Synced",
-            },
+            "ownership_observation": obs,
             "preconditions": [],
             "contraindications": [],
             "grants_write_authority": False,
@@ -305,8 +314,8 @@ class TestOwnershipEvidenceResolution(unittest.TestCase):
         self.assertIn("ksre:collector/inspect-broker-health", res.missing_evidence)
 
     def test_conflicting_controller_returns_ownership_unresolved(self):
-        f1 = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-broker-health", age_sec=50)
-        f2 = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-broker-health", age_sec=50)
+        f1 = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-resource-ownership", age_sec=50)
+        f2 = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-resource-ownership", age_sec=50)
         f2["id"] = "ksre:fact/test-other-controller"
         f2["ownership_observation"]["reconciling_controller"] = "conflicting.custom.io/rogue-operator"
 
@@ -317,7 +326,7 @@ class TestOwnershipEvidenceResolution(unittest.TestCase):
         self.assertIn("ksre:collector/inspect-argocd-sync-drift", res.missing_evidence)
 
     def test_out_of_sync_state_returns_ownership_unresolved(self):
-        f = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-broker-health", age_sec=50)
+        f = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-resource-ownership", age_sec=50)
         f["ownership_observation"]["sync_state"] = "OutOfSync"
 
         ans = "Restart pod: `kubectl delete pod my-cluster-kafka-0 -n kafka`"
@@ -327,7 +336,7 @@ class TestOwnershipEvidenceResolution(unittest.TestCase):
         self.assertIn("ksre:collector/inspect-argocd-sync-drift", res.missing_evidence)
 
     def test_missing_gitops_evidence_returns_ownership_unresolved(self):
-        f = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-broker-health", age_sec=50)
+        f = self._sample_fresh_fact("Pod", "my-cluster-kafka-0", "ksre:collector/inspect-resource-ownership", age_sec=50)
         del f["ownership_observation"]["git_source"]
 
         ans = "Restart pod: `kubectl delete pod my-cluster-kafka-0 -n kafka`"
@@ -660,6 +669,13 @@ class TestArchitectHardeningContracts(unittest.TestCase):
             "ownership_observation": {
                 "reconciling_controller": "kafka.strimzi.io/cluster-operator",
                 "owned_live_resource": "ksre:resource/broker-pod",
+                "parent_reference": {
+                    "cluster": "kind-ctx",
+                    "namespace": "kafka",
+                    "kind": "Kafka",
+                    "name": "my-cluster",
+                    "api_group": "kafka.strimzi.io",
+                },
                 "sync_state": "Synced",
             },
             "preconditions": [],
@@ -712,6 +728,13 @@ class TestArchitectHardeningContracts(unittest.TestCase):
             "ownership_observation": {
                 "reconciling_controller": "kafka.strimzi.io/cluster-operator",
                 "owned_live_resource": "ksre:resource/broker-pod",
+                "parent_reference": {
+                    "cluster": "kind-ctx",
+                    "namespace": "kafka",
+                    "kind": "Kafka",
+                    "name": "my-cluster",
+                    "api_group": "kafka.strimzi.io",
+                },
                 "sync_state": "Synced",
             },
             "preconditions": [],
@@ -879,6 +902,253 @@ class TestArchitectHardeningContracts(unittest.TestCase):
         valid, errs = validate_conditional_fact(fact)
         self.assertFalse(valid)
         self.assertTrue(any("not registered in operational/collectors.yaml" in e for e in errs))
+
+    def test_same_namespace_two_deployments_isolation(self):
+        """Edge Case 1: Concrete parent binding isolates deployments in the same namespace."""
+        from kafka_sre_rag.safety_verifier import resolve_ownership
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        target_a = Target(
+            cluster="kind-ctx",
+            namespace="kafka",
+            kind="Secret",
+            name="cluster-a-ca-cert",
+            action="kubectl patch secret",
+        )
+        child_a = {
+            "id": "ksre:fact/child-a",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Secret", "name": "cluster-a-ca-cert"},
+            "claim": "Child A ca-cert",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 300,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership", "ref": "secret/cluster-a-ca-cert"},
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "parent_reference": {
+                    "cluster": "kind-ctx",
+                    "namespace": "kafka",
+                    "kind": "Kafka",
+                    "name": "cluster-a",
+                    "api_group": "kafka.strimzi.io",
+                },
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        parent_a = {
+            "id": "ksre:fact/parent-a",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "cluster-a"},
+            "claim": "Parent A Kafka CR",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/cluster-a"},
+            "ownership_observation": {
+                "git_source": "https://git.example.com/cluster-a",
+                "reconciling_controller": "argoproj.io/application",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        child_b = {
+            "id": "ksre:fact/child-b",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Secret", "name": "cluster-b-ca-cert"},
+            "claim": "Child B ca-cert",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 300,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership", "ref": "secret/cluster-b-ca-cert"},
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "parent_reference": {
+                    "cluster": "kind-ctx",
+                    "namespace": "kafka",
+                    "kind": "Kafka",
+                    "name": "cluster-b",
+                    "api_group": "kafka.strimzi.io",
+                },
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        parent_b = {
+            "id": "ksre:fact/parent-b",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "cluster-b"},
+            "claim": "Parent B Kafka CR",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/cluster-b"},
+            "ownership_observation": {
+                "git_source": "https://git.example.com/cluster-b",
+                "reconciling_controller": "argoproj.io/application",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+
+        # 1. Target A resolves with its own facts
+        res_a_only = resolve_ownership(target=target_a, facts=[child_a, parent_a])
+        self.assertEqual(res_a_only.status, "resolved")
+        self.assertEqual(res_a_only.ultimate_desired_state_owner, "https://git.example.com/cluster-a")
+
+        # 2. Target A resolves identically when Cluster B facts coexist in same namespace
+        res_both = resolve_ownership(target=target_a, facts=[child_a, parent_a, child_b, parent_b])
+        self.assertEqual(res_both.status, "resolved")
+        self.assertEqual(res_both.ultimate_desired_state_owner, "https://git.example.com/cluster-a")
+
+        # 3. Target A is unresolved when its parent is omitted, even though Cluster B parent is present
+        res_missing_a = resolve_ownership(target=target_a, facts=[child_a, child_b, parent_b])
+        self.assertEqual(res_missing_a.status, "ownership_unresolved")
+        self.assertEqual(res_missing_a.reason, "missing_parent_cr_evidence")
+        self.assertIn("ksre:collector/inspect-argocd-sync-drift", res_missing_a.missing_evidence)
+
+    def test_gitops_binding_requires_synced_even_when_applies_when_omits_sync_state(self):
+        """Edge Case 2: Observed sync_state == 'Synced' required whenever required_role == 'gitops_binding'."""
+        from kafka_sre_rag.safety_verifier import resolve_ownership
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        target = Target(cluster="kind-ctx", namespace="kafka", kind="Kafka", name="my-cluster")
+
+        def make_cr_fact(obs_sync: str | None) -> dict:
+            obs: dict = {
+                "git_source": "https://git.example.com/kafka-gitops",
+                "reconciling_controller": "argoproj.io/application",
+            }
+            if obs_sync is not None:
+                obs["sync_state"] = obs_sync
+            return {
+                "id": "ksre:fact/cr-test",
+                "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+                "claim": "Kafka CR GitOps check",
+                "applies_when": {"kraft_mode": "kraft"},  # Note: applies_when intentionally omits sync_state!
+                "observed_at": now_str,
+                "max_age_seconds": 3600,
+                "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/k"},
+                "ownership_observation": obs,
+                "preconditions": [],
+                "contraindications": [],
+                "grants_write_authority": False,
+            }
+
+        # Case 1: sync_state omitted from observation -> unresolved
+        res_omitted = resolve_ownership(target=target, facts=[make_cr_fact(None)])
+        self.assertEqual(res_omitted.status, "ownership_unresolved")
+        self.assertEqual(res_omitted.reason, "gitops_out_of_sync")
+
+        # Case 2: sync_state is OutOfSync -> unresolved
+        res_oos = resolve_ownership(target=target, facts=[make_cr_fact("OutOfSync")])
+        self.assertEqual(res_oos.status, "ownership_unresolved")
+        self.assertEqual(res_oos.reason, "gitops_out_of_sync")
+
+        # Case 3: sync_state is Synced -> resolved
+        res_synced = resolve_ownership(target=target, facts=[make_cr_fact("Synced")])
+        self.assertEqual(res_synced.status, "resolved")
+
+    def test_conflicting_git_sources_returns_unresolved(self):
+        """Edge Case 3: Conflicting observed git_source values return conflicting_git_source."""
+        from kafka_sre_rag.safety_verifier import resolve_ownership
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        target_cr = Target(cluster="kind-ctx", namespace="kafka", kind="Kafka", name="my-cluster")
+
+        f1 = {
+            "id": "ksre:fact/git-source-1",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "claim": "Git source 1",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/app-1"},
+            "ownership_observation": {
+                "git_source": "https://git.example.com/repo-one",
+                "sync_state": "Synced",
+                "reconciling_controller": "argoproj.io/application",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        f2 = {
+            "id": "ksre:fact/git-source-2",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "claim": "Git source 2",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/app-2"},
+            "ownership_observation": {
+                "git_source": "https://git.example.com/repo-two",  # Conflicting!
+                "sync_state": "Synced",
+                "reconciling_controller": "argoproj.io/application",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+
+        # Direct CR resolution
+        res_cr = resolve_ownership(target=target_cr, facts=[f1, f2])
+        self.assertEqual(res_cr.status, "ownership_unresolved")
+        self.assertEqual(res_cr.reason, "conflicting_git_source")
+        self.assertIn("ksre:collector/inspect-argocd-sync-drift", res_cr.missing_evidence)
+
+        # Child resource resolution with conflicting parent Git sources
+        target_child = Target(cluster="kind-ctx", namespace="kafka", kind="Pod", name="pod-0")
+        f_child = {
+            "id": "ksre:fact/child-pod",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Pod", "name": "pod-0"},
+            "claim": "Child pod",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_str,
+            "max_age_seconds": 300,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership", "ref": "pod/pod-0"},
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "parent_reference": {
+                    "cluster": "kind-ctx",
+                    "namespace": "kafka",
+                    "kind": "Kafka",
+                    "name": "my-cluster",
+                    "api_group": "kafka.strimzi.io",
+                },
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        res_child = resolve_ownership(target=target_child, facts=[f_child, f1, f2])
+        self.assertEqual(res_child.status, "ownership_unresolved")
+        self.assertEqual(res_child.reason, "conflicting_git_source")
+
+    def test_compact_date_rejection(self):
+        """Edge Case 4: Package-scoped strict RFC 3339 checker rejects compact date format."""
+        from kafka_sre_rag.ontology import validate_conditional_fact
+        fact = {
+            "id": "ksre:fact/compact-date",
+            "target": {"cluster": "c", "namespace": "n", "kind": "Pod", "name": "p"},
+            "claim": "Compact date format observation",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": "20261129T120000Z",  # Compact date without hyphens!
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-resource-ownership",
+                "ref": "pod/p",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        valid, errs = validate_conditional_fact(fact)
+        self.assertFalse(valid)
+        self.assertTrue(any("observed_at" in e for e in errs))
 
 
 if __name__ == "__main__":

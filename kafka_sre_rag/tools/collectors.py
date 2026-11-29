@@ -529,6 +529,7 @@ def inspect_argocd_sync_drift(
         },
         "ownership_observation": {
             "git_source": repo_url,
+            "gitops_application": f"app/{target_app}",
             "reconciling_controller": "argoproj.io/application",
             "owned_live_resource": "ksre:resource/strimzi-kafka-cr",
             "sync_state": sync_status if sync_status in ("Synced", "OutOfSync") else "Unknown",
@@ -666,6 +667,17 @@ def inspect_resource_ownership(
         ownership_obs["reconciling_controller"] = reconciling_controller
     if owned_live_resource:
         ownership_obs["owned_live_resource"] = owned_live_resource
+    if controller_ref and c_kind and c_name:
+        p_group = c_api.split("/")[0] if "/" in c_api else c_api
+        if not p_group and c_kind in ("Kafka", "KafkaNodePool", "KafkaTopic", "StrimziPodSet"):
+            p_group = "kafka.strimzi.io"
+        ownership_obs["parent_reference"] = {
+            "cluster": cluster,
+            "namespace": namespace,
+            "api_group": p_group,
+            "kind": c_kind,
+            "name": c_name,
+        }
 
     claim = (
         f"Resource {norm_kind}/{name_clean} in namespace {namespace} is controlled by {c_kind}/{c_name}."

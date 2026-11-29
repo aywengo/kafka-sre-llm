@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-SOURCE_COMMIT = "7d74fcbc35a61397cba10c7c72dc2053804df436"
+SOURCE_COMMIT = "1e8eadf82cbab4a8a6b4b181a6bd562691f3f899"
 VERSION = "0.2.0"
 SLICE = "Slice 1"
 
@@ -110,7 +110,35 @@ def load_schema(name: str, path: Optional[str | Path] = None) -> Dict[str, Any]:
 # Deterministic validation for conditional facts without external dependencies
 _FACT_ID_RE = re.compile(r"^[a-z][a-z0-9-]*:fact/[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9][A-Za-z0-9-]*)*$")
 _COLLECTOR_ID_RE = re.compile(r"^[a-z][a-z0-9-]*:collector/[a-z0-9-]+$")
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+_RFC3339_REGEX = re.compile(
+    r"^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
+    r"[Tt ]([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(\.\d+)?"
+    r"([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$"
+)
+
+
+def is_strict_rfc3339(val: Any) -> bool:
+    if not isinstance(val, str):
+        return True
+    if not _RFC3339_REGEX.match(val):
+        return False
+    try:
+        from datetime import datetime as _dt
+        s = val.replace("z", "Z")
+        s = s[:-1] + "+00:00" if s.endswith("Z") else s
+        dt = _dt.fromisoformat(s)
+        return dt.tzinfo is not None
+    except Exception:
+        return False
+
+
+_KSRE_FORMAT_CHECKER = None
+try:
+    from jsonschema import FormatChecker  # type: ignore
+    _KSRE_FORMAT_CHECKER = FormatChecker()
+    _KSRE_FORMAT_CHECKER.checks("date-time")(is_strict_rfc3339)
+except Exception:
+    pass
 
 
 def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
@@ -123,9 +151,9 @@ def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
 
     # Optional jsonschema check when jsonschema library is available
     try:
-        from jsonschema import Draft202012Validator, FormatChecker  # type: ignore
+        from jsonschema import Draft202012Validator  # type: ignore
         schema = load_schema("conditional-fact")
-        v = Draft202012Validator(schema, format_checker=FormatChecker())
+        v = Draft202012Validator(schema, format_checker=_KSRE_FORMAT_CHECKER)
         js_errors = [e.message for e in v.iter_errors(fact)]
         if js_errors:
             errors.extend(js_errors)
@@ -197,19 +225,8 @@ def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
 
     # observed_at RFC 3339 date-time format
     obs = fact.get("observed_at")
-    if not isinstance(obs, str) or not _ISO_DATE_RE.match(obs.strip()):
-        errors.append(f"observed_at must be an ISO8601 / RFC 3339 date-time string: {obs!r}")
-    else:
-        try:
-            from datetime import datetime as _dt
-            s_clean = obs.strip()
-            if s_clean.endswith("Z"):
-                s_clean = s_clean[:-1] + "+00:00"
-            parsed_dt = _dt.fromisoformat(s_clean)
-            if parsed_dt.tzinfo is None:
-                errors.append(f"observed_at must include explicit timezone offset: {obs!r}")
-        except Exception as exc:
-            errors.append(f"observed_at is not a valid RFC 3339 calendar date-time: {obs!r} ({exc})")
+    if not isinstance(obs, str) or not is_strict_rfc3339(obs):
+        errors.append(f"observed_at must be an RFC 3339 date-time string: {obs!r}")
 
     # max_age_seconds
     max_age = fact.get("max_age_seconds")
@@ -247,9 +264,28 @@ def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
         else:
             if "sync_state" in obs_block and obs_block["sync_state"] not in ("Synced", "OutOfSync", "Unknown"):
                 errors.append(f"Invalid ownership_observation.sync_state: {obs_block['sync_state']!r}")
-            extra_obs = set(obs_block.keys()) - {"git_source", "reconciling_controller", "owned_live_resource", "sync_state"}
+            extra_obs = set(obs_block.keys()) - {
+                "git_source",
+                "gitops_application",
+                "reconciling_controller",
+                "owned_live_resource",
+                "parent_reference",
+                "sync_state",
+            }
             if extra_obs:
                 errors.append(f"ownership_observation has disallowed properties: {sorted(extra_obs)}")
+            pref = obs_block.get("parent_reference")
+            if pref is not None:
+                if not isinstance(pref, dict):
+                    errors.append("ownership_observation.parent_reference must be a dictionary")
+                else:
+                    for p_req in ["kind", "name"]:
+                        val = pref.get(p_req)
+                        if not isinstance(val, str) or len(val.strip()) == 0:
+                            errors.append(f"ownership_observation.parent_reference.{p_req} must be a non-empty string")
+                    extra_p = set(pref.keys()) - {"cluster", "namespace", "api_group", "kind", "name", "uid"}
+                    if extra_p:
+                        errors.append(f"ownership_observation.parent_reference has disallowed properties: {sorted(extra_p)}")
 
     # preconditions and contraindications
     for array_field in ["preconditions", "contraindications"]:
