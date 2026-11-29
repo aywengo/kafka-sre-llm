@@ -140,8 +140,14 @@ is judged by its worst line.
 
 ## How we will know
 
-Each bar is measured on the reference laptop configuration, on questions that were not used
-to build or tune the assistant.
+From v4.1.0 (the Owner's decision W67 of M7, 2026-11-29), each bar is measured and reported
+per hardware target, on questions that were not used to build or tune the assistant. A
+hardware target is a class of machine that a version ships for, such as an Apple Silicon
+laptop with 32 to 36 GB of memory. A release names its hardware targets and the hardware it
+was measured on. A bar that was not measured on a target is reported as "not measured" for
+that target. The installer bar ("Installs and works offline") stays a release step of every
+release: on macOS its acceptance runs in a fresh macOS VM, because it tests the installer,
+not the hardware.
 
 | Property | Measure | Bar | Status |
 |---|---|---|---|
@@ -186,9 +192,10 @@ difference.
 In order. Each step is a question to answer by measurement, not a commitment to a method.
 
 1. **Ship v3.0.0:** the retrieval runtime and the documentation index on the base model.
-2. **Laptop fit:** the same retrieval with a 4-bit 27B served by oMLX, and with GGUF builds,
-   measured for quality, memory and speed on the reference laptop. Because intelligence
-   comes first, the question is how much quality the shrink costs, before how fast it is.
+2. **Fit per hardware target:** the same retrieval with a 4-bit 27B served by oMLX, and with
+   GGUF builds, measured for quality, memory and speed on each hardware target that a version
+   ships for. It gates no release. Because intelligence comes first, the question is how much
+   quality the shrink costs, before how fast it is.
 3. **Evaluation for the whole goal:** fresh question sets per task type, with mechanical
    checks where they exist (schema validation, key lists, code that compiles) and a
    reviewer's reading where they do not.

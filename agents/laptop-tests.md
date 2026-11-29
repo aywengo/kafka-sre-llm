@@ -1,5 +1,15 @@
 # Laptop tests: plan for the Owner
 
+> **Not a release step from v4.1.0** (the Owner's decision W67 of M7, 2026-11-29). Laptop tests and laptop
+> qualification have left the release process, because versions will ship for different laptop hardware. This plan
+> stays as an optional measurement of one hardware target, here a 32 to 36 GB Apple Silicon laptop. Its results are
+> reported for that hardware, each bar measured or "not measured", and they hold back no release.
+>
+> **What stays a release step:** the installer acceptance in a fresh macOS VM (`GOAL.md`, "Installs and works
+> offline"). It tests the installer, not a laptop. Step 3b below is v4.0.1's acceptance (installer A), kept as its
+> record. From v4.1.0 the acceptance's cases and pass rules are in the v4.1.0 model card
+> (`model_cards/kafka-sre-v4.0.0.md`, section 2, "The installer").
+
 Purpose: measure the real bars of `GOAL.md` ("What fits on a working laptop means") on a 32 to 36 GB Apple
 Silicon laptop. You run the steps; the script `scripts/laptop_bench.py` times, samples memory, writes one folder, and
 `bundle` builds a scrubbed folder (and `SUMMARY.md`) to send back.
