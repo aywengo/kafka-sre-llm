@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-from . import config, offline, profiles, revise as revise_mod, service
+from . import assets, config, offline, profiles, revise as revise_mod, service
 from .generators import EmptyAnswerError, ServerError, ThinkFilter
 
 DRY_EXPANSION = "consumer group, kafka-consumer-groups.sh, --describe, --group, LAG, max.poll.interval.ms"
@@ -514,6 +514,11 @@ def main(argv=None):
         print("error: --mark-destructive prints the answer when it is complete; do not combine it with --stream",
               file=sys.stderr)
         return 2
+    try:  # the release's assets, with the installer's messages and exit 2; config.verify stays behind it
+        assets.check_runtime(a, config.load())
+    except assets.AssetError as e:
+        print(e, file=sys.stderr)
+        return e.code
     checker = None
     if a.check:  # before anything slow is loaded
         try:

@@ -9,10 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -30,105 +27,17 @@ CATALOGUE_SOURCES = ["apache-kafka", "apache-kafka-config", "strimzi", "argo-cd"
 OPTIONAL_NULL = {"/omlx_build"}  # informational; every other null in the manifest stops the installer
 
 
-class InstallError(Exception):
-    """An error whose text is printed as is; the process exits with code 2.
-    kind: 'missing' (fetching fixes it), 'differs' (--repair replaces it) or '' (anything else)."""
-    code = 2
-
-    def __init__(self, text, kind=""):
-        super().__init__(text)
-        self.kind = kind
-
-
-# ---- messages: section 4 of runs/m7/reports/installer_plan.md. Placeholders: the first 12 characters of a
-# hash, the first 8 of a commit, the file name relative to its repository. Three are NEW (not in the plan).
-def msg_index_missing():
-    return ("error: the documentation index is missing (work/v3/chunks_s1.jsonl). "
-            "Run the installer again while online; answers need it.")
-
-
-def msg_index_mismatch(got, want):
-    return (f"error: the documentation index does not match this release (sha256 {got[:12]} instead of {want[:12]}). "
-            "Run the installer with --repair while online.")
-
-
-def msg_entries_missing():
-    return ("error: the fact entries index is missing (work/m7/kb/entries_index.jsonl); the release configuration needs it. "
-            "Run the installer again while online.")
-
-
-def msg_entries_mismatch(got, want):
-    return (f"error: the fact entries index does not match this release (sha256 {got[:12]} instead of {want[:12]}). "
-            "Run the installer with --repair while online.")
-
-
-def msg_entries_record(got, want):
-    return (f"error: the entries record kafka_sre_rag/kb_entries.json does not match this release "
-            f"(sha256 {got[:12]} instead of {want[:12]}). Restore it from the release tag.")
-
-
-def msg_entries_download(repo, rev):              # a failed download: no network, file or revision not found
-    return (f"error: the fact entries index could not be downloaded from the dataset {repo} at revision {rev[:8]}. "
-            "Check the network connection and run the installer again while online.")
-
-
-def msg_reranker_missing(model, rev):
-    return (f"error: the reranker {model} at revision {rev[:8]} is not in the local cache. "
-            "Run the installer again while online.")
-
-
-def msg_reranker_revision(found, rev):
-    return (f"error: the reranker in the local cache is revision {found[:8]}, not {rev[:8]} of this release. "
-            "Run the installer with --repair while online.")
-
-
-def msg_reranker_file(model, rev, name):          # NEW: a file of the right revision is missing or altered
-    return (f"error: {name} of the reranker {model} does not match revision {rev[:8]} (missing or sha256 differs). "
-            "Run the installer with --repair while online.")
-
-
-def msg_catalogues_missing():
-    return ("error: the reference catalogues are missing (work/m4/catalogues); the lookup cards need them. "
-            "Run the installer again while online.")
-
-
-def msg_catalogues_mismatch(got, want):
-    return (f"error: the reference catalogues do not match this release (hash {got[:12]} instead of {want[:12]}). "
-            "Run the installer with --repair while online.")
-
-
-def msg_model_file(name, repo, rev):
-    return (f"error: {name} of {repo} does not match commit {rev[:8]} (sha256 differs). "
-            "Delete it and run the installer again.")
-
-
-def msg_model_file_missing(name, repo, rev):      # NEW: a file is absent (the plan covers only a differing one)
-    return f"error: {name} of {repo} is missing (commit {rev[:8]}). Run the installer again while online."
-
-
-def msg_server_model():
-    return f"error: the model server at OMLX_URL serves no model named {MODEL_ID}. Load it in oMLX, then try again."
-
-
-def msg_server_unreachable():                     # NEW
-    return "error: the model server at OMLX_URL is not reachable (or OMLX_URL is not set). Start oMLX, then try again."
-
-
-WARN_NON_LOOPBACK = "warning: OMLX_URL is not on this machine; your questions and the retrieved documentation will leave it."
-
-
-# ---- helpers
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
-def is_loopback(url):
-    host = (urlparse(url).hostname or "").lower()
-    return host in ("localhost", "::1") or host.startswith("127.")
+# The messages, the error type and the asset checks live in kafka_sre_rag/assets.py (stdlib only), one source for the
+# installer and for the runtime's own check; they are re-exported here under their old names.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from kafka_sre_rag import assets  # noqa: E402
+from kafka_sre_rag.assets import (AssetError as InstallError, WARN_NON_LOOPBACK, catalogue_hash, is_loopback,  # noqa: E402,F401
+                                  msg_catalogues_mismatch, msg_catalogues_missing, msg_entries_download,
+                                  msg_entries_mismatch, msg_entries_missing, msg_entries_record, msg_index_mismatch,
+                                  msg_index_missing, msg_model_file, msg_model_file_missing, msg_reranker_file,
+                                  msg_reranker_missing, msg_reranker_revision, msg_server_model, msg_server_unreachable,
+                                  sha256_file)
 
 
 def parse_sha256sums(text):
@@ -138,14 +47,6 @@ def parse_sha256sums(text):
             digest, _, name = line.partition("  ")
             out[name.strip()] = digest.strip()
     return out
-
-
-def catalogue_hash(directory):
-    """The runtime's own function (kafka_sre_rag.catalogue.manifest_for), read-only use."""
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from kafka_sre_rag.catalogue import manifest_for
-    return manifest_for(directory)["catalogue_hash"]
 
 
 def find_nulls(node, path=""):
@@ -237,19 +138,7 @@ class Env:
     def list_models(self):
         """GET <OMLX_URL>/models with the standard library (works before the venv exists). The URL and the key
         are never printed."""
-        url = os.environ.get("OMLX_URL")
-        if not url:
-            raise InstallError(msg_server_unreachable())
-        base = url.rstrip("/")
-        req = urllib.request.Request(base + ("/models" if base.endswith("/v1") else "/v1/models"))
-        if os.environ.get("OMLX_API_KEY"):
-            req.add_header("Authorization", "Bearer " + os.environ["OMLX_API_KEY"])
-        try:
-            with urllib.request.urlopen(req, timeout=10) as r:
-                data = json.loads(r.read().decode("utf-8")).get("data")
-        except (urllib.error.URLError, OSError, ValueError, AttributeError):
-            raise InstallError(msg_server_unreachable())
-        return [m["id"] for m in data if isinstance(m, dict) and m.get("id")] if isinstance(data, list) else []
+        return assets.list_models()
 
     def fetch_index(self, dest, m):
         if self.mirror:
@@ -302,60 +191,18 @@ class Env:
                 raise InstallError(f"error: the catalogue build failed at {cmd[1]}. Run the installer again while online.")
 
 
-# ---- checks: None when fine, else InstallError with the section-4 text
-def check_index(root, m):
-    path = Path(root) / INDEX_REL
-    if not path.is_file():
-        raise InstallError(msg_index_missing(), "missing")
-    got, want = sha256_file(path), m["index"]["sha256"]
-    if got != want:
-        raise InstallError(msg_index_mismatch(got, want), "differs")
-
-
-def check_entries(root, m):
-    """Fails closed, as for the index: the file, its hash, and the tracked record it is checked against."""
-    e = m["entries"]
-    path = Path(root) / e["file"]
-    if not path.is_file():
-        raise InstallError(msg_entries_missing(), "missing")
-    got = sha256_file(path)
-    if got != e["sha256"]:
-        raise InstallError(msg_entries_mismatch(got, e["sha256"]), "differs")
-    rec = Path(root) / e["record"]
-    if not rec.is_file():
-        raise InstallError(msg_entries_record("0" * 12, e["record_sha256"]), "differs")
-    got = sha256_file(rec)
-    if got != e["record_sha256"]:
-        raise InstallError(msg_entries_record(got, e["record_sha256"]), "differs")
+# ---- checks: None when fine, else InstallError with the section-4 text (implemented in kafka_sre_rag/assets.py)
+check_index = assets.check_index
+check_entries = assets.check_entries
+check_catalogues = assets.check_catalogues
 
 
 def reranker_paths(env, m):
-    repo = env.hf_cache / ("models--" + m["reranker"]["repo"].replace("/", "--"))
-    return repo, repo / "snapshots" / m["reranker"]["revision"]
+    return assets.reranker_repo_dir(env.hf_cache, m)
 
 
 def check_reranker(env, m):
-    rr = m["reranker"]
-    repo, snap = reranker_paths(env, m)
-    if not snap.is_dir():
-        snaps = repo / "snapshots"
-        others = sorted(p.name for p in snaps.iterdir()) if snaps.is_dir() else []
-        if others:
-            raise InstallError(msg_reranker_revision(others[0], rr["revision"]), "differs")
-        raise InstallError(msg_reranker_missing(rr["repo"], rr["revision"]), "missing")
-    for name, want in sorted(rr["files"].items()):
-        f = snap / name
-        if not f.is_file() or sha256_file(f) != want:
-            raise InstallError(msg_reranker_file(rr["repo"], rr["revision"], name), "differs")
-
-
-def check_catalogues(root, m):
-    d = Path(root) / CATALOGUES_REL
-    if not (d / "CATALOGUES.json").is_file():
-        raise InstallError(msg_catalogues_missing(), "missing")
-    got, want = catalogue_hash(d), m["catalogues"]["hash"]
-    if got != want:
-        raise InstallError(msg_catalogues_mismatch(got, want), "differs")
+    assets.check_reranker(env.hf_cache, m)
 
 
 def bad_model_files(env, m):
