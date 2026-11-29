@@ -215,6 +215,7 @@ class CliFields(unittest.TestCase):
                 mock.patch("kafka_sre_rag.assets.check_runtime"), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             AC.return_value.cats, AC.return_value.directory = object(), Path("x")
+            AC.return_value.check = lambda text, chunks: {"note": "CHECK NOTE", "counts": {}, "findings": []}  # W66: nothing flagged
             rc = cli.main(argv)
         return rc, out.getvalue(), err.getvalue()
 
@@ -264,6 +265,89 @@ class CliFields(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertNotIn("MEASURED CONFIGURATION", err)
         self.assertNotIn("UNMEASURED", err)
+
+    # W66: the note for the post-answer options (--check, --revise, --mark-destructive) on RE's line
+    NOTE = "; the answer shown was then changed by %s, which was not part of the measurement"
+
+    def re_line(self, extra, gen=None):
+        rc, out, err = self.main(["ask", *(["--dry-run"] if gen is None else []), *self.RE_FLAGS, *extra, Q], gen=gen)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("UNMEASURED", err)
+        return [x for x in err.splitlines() if x.startswith("MEASURED CONFIGURATION RE")]
+
+    def test_the_note_text_for_each_option_and_each_combination(self):
+        pairs = {("--check",): "--check", ("--revise",): "--revise", ("--mark-destructive",): "--mark-destructive",
+                 ("--check", "--revise"): "--check and --revise",
+                 ("--check", "--mark-destructive"): "--check and --mark-destructive",
+                 ("--revise", "--mark-destructive"): "--revise and --mark-destructive",
+                 ("--check", "--revise", "--mark-destructive"): "--check, --revise and --mark-destructive"}
+        for opts, names in pairs.items():
+            self.assertEqual(mc.post_note(opts), self.NOTE % names, opts)
+            self.assertEqual(mc.post_note(reversed(opts)), self.NOTE % names, opts)  # the order is fixed
+        self.assertEqual(mc.post_note(()), "")
+        self.assertEqual(mc.line(), mc.LINE)
+        self.assertEqual(mc.line(streamed=True, options=("--check",)),
+                         mc.LINE + "; " + mc.STREAM_NOTE + self.NOTE % "--check")
+
+    def test_re_line_without_the_options_is_exactly_the_old_one(self):
+        self.assertEqual(self.re_line([]), [mc.LINE])
+
+    def test_re_line_with_each_option_alone_and_in_each_combination(self):
+        # --revise needs --check, so it never stands alone on the command line
+        cases = [(["--check"], "--check"), (["--mark-destructive"], "--mark-destructive"),
+                 (["--check", "--revise"], "--check and --revise"),
+                 (["--check", "--mark-destructive"], "--check and --mark-destructive"),
+                 (["--check", "--revise", "--mark-destructive"], "--check, --revise and --mark-destructive")]
+        for extra, names in cases:
+            self.assertEqual(self.re_line(extra), [mc.LINE + self.NOTE % names], extra)
+
+    def test_the_note_prints_even_when_the_step_changes_nothing(self):
+        # the stub answer has no destructive step and the fake check flags nothing: the text is unchanged, the note is there
+        rc, out, err = self.main(["ask", "--dry-run", *self.RE_FLAGS, "--check", "--revise", "--mark-destructive", Q])
+        self.assertIn("(destructive-step marks written: 0; experimental)", out)
+        self.assertIn(self.NOTE % "--check, --revise and --mark-destructive", err)
+
+    def test_streamed_note_comes_first_then_the_option_note(self):
+        for extra, names in ((["--check"], "--check"), (["--check", "--revise"], "--check and --revise")):
+            self.assertEqual(self.re_line(extra, gen=Gen()),
+                             [mc.LINE + "; " + mc.STREAM_NOTE + self.NOTE % names], extra)
+        self.assertEqual(self.re_line([], gen=Gen()), [mc.LINE + "; " + mc.STREAM_NOTE])
+        rc, out, err = self.main(["ask", *self.RE_FLAGS, "--mark-destructive", "--stream", Q], gen=Gen())
+        self.assertEqual(rc, 2)  # --mark-destructive refuses --stream: the two notes never meet
+        self.assertNotIn("MEASURED CONFIGURATION", err)
+
+    def test_json_fields_are_unchanged_with_the_options(self):
+        base = json.loads(self.main(["ask", "--dry-run", *self.RE_FLAGS, "--json", Q])[1].strip().splitlines()[-1])
+        for extra in (["--check"], ["--check", "--revise"], ["--mark-destructive"],
+                      ["--check", "--revise", "--mark-destructive"]):
+            rc, out, err = self.main(["ask", "--dry-run", *self.RE_FLAGS, *extra, "--json", Q])
+            self.assertEqual(rc, 0, err)
+            row = json.loads(out.strip().splitlines()[-1])
+            for k in ("measured", "measured_as", "unmeasured_reasons"):
+                self.assertEqual(row[k], base[k], (k, extra))
+            self.assertNotIn("MEASURED CONFIGURATION", out)  # the JSON carries no line, so no note either
+            self.assertEqual(err, "")
+
+    def test_the_v3_banner_and_a_non_re_configuration_are_unchanged_with_the_options(self):
+        ref = config.load()["reference_generator"]
+        g = Gen(backend="mlx")
+        g.identity = {"backend": "mlx", "model": "/x/snapshots/" + ref["snapshot"], "adapter": None}
+        for extra in (["--check"], ["--check", "--revise", "--mark-destructive"]):
+            rc, out, err = self.main(["ask", "--model", "x", *extra, Q], gen=g)
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("MEASURED CONFIGURATION", err)  # the reference prints nothing, as before
+            self.assertNotIn("UNMEASURED", err)
+            self.assertNotIn("not part of the measurement", err)
+        flags = [f for f in self.RE_FLAGS if f != "--kb-entries"]  # not RE: today's banner, with or without the options
+        want = None
+        for extra in ([], ["--check"], ["--check", "--revise", "--mark-destructive"]):
+            rc, out, err = self.main(["ask", "--dry-run", *flags, *extra, Q])
+            banner = [x for x in err.splitlines() if x.startswith("UNMEASURED")]
+            self.assertEqual(len(banner), 1)
+            want = want or banner
+            self.assertEqual(banner, want)
+            self.assertNotIn("not part of the measurement", err)
+            self.assertNotIn("MEASURED CONFIGURATION RE", err)
 
 
 if __name__ == "__main__":

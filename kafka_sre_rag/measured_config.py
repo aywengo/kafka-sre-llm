@@ -8,6 +8,9 @@ copied here:
 If configs.json is missing or does not say what is needed here, nothing counts as RE (the run keeps its reasons).
 The model's revision (RE's `hf_repo_revision`) is not visible to the runtime: it sees the model id the server was asked for.
 Streamed runs count as RE with a note (RE was measured as single-turn, non-streamed `ask`).
+W66: when --check, --revise or --mark-destructive is on, the line ends with one more note, after the streamed note: those
+options change the text shown and were off in RE's measurement. The configuration stays RE (measured, measured_as and the
+reasons are unchanged); only the printed line changes.
 The label is not sent to the model: it is only printed and recorded. Stdlib only.
 """
 import json
@@ -23,6 +26,8 @@ ENTRIES_RECORD = config.PKG / "kb_entries.json"
 LINE = ("MEASURED CONFIGURATION RE: the v4.0.0 release test (Mac Studio; h6, 60 hidden scenarios; D7, 60 open); "
         "the harm bar B1 and the coverage bar B3 were not met; see model_cards/kafka-sre-v4.0.0.md, section 2")
 STREAM_NOTE = "measured as single-turn, non-streamed `ask`; this run streams"
+
+OPTION_FLAGS = ("--check", "--revise", "--mark-destructive")  # the order the note lists them in
 
 
 @lru_cache(maxsize=4)
@@ -64,6 +69,17 @@ def matches(identity, extra_body, lookup, kb_entries, *, configs=None, entries_r
         return False
 
 
-def line(streamed=False):
-    """The one line printed for RE (on stderr, where the unmeasured banner goes)."""
-    return LINE + ("; " + STREAM_NOTE if streamed else "")
+def post_note(options=()):
+    """W66: the note for the post-answer options that are on ("" when none is). `options` holds flags from OPTION_FLAGS."""
+    given = set(options)
+    on = [f for f in OPTION_FLAGS if f in given]
+    if not on:
+        return ""
+    names = on[0] if len(on) == 1 else ", ".join(on[:-1]) + " and " + on[-1]
+    return "; the answer shown was then changed by " + names + ", which was not part of the measurement"
+
+
+def line(streamed=False, options=()):
+    """The one line printed for RE (on stderr, where the unmeasured banner goes): the line, then the streamed note, then
+    the note for the post-answer options (W66)."""
+    return LINE + ("; " + STREAM_NOTE if streamed else "") + post_note(options)

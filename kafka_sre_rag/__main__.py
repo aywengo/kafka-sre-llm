@@ -426,6 +426,11 @@ def run_one(question, gen, cfg, a, checker=None):
         print(json.dumps(out, ensure_ascii=False))
         return
     banner = ans.measured_line or config.unmeasured_banner(ans.unmeasured_reasons)  # B54: RE's line, else the banner
+    if ans.measured_line:  # W66: the options that change the shown text are named on RE's line, even when they change nothing
+        from . import measured_config
+        banner += measured_config.post_note([f for f, on in (("--check", check is not None),
+                                                             ("--revise", getattr(a, "revise", False)),
+                                                             ("--mark-destructive", mark_d)) if on])
     if flt and not gate:
         print(flt.finish(), end="")
     if stream:
