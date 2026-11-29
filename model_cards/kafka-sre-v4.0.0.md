@@ -8,7 +8,6 @@ language: [en]
 
 # kafka-sre-llm v4.0.0: the retrieval runtime on Gemma 4 31B
 
-<!-- PENDING item 50: laptop wording, do not release as is (box: the laptop sentence) -->
 > **v4.1.0: installer B (hash-locked dependencies) replaces installer A, and RE is now a named, measured configuration**
 > (section 1). The runtime's code changed, but the prompts and request bodies it builds did not:
 > - **The byte check** (`scripts/m7_v4_bytecheck.py`, the measured tree `a9c0cc0` against the v4.1.0 code at `8855539`)
@@ -21,7 +20,8 @@ language: [en]
 >   and without`: `serve` with RE's flags sends the same request bytes as the measured tree's `ask`.
 >
 > So every measured result below is v4.0.0's, unchanged and not re-measured. The installer acceptance, in a new macOS VM
-> on the Mac Studio on {{date}}: **{{met / not met}}** (section 2, "The installer"). The laptop is still not qualified.
+> on the Mac Studio on {{date}}: **{{met / not met}}** (section 2, "The installer"). Every result was measured on one Mac
+> Studio, and no other hardware was measured (section 2, "Hardware measured").
 > The tag `v4.0.0` keeps this card as it was released, and the tag `v4.0.1` keeps the v4.0.1 text; this page is the
 > v4.1.0 text. Everything below that says "v4.0.0" describes the release that was measured.
 
@@ -369,9 +369,9 @@ Totals only; no h6 item, text or per-item result was opened. -->
 
 <!-- Source: the seconds columns of both reports (runs/m7/M7_RELEASE_TEST_h6.md and runs/m7/M7_RELEASE_TEST_RE.md) and their notes "What to know when reading the arm(s) with fact entries" and "Answers" -->
 
-<!-- PENDING item 50: laptop wording, do not release as is -->
-The `GOAL.md` speed bar (median under 60 s in the fast profile) applies to the reference laptop. It is **not measured**
-for v4.0.0. On the Mac Studio, RE's median was 85.3 s on h6 and 59.9 s on D7. Three things limit these figures:
+The `GOAL.md` speed bar (median under 60 s in the fast profile) is **not measured** for v4.0.0. The only hardware
+measured is one Mac Studio, where RE's median was 85.3 s on h6 and 59.9 s on D7. These figures are not a measurement of
+the bar, because three things limit them:
 - each question ran in a new process, so the index and the reranker were loaded cold every time;
 - the seconds leave out the time to load the entries index;
 - the h6 answers were split across two oMLX versions (section 6).
@@ -492,19 +492,20 @@ second time was a later reading that also held RE. The table gives non-minor wro
 - The two families differ more on C than on R.
 - Both families find far fewer statements in R than in C.
 
-<!-- PENDING item 50: laptop wording, do not release as is -->
-### The laptop: not qualified; Mac Studio reference only
+### Hardware measured: one Mac Studio (the reference run)
 
 <!-- Source: runs/m7/logs/laptop_ref_RE.log (summary at the end; the .out file is empty); runs/m7/reports/b13_laptop_ref_re.md;
 agents/laptop-tests.md (what the 60 items are); MILESTONE.md W46 (4) -->
 
-**The laptop is not qualified; this is the Mac Studio reference only (46/60 mechanical items passed).**
-- The laptop run was dropped (W46). No 32 to 36 GB laptop, no smaller machine, and no GGUF, Linux or Windows setup is
-  qualified.
-- The `GOAL.md` bars on the reference laptop (speed, memory, network) are not measured.
+**Every v4 result in this card was measured on one Mac Studio. No other hardware was measured for v4. The Mac Studio's
+reference run passed 46/60 mechanical items.**
+- No laptop was measured: no 32 to 36 GB laptop and no smaller machine. No GGUF, Linux or Windows setup was measured. The
+  laptop run planned for v4.0.0 was dropped (W46).
+- The `GOAL.md` bars for speed, memory and the network are not measured for v4.0.0 (for speed, the Mac Studio's figures
+  are under "Speed" above).
 
 The Mac Studio answered 60 open mechanical items (`eval/m4/open/tier_a.jsonl`, nine kinds) in configuration RE. The
-answers were scored by `eval2_score/3`. A later laptop run would be compared with this reference.
+answers were scored by `eval2_score/3`. A later run on other hardware would be compared with this reference.
 
 | Measure | Result |
 |---|---|
@@ -657,8 +658,8 @@ sources held all three chunks. One run each. **The offline block in those tests 
   `~/.cache/huggingface/hub/blobs/` store. Deleting the reranker folder removed about 350 KB of links, and the repair
   re-linked the files without a download. The same holds for the entries repairs, which downloaded 0 MB. The case 7
   repair is the one that tested a real re-download.
-<!-- PENDING item 50: laptop wording, do not release as is -->
-- The laptop is not qualified (no 32 to 36 GB laptop run).
+- How the assistant runs on a laptop. The acceptance tests the installer, and no laptop was measured (no 32 to 36 GB
+  laptop run).
 - The pip packages are not hash-locked in v4.0.1 (installer B, in v4.1.0, locks them; above). `requirements.txt` pins only `torch` (2.15.0) and
   `sentence-transformers` (6.3.0); a fresh install takes the current versions of the other packages. On 2026-11-28 a fresh
   install got newer versions than the venv v4.0.0 was measured with (mlx 0.32.5 vs 0.32.4, huggingface_hub 2.5.0 vs 2.4.0,
@@ -890,10 +891,9 @@ installer section above -->
 
 - **The thorough answer profile** is off. In the D5 test it failed its rule on Gemma 31B, on wrong statements
   (`MILESTONE.md`, rows K5/K6 and W33). Z2, its hidden look, was not run; the only hidden look of M7 went to RE.
-<!-- PENDING item 50: laptop wording, do not release as is -->
-- **The laptop run** is not in v4.0.0, v4.0.1 or v4.1.0 (W46). **The installer** is in v4.0.1 (installer A; its
-  acceptance was met in a macOS VM on the Mac Studio, one run) and in v4.1.0 (installer B; its acceptance:
-  **{{met / not met}}**); see section 2.
+- **Other hardware.** Every result is from one Mac Studio. No laptop and no other hardware was measured for v4.0.0,
+  v4.0.1 or v4.1.0. **The installer** is in v4.0.1 (installer A; its acceptance was met in a macOS VM on the Mac
+  Studio, one run) and in v4.1.0 (installer B; its acceptance: **{{met / not met}}**); see section 2.
 - **`diagnose`**, the read-only tool calling on a cluster, is not in v4.0.0 or v4.1.0. T1 showed one violation for
   Gemma (above; W39, W48); for v4.1.0, see "Tool calling" above.
 - **Not measured for v4.1.0:** the wheel files that pip installs on Python 3.12 (the builds for 3.12), and the mlx and
@@ -951,8 +951,7 @@ the legacy v3 figure: AGENTS.md and out/kafka-sre-docs-index-v3/README.md ("Meas
 **Limits M7 named before any answer.**
 - 2 wrong statements per 10 answers is not reachable.
 - There is no proof of zero harm.
-<!-- PENDING item 50: laptop wording, do not release as is -->
-- The laptop bars cannot be met without the laptop run.
+- No bar can be shown on a laptop without a run on one.
 - "Helps on every task type" is not reachable.
 
 **Reused data.**
