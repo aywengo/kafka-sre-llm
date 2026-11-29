@@ -5,12 +5,12 @@ list under "Open decisions".**
 
 ## The goal in one sentence
 
-A local AI assistant that fits on a working laptop and is a competent colleague for an
+A local AI assistant that runs on the engineer's machine and is a competent colleague for an
 engineer who builds and runs Apache Kafka on Kubernetes under GitOps: it writes and reviews
 code and configuration, diagnoses and debugs problems with tools, and advises on streaming
 architecture, with answers and actions that can be trusted.
 
-"Assistant" means the whole thing that runs on the laptop: a model, a documentation index,
+"Assistant" means the whole thing that runs on the machine: a model, a documentation index,
 tools, MCP servers, skills and the runtime that puts them together. The weights alone are
 not the product.
 
@@ -23,7 +23,7 @@ When two aims pull apart, these two win, in this order of thought:
    smallest or the fastest. An answer that is quick and wrong is a failure.
 2. **Privacy.** Nothing the user types, pastes or lets a tool read leaves the machine. No
    hosted model, no telemetry, no network call at answer time. A feature that needs data to
-   leave the laptop is not built.
+   leave the machine is not built.
 
 Fit, speed and ease of installation are limits to stay inside, not things to optimise at
 the cost of these two.
@@ -35,31 +35,42 @@ Kubernetes with Strimzi, deployed with Argo CD, or as plain Apache Kafka. They k
 the basics. They need exact flags, fields and procedures, a second opinion on a design, and
 help reading a failure, often with cluster details they cannot paste into a hosted service.
 
-## What "fits on a working laptop" means
+## Hardware targets and the precision spectrum
 
-A working laptop also runs an IDE, a browser, containers and often a local cluster. The
-assistant may use part of the memory, not all of it.
+The assistant runs entirely offline on the engineer's machine. A working machine also runs
+an IDE, a browser, containers and often a local cluster; a dedicated workstation or server
+may have ample memory for full precision. Instead of a single hardware size, the assistant
+ships across a spectrum of model precision and quantisation versions, from 2-bit through
+native `bf16`:
 
-| | Reference (must work) | Stretch (should work) |
-|---|---|---|
-| Machine | Apple Silicon laptop, 32 to 36 GB memory | 16 to 24 GB memory |
-| Memory the assistant may hold | about 20 GB | about 10 GB |
-| Model | 27B class at 4-bit (about 15 to 17 GB, an estimate to verify) | a smaller model, to be chosen |
-| Network | none needed after installation | same |
-| Time to a complete answer | fast profile (the default): median under 60 s. Proposed 2026-11-23, not yet agreed: a thorough profile (opt-in, the extra time spent on checking, not on longer answers) with a median of at most 180 s and a 90th percentile of at most 300 s | same |
-| Installation | one documented command sequence, under 30 minutes. Agreed 2026-11-27: one verified installation path for the whole assistant (model, documentation index, reranker, catalogues and runtime) on each supported platform, every release from v4.0.0 | same |
+| Tier | Target hardware | Precision / build | Memory the assistant may hold |
+|---|---|---|---|
+| **Constrained local** | Memory-constrained local machines | 2-bit quantisation | under 12 GB |
+| **Standard local** | Mainstream developer machines | 4-bit quantisation | about 16 to 20 GB |
+| **High-memory / Workstation** | High-memory workstations and local servers | 8-bit to native `bf16` (full precision) | 32 GB and above |
+
+Limits across the entire spectrum:
+
+- **Network:** none needed after installation. Nothing leaves the machine; no telemetry, no
+  external API.
+- **Time to a complete answer:** fast profile (the default): median under 60 s. Proposed
+  2026-11-23, not yet agreed: a thorough profile (opt-in, the extra time spent on checking,
+  not on longer answers) with a median of at most 180 s and a 90th percentile of at most
+  300 s.
+- **Installation:** one documented command sequence, under 30 minutes. Agreed 2026-11-27:
+  one verified installation path for the whole assistant (model, documentation index,
+  reranker, catalogues and runtime) on each supported platform, every release from v4.0.0.
 
 Platforms:
 
-- **Apple Silicon** is the reference. The recommended setup serves the model with oMLX on
-  the same machine; the runtime talks to it over the local OpenAI-compatible endpoint.
-- **Linux and Windows laptops** are supported through GGUF builds (llama.cpp and tools
-  built on it), over the same kind of local endpoint. Their reference machine has 32 GB of
-  memory and a GPU. The GPU requirement is the one of the Qwen3.8-27B model at the
-  quantisation we ship (about 15 to 17 GB for the 4-bit weights, an estimate to verify,
-  plus room for the context).
+- **Apple Silicon** serves the model with MLX / oMLX or llama.cpp on the same machine; the
+  runtime talks to it over the local OpenAI-compatible endpoint.
+- **Linux and Windows** are supported through GGUF builds (llama.cpp and tools built on
+  it) or native backends with GPU acceleration, over the same kind of local endpoint.
 
-The stretch tier never lowers what the reference tier delivers.
+Because intelligence comes first, the engineer chooses the most capable precision build
+that fits their available memory. Lower quantisations expand reach to constrained
+machines; they never lower what higher-precision builds deliver.
 
 ## What it must be able to do
 
@@ -142,12 +153,12 @@ is judged by its worst line.
 
 From v4.1.0 (the Owner's decision W67 of M7, 2026-11-29), each bar is measured and reported
 per hardware target, on questions that were not used to build or tune the assistant. A
-hardware target is a class of machine that a version ships for, such as an Apple Silicon
-laptop with 32 to 36 GB of memory. A release names its hardware targets and the hardware it
-was measured on. A bar that was not measured on a target is reported as "not measured" for
-that target. The installer bar ("Installs and works offline") stays a release step of every
-release: on macOS its acceptance runs in a fresh macOS VM, because it tests the installer,
-not the hardware.
+hardware target is a class of machine that a version ships for, across the precision
+spectrum (from constrained local machines to high-memory workstations and servers). A
+release names its hardware targets and the hardware it was measured on. A bar that was not
+measured on a target is reported as "not measured" for that target. The installer bar
+("Installs and works offline") stays a release step of every release: on macOS its
+acceptance runs in a fresh macOS VM, because it tests the installer, not the hardware.
 
 | Property | Measure | Bar | Status |
 |---|---|---|---|
@@ -156,7 +167,7 @@ not the hardware.
 | Fast enough, thorough profile | Time to a complete answer in the opt-in thorough profile | Median at most 180 s, 90th percentile at most 300 s | proposed 2026-11-23 (the Owner's decision V2 of M7: recorded as proposed now, agreed only after the profile is measured) |
 | Fits | Memory held, network off | The table above | agreed |
 | Helps | Judged score against the same model without the index, per task type | A gain beyond noise on every task type | agreed |
-| Costs little to shrink | The same evaluation for the shipped quantisation and for the full-precision 27B, same index, same serving path | Loss inside a margin fixed before the run (5 points on the mechanical tier of the M4 evaluation), or a stated and accepted loss | agreed; wording amended 2026-11-18 |
+| Costs little to shrink | The same evaluation for each quantised build against native bf16 full precision, same index, same serving path | Loss inside a margin fixed before the run (5 points on the mechanical tier of the M4 evaluation), or a stated and accepted loss | agreed; wording amended 2026-11-18 |
 | Artefacts are valid | Generated manifests and resources checked against pinned schemas; configuration keys against the real key lists; code that compiles | 95 % valid resources, 100 % existing keys | agreed |
 | Honest about gaps | Wrong refusals where the excerpts cover the question | At most 1 in 10 | agreed |
 | Complete | Answers that drop an essential, supported step | At most 1 in 10 | agreed |
@@ -183,7 +194,7 @@ difference.
   seconds per answer (3 questions, default mode, full-precision 27B on a 512 GB machine).
 - **The evidence is narrow.** It covers question answering on operations and configuration.
   There is no evaluation yet for coding, for debugging from logs, for architecture or for
-  tool use, and none on a laptop-sized model.
+  tool use, and none across the quantised model spectrum.
 - **The runtime has no tools yet.** It answers from the index only: no tool calling, no MCP
   client and no skills exist today, and the model's tool calling has not been measured.
 
@@ -192,10 +203,11 @@ difference.
 In order. Each step is a question to answer by measurement, not a commitment to a method.
 
 1. **Ship v3.0.0:** the retrieval runtime and the documentation index on the base model.
-2. **Fit per hardware target:** the same retrieval with a 4-bit 27B served by oMLX, and with
-   GGUF builds, measured for quality, memory and speed on each hardware target that a version
-   ships for. It gates no release. Because intelligence comes first, the question is how much
-   quality the shrink costs, before how fast it is.
+2. **Fit per hardware target:** the same retrieval across the precision spectrum (from 2-bit
+   through native `bf16`), served by oMLX and GGUF backends, measured for quality, memory
+   and speed on each hardware target that a version ships for. It gates no release. Because
+   intelligence comes first, the question is how much quality the shrink costs, before how
+   fast it is.
 3. **Evaluation for the whole goal:** fresh question sets per task type, with mechanical
    checks where they exist (schema validation, key lists, code that compiles) and a
    reviewer's reading where they do not.
