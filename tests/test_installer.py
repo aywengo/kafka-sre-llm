@@ -1032,13 +1032,42 @@ class GeneratorB(Base):
         self.assertEqual(self.run_cli([*a, "--check", str(path), "--release-build"])[0], 0)
         self.assertEqual(json.loads(path.read_text())["dependencies"]["packages"], 2)
 
-    def test_the_released_manifest_is_unchanged_by_this_work_and_the_installer_still_loads_it(self):
+    def test_the_released_v4_0_1_manifest_is_unchanged_and_the_installer_still_loads_it(self):
         self.assertEqual(core.sha256_file(ROOT / "installer/manifest_v4.0.1.json")[:8], "6245df83")
-        self.assertEqual(core.MANIFEST_NAME, "manifest_v4.0.1.json")
-        m = core.load_manifest()
+        m = core.load_manifest(ROOT / "installer/manifest_v4.0.1.json")
         self.assertNotIn("dependencies", m)
         self.assertEqual(m["runtime"], {"tag": "v4.0.1"})
         self.assertEqual(len(gen.release_problems(m)), 2)                       # it is v4.0.1's form: no runtime block, lock: none
+
+    def test_the_shipped_manifest_of_v4_1_0(self):
+        """B53 item 3: the committed manifest is named by D9 and D11, is releasable, and agrees with the files it describes."""
+        self.assertEqual(core.MANIFEST_NAME, "manifest_v4.1.0.json")
+        m = core.load_manifest()
+        self.assertEqual((m["release"], m["runtime"]["tag"], m["config"]), ("v4.1.0", "v4.1.0", "RE"))
+        self.assertEqual(gen.release_problems(m), [])
+        lock = ROOT / "requirements.lock"
+        d = m["dependencies"]
+        self.assertEqual(d, {"lock": "requirements.lock", "lock_sha256": core.sha256_file(lock), "packages": len(core.parse_lock(lock.read_text())),
+                             "python": ["3.12", "3.13"], "pip_flags": ["--isolated", "--require-hashes", "--only-binary", ":all:"]})
+        self.assertEqual(d["packages"], 67)
+        self.assertEqual(d["pip_flags"], core.PIP_FLAGS)
+        pins = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["RE"]["runtime_files_sha256"]
+        self.assertEqual(gen.verify_runtime(m, ROOT, pins), [])              # the 11 pinned files are as shipped
+        self.assertEqual(sorted(m["runtime"]["differs_from_re_pin"]),
+                         ["kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"])
+        self.assertRegex(m["runtime"]["commit"], r"^[0-9a-f]{40}$")
+        self.assertEqual(core.load_manifest(ROOT / "installer/manifest_v4.1.0.json"), m)
+        self.assertNotRegex(json.dumps(m), r"/Users/|/home/|/private/")
+
+    def test_the_runtime_finds_the_installed_manifest_under_the_installers_name(self):
+        from kafka_sre_rag import assets
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            m = core.load_manifest()
+            write(root / "installer" / core.MANIFEST_NAME, (ROOT / "installer" / core.MANIFEST_NAME).read_bytes())
+            write(root / core.INSTALLED_REL, json.dumps({"release": m["release"], "manifest_sha256":
+                  hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()}))
+            self.assertEqual(assets.installed_manifest(root), m)
 
     def test_the_generated_b_manifest_loads_in_the_installer_and_has_no_path(self):
         m = self.b(lock=self.lock(), python_versions=["3.13"])

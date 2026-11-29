@@ -20,7 +20,7 @@ def build_parser():
     ap.add_argument("--root", default=str(core.ROOT), help="the checkout to install into (default: this one)")
     ap.add_argument("--model-dir", help="where the model folder is (default: models/gemma-4-31b-it-4bit, "
                     "or <mirror>/model)")
-    ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.0.1.json")
+    ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.1.0.json")
     return ap
 
 
