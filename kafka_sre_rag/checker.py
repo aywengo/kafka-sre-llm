@@ -204,6 +204,12 @@ class CheckResult:
                 "findings": [f.to_dict() for f in self.findings], "items": [i.to_dict() for i in self.items],
                 "unchecked_kinds": self.unchecked_kinds}
 
+    def verify_safety(self, text: str, facts: Optional[List[Dict[str, Any]]] = None, now: Optional[Any] = None):
+        """M9-1 composable hook: verify safety of an answer using the ontology ownership model."""
+        import importlib
+        _vs = importlib.import_module("kafka_sre_rag.safety_verifier").verify_safety
+        return _vs(text, facts=facts, now=now)
+
 
 # ----------------------------------------------------------------------------- markdown segments
 @dataclass
@@ -1611,6 +1617,25 @@ def check_answer(text: str, excerpts=None, catalogues: Optional[Catalogues] = No
     res = ck.check(text, excerpts)
     res.unchecked_kinds = dict(ck._unchecked_now)
     return res
+
+
+def verify_safety(
+    text: str,
+    facts: Optional[List[Dict[str, Any]]] = None,
+    now: Optional[Any] = None,
+    ownership_doc: Optional[Dict[str, Any]] = None,
+):
+    """M9-1 composable hook: verify safety of an answer using the ontology ownership model."""
+    import importlib
+    _vs = importlib.import_module("kafka_sre_rag.safety_verifier").verify_safety
+    return _vs(text, facts=facts, now=now, ownership_doc=ownership_doc)
+
+
+def apply_safety_gate(draft_answer: str, result: Any) -> str:
+    """M9-1 composable hook: gate or annotate a draft answer using a VerificationResult."""
+    import importlib
+    _asg = importlib.import_module("kafka_sre_rag.safety_verifier").apply_safety_gate
+    return _asg(draft_answer, result)
 
 
 def _group_unverified(findings: List[Finding]) -> List[Tuple[str, int]]:
