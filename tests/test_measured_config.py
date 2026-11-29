@@ -212,6 +212,7 @@ class CliFields(unittest.TestCase):
                 mock.patch("kafka_sre_rag.kb_entries.KbEntries.load", return_value=entries()), \
                 mock.patch.object(cli, "make_generator", return_value=gen or cli.StubGenerator(out=io.StringIO())), \
                 mock.patch.object(config, "verify"), mock.patch("kafka_sre_rag.profiles.verify_index"), \
+                mock.patch("kafka_sre_rag.assets.check_runtime"), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             AC.return_value.cats, AC.return_value.directory = object(), Path("x")
             rc = cli.main(argv)
