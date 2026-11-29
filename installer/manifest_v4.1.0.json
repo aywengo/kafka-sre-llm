@@ -4,16 +4,16 @@
  "config": "RE",
  "runtime": {
   "tag": "v4.1.0",
-  "commit": "b7294359f10c2a86e72846c65c92da6c9d6df289",
+  "commit": "88555399c417564ab16332e7f362119c9a32a192",
   "files": {
-   "kafka_sre_rag/__main__.py": "7e7e1833d4464826d55784d8d958bcf98253e72df77645b63f9f1d9f61cdab83",
+   "kafka_sre_rag/__main__.py": "30e748eb8700c38b93d726821e9dfea380b20442a653de1023cf72d731f9f995",
    "kafka_sre_rag/config.py": "483aba784a927cc59f84461dea52baf6acc69cea544dd177e35c98a22cb5ce8b",
    "kafka_sre_rag/frozen.json": "3031725d8844e2b64a7feae0047bfdf8de9c46facfdd2dfee58126a153cf0ecf",
    "kafka_sre_rag/generators.py": "48ce0bb8d05d240180ab62e13ca8bc44586abf4350e1293d1f7c80e236c9fbcc",
    "kafka_sre_rag/kb_entries.json": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577",
    "kafka_sre_rag/kb_entries.py": "5c0f18700849044b70502456f1382e668f9a750ac699faac4c6e6f87b67e8aed",
    "kafka_sre_rag/kb_entry.py": "89221b38cc444e28ff2d58b7566dbd57326aa9e68ec80556c9a3b06d5587c994",
-   "kafka_sre_rag/pipeline.py": "5b0acc93053d84f8e091b7369b6ab6bec358254d4209579bdeb07272b3b8ff1c",
+   "kafka_sre_rag/pipeline.py": "44bd28ef34e147968fc581ea2d48f7618a3dd01ebacce11ccd2a29a398872207",
    "kafka_sre_rag/prompts.py": "6a00023353671b4f8d25c511394279e05ea941f98b5514f6de75d5b6125cf728",
    "kafka_sre_rag/retrieval.py": "b18a44a9923c9da6a7df68ef6bb720aef8af51373adb75ac793de4ec96b3bcf3",
    "scripts/retrieve.py": "7981b711a2c74e6205580a96f521531fcc2f8c1cc2c26063eac97d974d7829e8"
@@ -21,24 +21,24 @@
   "differs_from_re_pin": {
    "kafka_sre_rag/__main__.py": {
     "re_pin": "b53ff5992d1d8ded18ddf52ebca6772b2ecdc2399d7bbfeda41767fc9c87bb58",
-    "shipped": "7e7e1833d4464826d55784d8d958bcf98253e72df77645b63f9f1d9f61cdab83",
+    "shipped": "30e748eb8700c38b93d726821e9dfea380b20442a653de1023cf72d731f9f995",
     "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
     "measured_commit": "a9c0cc0c244835ab2217c652e3b036e2ecdadac8",
-    "checked_commit": "b7294359f10c2a86e72846c65c92da6c9d6df289"
+    "checked_commit": "88555399c417564ab16332e7f362119c9a32a192"
    },
    "kafka_sre_rag/pipeline.py": {
     "re_pin": "435a01dea942c362a22cc52950df65572e204f56d915f3ee642e4264a5a519b7",
-    "shipped": "5b0acc93053d84f8e091b7369b6ab6bec358254d4209579bdeb07272b3b8ff1c",
+    "shipped": "44bd28ef34e147968fc581ea2d48f7618a3dd01ebacce11ccd2a29a398872207",
     "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
     "measured_commit": "a9c0cc0c244835ab2217c652e3b036e2ecdadac8",
-    "checked_commit": "b7294359f10c2a86e72846c65c92da6c9d6df289"
+    "checked_commit": "88555399c417564ab16332e7f362119c9a32a192"
    },
    "kafka_sre_rag/prompts.py": {
     "re_pin": "1df5989e41a8bc67d578de1b5e7cf76df7078a46ae2c42551ab424c82434db7b",
     "shipped": "6a00023353671b4f8d25c511394279e05ea941f98b5514f6de75d5b6125cf728",
     "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
     "measured_commit": "a9c0cc0c244835ab2217c652e3b036e2ecdadac8",
-    "checked_commit": "b7294359f10c2a86e72846c65c92da6c9d6df289"
+    "checked_commit": "88555399c417564ab16332e7f362119c9a32a192"
    }
   }
  },
