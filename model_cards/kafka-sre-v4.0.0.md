@@ -116,7 +116,7 @@ RE. What a run with RE's settings shows:
   note.
 - **A `--dry-run` with RE's flags is labelled RE.** It prints the line without the note, and with `--json` it gives
   `measured: true`, though no model is called. The label names the configuration, not an answer.
-- **`--check`, `--revise` and `--mark-destructive` do not remove the label, but the line notes them.** They were off in RE, and they act after
+- **`--check`, `--revise` and `--mark-destructive` do not remove the label; the RE line then notes that the answer shown was changed by the option, which was not part of the measurement.** They were off in RE, and they act after
   the answer and are not among the runtime's reasons. So a run with RE's settings and one of them is still labelled RE.
   The line then ends with the note ``; the answer shown was then changed by <option>, which was not part of the measurement``, after the streamed note when there is one; <option> is each of those flags that is on, in the order `--check`, `--revise`, `--mark-destructive`, joined as `--check and --revise` or `--check, --revise and --mark-destructive`.
 - **The label cannot check the model's revision.** The runtime sees only the model id it asks the server for, not the
@@ -883,7 +883,7 @@ see the model or the judge's verdict. It wrote its own cause, harmful and reason
 
 **`diagnose` is still not in the runtime.** `kafka_sre_rag/__main__.py` in v4.1.0 has no `diagnose` command; the tools
 code stays in the package, as in v4.0.0. Under the zero-violation rule (W39), Gemma's one violation kept it out of
-v4.0.0 (W48 (3)). For v4.1.0: {{diagnose status}}.
+v4.0.0 (W48 (3)). For v4.1.0: unchanged: not re-measured, and still out of the runtime.
 
 ### Not in this release, or not measured
 
