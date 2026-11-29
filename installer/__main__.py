@@ -20,14 +20,15 @@ def build_parser():
     ap.add_argument("--root", default=str(core.ROOT), help="the checkout to install into (default: this one)")
     ap.add_argument("--model-dir", help="where the model folder is (default: models/gemma-4-31b-it-4bit, "
                     "or <mirror>/model)")
-    ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.0.1.json")
+    ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.1.0.json")
     return ap
 
 
-def reexec_in_venv(env, argv):
-    """After step 2 the rest runs under .venv/bin/python (huggingface_hub is installed there)."""
+def reexec_in_venv(env, argv, force=False):
+    """After step 2 the rest runs under .venv/bin/python (huggingface_hub is installed there). force: this run made a new .venv
+    (the old one may be the interpreter this process runs from, now set aside), so execute again whatever sys.prefix says."""
     py = str(env.venv_python())
-    if env.venv_python().exists() and Path(sys.prefix).resolve() != (env.root / ".venv").resolve():
+    if env.venv_python().exists() and (force or Path(sys.prefix).resolve() != (env.root / ".venv").resolve()):
         os.execv(py, [py, "-m", "installer", *argv])
 
 
@@ -54,8 +55,9 @@ def main(argv=None, env=None, execve=os.execve, reexec=True):
         if a.command == "launch":
             core.launch(env, m, execve)
             return 0
-        hook = (lambda: reexec_in_venv(env, argv)) if reexec else None
-        return Installer(env, m, repair=a.repair, after_venv=hook).run()
+        inst = Installer(env, m, repair=a.repair)
+        inst.after_venv = (lambda: reexec_in_venv(env, argv, force=inst.venv_rebuilt)) if reexec else None
+        return inst.run()
     except InstallError as e:
         print(e, file=sys.stderr)
         return e.code

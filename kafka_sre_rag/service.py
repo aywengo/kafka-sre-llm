@@ -190,11 +190,13 @@ class _Locked:
 
 class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
-                 check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None):
+                 check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
+                 lookup_kb=None):
         profiles.check(profile)
         if kb_entries is not None and profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
         self.kb_entries = kb_entries  # EXPERIMENTAL (M7 I4): a kb_entries.KbEntries or None (the call stays as it was)
+        self.lookup_kb = lookup_kb  # EXPERIMENTAL (M7 KA1): a kb_lookup.KbLookup or None (the call stays as it was)
         self.profile = profile
         self.gen, self.cfg = gen, cfg or config.load()
         self.revise_default = bool(revise)
@@ -260,6 +262,7 @@ class Service:
                 r = evalhooks.run_item(question, _Tee(self.gen, gate.feed if gate else on_text), self.cfg, k=k,
                                        mode=mode, rerank=self.rerank, max_tokens=self.max_tokens,
                                        profile=self.profile,
+                                       **({} if self.lookup_kb is None else {"lookup_kb": self.lookup_kb}),
                                        **({} if self.kb_entries is None else {"kb_entries": self.kb_entries}))
             finally:
                 retrieval.select = real_select
@@ -279,6 +282,8 @@ class Service:
             reasons.append("no reranker")
         if self.profile != "frozen":
             reasons.append(profiles.unmeasured_reason(self.profile))
+        if self.lookup_kb is not None:  # the order of pipeline.ask: the cards before the entries
+            reasons.append(pipeline.LOOKUP_REASON)
         if self.kb_entries is not None:
             reasons.append(pipeline.KB_ENTRIES_REASON)
         if self.max_tokens is not None:
@@ -293,6 +298,8 @@ class Service:
                  "measured": not reasons, "unmeasured_reasons": reasons, "tokens": r["tokens"],
                  "truncated": r["truncated"]}
         extra.update(profiles.manifest_fields(self.profile))  # nothing added for frozen
+        if "lookup" in r:
+            extra["lookup_cards"] = r["lookup"]
         if "kb_entries" in r:
             extra["kb_entries"] = r["kb_entries"]
         if not checker:

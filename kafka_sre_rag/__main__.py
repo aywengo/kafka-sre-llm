@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-from . import config, profiles, revise as revise_mod, service
+from . import assets, config, offline, profiles, revise as revise_mod, service
 from .generators import EmptyAnswerError, ServerError, ThinkFilter
 
 DRY_EXPANSION = "consumer group, kafka-consumer-groups.sh, --describe, --group, LAG, max.poll.interval.ms"
@@ -57,7 +57,7 @@ def lookup_option(p):
                         "work/m4/catalogues; python scripts/build_catalogues.py). Measured in v4.0.0 only inside the release "
                         "configuration RE (Gemma 4 31B 4-bit, --lookup-cards, --kb-entries; see the model card), where the cards' "
                         "check Z3 passed on Gemma 4 31B (it failed on Qwen3.8-27B); every other combination is unmeasured. "
-                        "Not available with --service-url or serve")
+                        "Not available with --service-url")
 
 
 def kb_entries_option(p):
@@ -188,6 +188,7 @@ def build_parser():
     answer_profile_options(c)
     sv = sub.add_parser("serve", help="long-running local service, OpenAI-compatible, loopback only")
     common(sv)
+    lookup_option(sv)
     kb_entries_option(sv)
     answer_profile_options(sv)
     sv.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1; loopback only)")
@@ -319,6 +320,7 @@ def serve(a, cfg, checker=None):
     svc = service.Service(gen, cfg, mode=a.mode, k=a.k, profile=a.profile, rerank=not (a.dry_run and a.no_rerank_in_dry_run),
                           max_tokens=a.max_tokens, verified=verified, check=a.check,
                           catalogues=a.catalogues, checker=checker, revise=a.revise,
+                          **({"lookup_kb": a.lookup_kb} if getattr(a, "lookup_kb", None) is not None else {}),
                           **({"kb_entries": a.kb_entries_obj} if getattr(a, "kb_entries_obj", None) is not None else {}))
     print("loading the index, the BM25 structures and the reranker ...", file=sys.stderr, flush=True)
     secs = svc.warm_up()
@@ -356,6 +358,8 @@ def run_one(question, gen, cfg, a, checker=None):
         kw.update(lookup_cards=True, lookup_kb=a.lookup_kb)
     if getattr(a, "kb_entries_obj", None) is not None:  # off: the call stays exactly as it was
         kw["kb_entries"] = a.kb_entries_obj
+    if a.dry_run:  # B54: RE's flags are named as RE also in a dry run (the generator is a stub); the label is not sent
+        kw["declared"] = {"backend": a.backend, "model": a.model, "extra_body": a.extra_body}
     if thorough is not None:  # off: the call stays exactly as it was
         if thorough.verify and thorough.cards and getattr(a, "thorough_kb", None) is None:  # loaded once (chat)
             from .kb_lookup import KbLookup
@@ -394,6 +398,7 @@ def run_one(question, gen, cfg, a, checker=None):
         out = {"question": question, "text": ans.text if shown is None else shown, "sources": ans.sources,
                "expansion": ans.expansion, "timings": ans.timings, "measured": ans.measured, "tokens": ans.tokens,
                "truncated": ans.truncated, "unmeasured_reasons": ans.unmeasured_reasons}
+        out.update({"measured_as": ans.measured_as} if ans.measured_as else {})  # B54: only for a named configuration (RE)
         out.update(ans.profile_fields)  # nothing for frozen
         if mark_d:
             out["destructive_marks"] = n_marks
@@ -420,7 +425,12 @@ def run_one(question, gen, cfg, a, checker=None):
                 out["revise"] = revise_mod.public(rec)
         print(json.dumps(out, ensure_ascii=False))
         return
-    banner = config.unmeasured_banner(ans.unmeasured_reasons)
+    banner = ans.measured_line or config.unmeasured_banner(ans.unmeasured_reasons)  # B54: RE's line, else the banner
+    if ans.measured_line:  # W66: the options that change the shown text are named on RE's line, even when they change nothing
+        from . import measured_config
+        banner += measured_config.post_note([f for f, on in (("--check", check is not None),
+                                                             ("--revise", getattr(a, "revise", False)),
+                                                             ("--mark-destructive", mark_d)) if on])
     if flt and not gate:
         print(flt.finish(), end="")
     if stream:
@@ -447,6 +457,8 @@ def run_one(question, gen, cfg, a, checker=None):
 
 def main(argv=None):
     a = build_parser().parse_args(argv)
+    if a.cmd in ("ask", "chat", "serve"):  # before anything imports huggingface_hub, transformers or sentence-transformers
+        offline.apply()
     if a.cmd != "verify":
         why = answer_profile_error(a)
         if why:
@@ -472,7 +484,7 @@ def main(argv=None):
               "(a request would be answered in the default mode)", file=sys.stderr)
         return 2
     if a.cmd == "ask" and a.service_url and a.lookup_cards:
-        print("error: --lookup-cards is not available with --service-url: the service has no lookup cards", file=sys.stderr)
+        print("error: --lookup-cards is not available with --service-url: start the service with `serve --lookup-cards`", file=sys.stderr)
         return 2
     if a.cmd == "ask" and a.service_url and a.kb_entries:
         print("error: --kb-entries is not available with --service-url: start the service with `serve --kb-entries`", file=sys.stderr)
@@ -510,6 +522,11 @@ def main(argv=None):
         print("error: --mark-destructive prints the answer when it is complete; do not combine it with --stream",
               file=sys.stderr)
         return 2
+    try:  # the release's assets, with the installer's messages and exit 2; config.verify stays behind it
+        assets.check_runtime(a, config.load())
+    except assets.AssetError as e:
+        print(e, file=sys.stderr)
+        return e.code
     checker = None
     if a.check:  # before anything slow is loaded
         try:

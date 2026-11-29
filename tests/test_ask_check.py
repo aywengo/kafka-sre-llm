@@ -99,6 +99,7 @@ class TestAskCheck(unittest.TestCase):
         _, o = run(["--check", "--catalogues", str(self.cat), "--stream"], BAD)
         self.assertLess(o.index(BAD), o.index("Could not confirm"))
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_missing_catalogues_one_line_error(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

@@ -8,11 +8,19 @@ A Kafka / Strimzi / Kubernetes / Argo CD SRE assistant on an open-weight 27B mod
 
 ## Status
 
+**v4.1.0** is the retrieval runtime on Gemma 4 31B at 4-bit, in the release configuration RE (lookup cards and fact
+entries), with installer B: `./install.sh` takes the Python packages from the hash lock `requirements.lock` (the 67
+versions RE was measured with) and needs Python 3.12 or 3.13 and macOS 14 or newer (v4.0.1's "Python 3.10 or newer" was
+wrong). RE is now a named, measured configuration (see "UNMEASURED CONFIGURATION" below). The prompts are byte-identical
+to the measured tree's, so every measured result is v4.0.0's and was not re-measured; the harm bar B1 and the coverage
+bar B3 are still not met. The results, the installer acceptance and the limits are in `model_cards/kafka-sre-v4.0.0.md`.
+The rest of this section describes v3.2.0, the previous release on Qwen3.8-27B.
+
 **v3.2.0** (2026-11-22) is `v3.1.1` plus the experimental options of milestone M5, which are off by default
 (see "M5: what was tried and what was not met" below). **v3.1.0** is the retrieval runtime on the unmodified base model, with an answer checker and a streaming
 service. The measured reference configuration is Qwen3.8-27B at 4-bit (`mlx-community/Qwen3.8-27B-4bit`),
 served through a local OpenAI-compatible server, default mode, thinking off, on one Apple Silicon machine
-(a Mac Studio, not a laptop). The default answer path (prompts, retrieval, index) did not change after the
+(a Mac Studio; no laptop was measured). The default answer path (prompts, retrieval, index) did not change after the
 evaluation below was run; v3.1.0 only changed help texts in `kafka_sre_rag/__main__.py` after it. `v3.1.1` is `v3.1.0` with the setup fixed for a fresh clone (the catalogue build and the tests; see
 `CHANGELOG.md`); nothing that was measured changed.
 
@@ -49,8 +57,9 @@ What is **not met** (the goals are in `GOAL.md`):
   goal is under 60 s. The first words appear after about 20 s (19.2 s on short questions, 22.9 s on scenarios,
   60 open questions each; none of the 120 within the 10 s goal). Another client's model was loaded on the
   server during the open timing run; the effect is not known.
-- **Laptop.** Everything above is from a Mac Studio. The measurements on a 32 to 36 GB laptop (memory,
-  speed, offline use) are not done yet; `agents/laptop-tests.md` is the plan.
+- **Hardware.** Everything above is from a Mac Studio, and no laptop was measured: memory, speed and offline
+  use on a laptop are not measured; `agents/laptop-tests.md` is an optional plan for measuring one hardware
+  target.
 
 What comes next, in one line: a combined candidate (the grounded mode together with better ranking), chosen on
 a fresh development batch, checked once on the batch B4 and then on the hidden half; harmful statements, which
@@ -178,18 +187,22 @@ What it does, for each question:
 3. A cross-encoder reranks the candidates on CPU.
 4. The top chunks (up to 6, within 14,000 characters) go into the prompt, and the model answers from them.
 
-### One-command install (v4.0.1, installer A)
+### One-command install (v4.1.0, installer B)
 
 `./install.sh` runs the nine steps below in one go and verifies every asset against
-`installer/manifest_v4.0.1.json` (the release manifest: model commit and file hashes, index dataset revision and
-hash, the fact entries index and its record, reranker revision and file hashes, catalogue hash). It needs a Mac with Apple Silicon, 32 GB or more of
+`installer/manifest_v4.1.0.json` (the release manifest: model commit and file hashes, index dataset revision and
+hash, the fact entries index and its record, reranker revision and file hashes, catalogue hash, the dependency lock and
+the runtime's file hashes). It needs a Mac with Apple Silicon and macOS 14 or newer, 32 GB or more of
 memory, about 25 GB of free disk, and `OMLX_URL` (and `OMLX_API_KEY` if oMLX asks) in the environment; the
-network is used only during setup. It needs Python 3.10 or newer (3.13 tested); if `python3` is older, start it as
-`PYTHON=/path/to/python3.13 ./install.sh`. `./install.sh --dry-run` prints the plan, `--repair` replaces only what failed
-its check, `--mirror DIR` takes the assets from a local folder (`index/`, `entries/entries_index.jsonl`,
+network is used only during setup. It needs Python 3.12 or 3.13 (3.13 is the measured build); macOS's own `python3`
+is 3.9.6, so start it as `PYTHON=/path/to/python3.13 ./install.sh`. The Python packages come from `requirements.lock`:
+the 67 versions RE was measured with, each wheel checked against its sha256
+(`pip install --isolated --require-hashes --only-binary :all:`). On Python 3.12, or on macOS 14 or 15, pip installs
+other wheel files of the same versions, which are hash-locked but unmeasured. `./install.sh --dry-run` prints the plan,
+`--repair` replaces only what failed its check (for the venv, only the Python package that failed), `--mirror DIR` takes the assets from a local folder (`index/`, `entries/entries_index.jsonl`,
 `reranker/`, `catalogues/`, `model/`) instead of Hugging Face. No mirror is needed: the fact entries come from the
 public dataset `aywengo/kafka-sre-fact-entries-v4` at revision 45e2a57b. Loading `gemma-4-31b-it-4bit` in oMLX stays your step. `./kafka-sre.sh` then checks every
-asset offline and opens `chat` with the flags of the release configuration RE (lookup cards and fact entries) and the offline variables set; a
+asset and the venv offline and opens `chat` with the flags of the release configuration RE (lookup cards and fact entries) and the offline variables set; a
 missing or corrupt asset gives a message and exit code 2 and no answer. The manual steps follow.
 
 ### Install
@@ -198,6 +211,10 @@ missing or corrupt asset gives a message and exit code 2 and no answer. The manu
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+Use Python 3.12 or 3.13 here too. `requirements.txt` pins only `torch` and `sentence-transformers`, so this route takes
+the current versions of the other packages, not the measured ones; the installer above takes them from
+`requirements.lock`.
 
 The reranker is `BAAI/bge-reranker-v2-m3`. It is downloaded from Hugging Face on first use
 (through sentence-transformers) and runs on CPU. The runtime loads it at the revision in
@@ -281,7 +298,7 @@ A second path check, from the published artefacts in a fresh clone of the tag (2
 served by the local model server, thinking off, ten questions per mode. The median was 70.8 s per
 answer in default mode (65.0 to 88.9 s) and 47.2 s in strict mode (36.8 to 64.6 s), and the server
 held about 16.9 GB by its own estimate. 20 of 20 answers were non-empty and not cut off. This is a
-path check with timing on a large machine, not a quality measurement and not the reference laptop.
+path check with timing on a large machine, not a quality measurement and not a laptop measurement.
 If the server lists its models, the client checks the `--model` name against the list and stops
 with an error when the server does not have it, instead of letting the server answer with another
 model. For a server on the same machine (`localhost`, an address in 127.0.0.0/8, or `::1`) the runtime
@@ -325,8 +342,8 @@ Path check with timing, not a quality measurement: ten questions per mode with `
 which is above the 20 GB bar in `GOAL.md` (the 27 GB is the largest of about 30 samples, not a measured
 peak). One strict answer was a one-sentence refusal. Answers on this path were not repeatable at
 temperature 0 in one observed case (one strict run of one question gave a 28-token refusal, two further runs
-467 and 528 tokens). Quality was not measured. The machine is not the reference laptop, and the Ollama and
-the oMLX path above use different 4-bit builds, so the figures are not a comparison of the two servers.
+467 and 528 tokens). Quality was not measured, and no laptop was measured. The Ollama and the oMLX path
+above use different 4-bit builds, so the figures are not a comparison of the two servers.
 
 `chat` is the same loop, one question at a time. Each turn is retrieved and answered on its
 own; no conversation history is sent, and multi-turn use is not measured.
@@ -524,6 +541,15 @@ index, not on this exact setup. For `strict`, the 40-question figure is from the
 on the shipped index it was measured on the 42 holdout questions only. For another model, a 4-bit or GGUF build, or a server, it
 means nobody has measured it.
 
+**RE is measured (since v4.1.0).** RE, the release configuration of v4.0.0 (Gemma 4 31B at 4-bit, with the pinned
+catalogues and the default entries record), is a second named configuration beside the reference above. Its flags are
+`--backend openai --model gemma-4-31b-it-4bit --extra-body '{"chat_template_kwargs": {"enable_thinking": false}}' --lookup-cards --kb-entries`. A run with exactly RE's settings prints `MEASURED CONFIGURATION RE: …` instead, and its
+JSON has `"measured": true` and `"measured_as": "RE"`. The line names the release test RE was measured in and says that
+the harm bar B1 and the coverage bar B3 were not met; a streamed run (plain `ask`, `chat`) adds that RE was measured as
+single-turn, non-streamed `ask`. The runtime sees only the model id it asks the server for, not which weights the server
+serves. Every other configuration, `serve` included, is still marked unmeasured. See `model_cards/kafka-sre-v4.0.0.md`,
+section 1.
+
 ### Timings
 
 Through the streamed service, 4-bit build on the model server, Mac Studio, default mode, per question (median of
@@ -652,10 +678,11 @@ None replaced Qwen3.8-27B at 4-bit:
   60 answers cut at the limit. Dropped on speed; its mechanical run was not made.
 - **Gemma 4 31B** was left out: loaded alone it holds 18.0 GB, above the 16.7 GB the project allowed for the model.
 
-### Laptop
+### Hardware
 
-The measurements on a 32 to 36 GB laptop (memory, speed, offline use, install time) are **not done yet**. The plan,
-with the script that does them, is `agents/laptop-tests.md`. All figures in this README are from a Mac Studio.
+All figures in this README are from a Mac Studio, and no laptop was measured: memory, speed, offline use and install
+time on a laptop are **not measured**. `agents/laptop-tests.md`, with the script that does the measurements,
+is an optional plan for measuring one hardware target, such as a 32 to 36 GB laptop.
 
 ## How v1 was trained (fine-tuning pipeline)
 

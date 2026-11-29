@@ -155,6 +155,7 @@ class Cli(unittest.TestCase):
             rc = cli.main(["ask", "--dry-run", "--no-rerank-in-dry-run", *extra, Q])
         return rc, out.getvalue()
 
+    @mock.patch("kafka_sre_rag.assets.check_runtime", new=mock.Mock(return_value=None))  # not the subject here; needs git-ignored inputs
     def test_dry_run_shows_block_only_with_the_option(self):
         rc, on = self.run_ask("--lookup-cards")
         self.assertEqual(rc, 0)
@@ -171,13 +172,13 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("--lookup-cards", err.getvalue())
 
-    def test_option_exists_on_ask_and_chat_not_serve(self):
+    def test_option_exists_on_ask_chat_and_serve(self):
         p = cli.build_parser()
         self.assertTrue(p.parse_args(["ask", "--lookup-cards", "q"]).lookup_cards)
         self.assertTrue(p.parse_args(["chat", "--lookup-cards"]).lookup_cards)
+        self.assertTrue(p.parse_args(["serve", "--lookup-cards"]).lookup_cards)  # B53 item 1: serve has the cards
         self.assertFalse(p.parse_args(["ask", "q"]).lookup_cards)
-        with mock.patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
-            p.parse_args(["serve", "--lookup-cards"])
+        self.assertFalse(p.parse_args(["serve"]).lookup_cards)
 
 
 class Eval2Answer(Base):

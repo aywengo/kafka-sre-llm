@@ -122,6 +122,7 @@ class TestAskStreamFlag(unittest.TestCase):
         with mock.patch.object(cli, "make_generator", return_value=gen), \
                 mock.patch("kafka_sre_rag.retrieval.select", return_value=CHUNKS), \
                 mock.patch.object(config, "verify", return_value={}), \
+                mock.patch("kafka_sre_rag.assets.check_runtime"), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(["ask", *flags, "--backend", "openai", "--model", "m", "q?"])
         return rc, out.getvalue(), err.getvalue()

@@ -248,8 +248,22 @@ def check(args):
     cl, ok_c = constants_report(old, new)
     print("\n".join(pl + cl))
     ok = ok_a and ok_b and ok_c
-    print(f"TOTAL {'PASS' if ok else 'FAIL'}: (a) {total}; (b) {'ok' if ok_b else 'FAIL'}; (c) {'ok' if ok_c else 'FAIL'}")
+    result = f"TOTAL {'PASS' if ok else 'FAIL'}: (a) {total}; (b) {'ok' if ok_b else 'FAIL'}; (c) {'ok' if ok_c else 'FAIL'}"
+    print(result)
+    if args.record_out:
+        write_record(args, result)
     return 0 if ok else 1
+
+
+def write_record(args, result):
+    """B45: the record that installer/manifest.py reads (--bytecheck-record): the result line above, the two commits (given, never
+    guessed) and the sha256 of the files that configs.json RE pins, as they are in the new tree."""
+    new = Path(args.new).resolve()
+    pins = json.loads((new / "eval/m7/release_test/configs.json").read_text(encoding="utf-8"))["RE"]["runtime_files_sha256"]
+    rec = {"result": result, "old_commit": args.old_commit, "new_commit": args.new_commit,
+           "files": {rel: hashlib.sha256((new / rel).read_bytes()).hexdigest() for rel in sorted(pins)}}
+    Path(args.record_out).write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
+    print(f"record written to {Path(args.record_out).name}")
 
 
 def main(argv=None):
@@ -262,9 +276,15 @@ def main(argv=None):
         if name == "check":
             s.add_argument("--old", required=True, help="the measured tree (git archive of 57eae61)")
             s.add_argument("--new", default=str(ROOT), help="the merged tree (default: this one)")
+            s.add_argument("--record-out", help="B45: write the result, the commits and the pinned files' sha256 here "
+                                                "(for installer/manifest.py --bytecheck-record); needs --old-commit and --new-commit")
+            s.add_argument("--old-commit", help="the full commit that --old was exported from")
+            s.add_argument("--new-commit", help="the full commit that --new is")
         else:
             s.add_argument("--tree", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "check" and a.record_out and not (a.old_commit and a.new_commit):
+        ap.error("--record-out needs --old-commit and --new-commit")
     if a.cmd == "emit":
         emit(a.tree, a.answers, a.items)
         return 0
