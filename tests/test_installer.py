@@ -647,7 +647,7 @@ class Manifest(Base):
 
 class Generator(Base):
     def setUp(self):
-        super().setUp()
+        Base.setUp(self)                      # not super(): GeneratorB (B45) reuses this setUp without inheriting the tests
         self.template = json.loads((ROOT / "installer/manifest_template.json").read_text())
         self.snapdir = Path(self.tmp) / "hfsrc" / RERANK_REV
         shutil.copytree(self.rel.remote / "reranker", self.snapdir)
@@ -755,6 +755,267 @@ class Generator(Base):
         shutil.copytree(self.snapdir, other)
         with self.assertRaises(gen.ManifestError):
             self.make(reranker_snapshot=other)
+
+
+class GeneratorB(Base):
+    """B45 (installer B, item 3): the runtime and dependencies blocks, `--check`, the release refusals. Fixtures only."""
+    OLD, NEW = "a" * 40, "b" * 40
+    LOCK = ("# a fixture lock\n"
+            "alpha==1.0 \\\n    --hash=sha256:" + "1" * 64 + " \\\n    --hash=sha256:" + "2" * 64 + "\n"
+            "beta==2.1.3 --hash=sha256:" + "3" * 64 + "\n")
+
+    def setUp(self):
+        Generator.setUp(self)
+        self.pins_real = dict(self.configs["RE"]["runtime_files_sha256"])
+        self.rt = Path(self.tmp) / "rtroot"
+        for rel in self.pins_real:
+            write(self.rt / rel, b"shipped " + rel.encode())
+        self.pins = {rel: sha((self.rt / rel).read_bytes()) for rel in self.pins_real}
+        self.configs["RE"]["runtime_files_sha256"] = dict(self.pins)
+        self.main = "kafka_sre_rag/__main__.py"
+
+    make = Generator.make
+
+    def change(self, rel, data=b"changed after the measurement"):
+        (self.rt / rel).write_bytes(data)
+        return sha(data)
+
+    def record(self, **over):
+        rec = {"result": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok", "old_commit": self.OLD, "new_commit": self.NEW,
+               "files": {rel: sha((self.rt / rel).read_bytes()) for rel in self.pins}}
+        rec.update(over)
+        return rec
+
+    def lock(self, text=None):
+        return write(Path(self.tmp) / "requirements.lock", self.LOCK if text is None else text)
+
+    def b(self, **over):
+        args = dict(runtime_root=self.rt, runtime_commit=self.NEW, release_name=gen.RELEASE_PLACEHOLDER)
+        args.update(over)
+        return self.make(**args)
+
+    # ---- the runtime block
+    def test_without_the_runtime_arguments_the_manifest_is_the_form_of_v4_0_1(self):
+        m = self.make()
+        self.assertNotIn("dependencies", m)
+        self.assertEqual(m["runtime"], {"tag": "v4.0.1"})
+        self.assertEqual(m["release"], "v4.0.1")
+        for bad in (dict(lock=self.lock()), dict(release_name="v9.9.9"), dict(bytecheck=self.record()),
+                    dict(python_versions=["3.13"])):
+            with self.assertRaises(gen.ManifestError, msg=str(bad)):
+                self.make(**bad)
+
+    def test_the_runtime_block_names_the_commit_and_hashes_all_11_files_as_shipped(self):
+        m = self.b()
+        rt = m["runtime"]
+        self.assertEqual((rt["tag"], rt["commit"], len(rt["files"])), ("v4.0.1", self.NEW, 11))
+        self.assertEqual(rt["files"], dict(sorted(self.pins.items())))
+        self.assertEqual(rt["differs_from_re_pin"], {})
+        self.assertEqual(m["release"], gen.RELEASE_PLACEHOLDER)
+        self.assertEqual(gen.verify_runtime(m, self.rt, self.pins), [])
+        self.assertEqual([p for p in core.find_nulls(m) if p not in core.OPTIONAL_NULL], [])
+
+    def test_a_file_that_differs_from_the_pin_carries_the_byte_check_result_and_commits(self):
+        new = self.change(self.main)
+        m = self.b(bytecheck=self.record())
+        d = m["runtime"]["differs_from_re_pin"]
+        self.assertEqual(list(d), [self.main])
+        self.assertEqual(d[self.main], {"re_pin": self.pins[self.main], "shipped": new,
+                                        "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
+                                        "measured_commit": self.OLD, "checked_commit": self.NEW})
+        self.assertEqual(m["runtime"]["files"][self.main], new)
+        self.assertEqual(gen.verify_runtime(m, self.rt, self.pins), [])
+
+    def test_a_differing_file_without_a_passing_matching_record_is_refused(self):
+        self.change(self.main)
+        for what, kw in (("no record", {}),
+                         ("not a pass", dict(bytecheck=self.record(result="TOTAL FAIL: (a) 59/60 identical"))),
+                         ("another commit", dict(bytecheck=self.record(new_commit="c" * 40))),
+                         ("a short commit", dict(bytecheck=self.record(old_commit="a9c0cc0"))),
+                         ("another file hash", dict(bytecheck=self.record(files={**self.record()["files"], self.main: "0" * 64}))),
+                         ("a missing field", dict(bytecheck={"result": "TOTAL PASS: x"}))):
+            with self.assertRaises(gen.ManifestError, msg=what):
+                self.b(**kw)
+
+    def test_the_commit_must_be_a_full_hash_and_every_pinned_file_must_exist(self):
+        for bad in ("abc1234", "B" * 40, self.NEW + "0", ""):
+            with self.assertRaises(gen.ManifestError, msg=repr(bad)):
+                self.b(runtime_commit=bad)
+        (self.rt / self.main).unlink()
+        with self.assertRaises(gen.ManifestError):
+            self.b()
+
+    def test_the_runtime_hashes_are_cross_checked_against_the_files(self):
+        self.change(self.main)
+        m = self.b(bytecheck=self.record())
+        self.assertEqual(gen.verify_runtime(m, self.rt, self.pins), [])
+        rel = "kafka_sre_rag/prompts.py"
+        original = (self.rt / rel).read_bytes()
+        self.change(rel, b"edited after the manifest was made")                 # a shipped file changed
+        self.assertTrue(any(rel in p for p in gen.verify_runtime(m, self.rt, self.pins)))
+        self.change(rel, original)                                              # restored
+        self.assertEqual(gen.verify_runtime(m, self.rt, self.pins), [])
+        bad = json.loads(json.dumps(m))
+        bad["runtime"]["files"][self.main] = "0" * 64                            # a hash that no file has
+        self.assertTrue(gen.verify_runtime(bad, self.rt, self.pins))
+        bad = json.loads(json.dumps(m))
+        del bad["runtime"]["differs_from_re_pin"][self.main]                     # a difference that is not recorded
+        self.assertTrue(any("exactly the files that differ" in p for p in gen.verify_runtime(bad, self.rt, self.pins)))
+        bad = json.loads(json.dumps(m))
+        bad["runtime"]["files"].pop("scripts/retrieve.py")
+        self.assertTrue(any("exactly the files that RE pins" in p for p in gen.verify_runtime(bad, self.rt, self.pins)))
+
+    def test_the_real_pinned_files_of_this_tree_are_the_known_three_or_equal_to_the_pin(self):
+        configs = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())
+        pins = configs["RE"]["runtime_files_sha256"]
+        self.assertEqual(len(pins), 11)
+        got = {rel: core.sha256_file(ROOT / rel) for rel in pins}
+        differ = sorted(rel for rel in pins if got[rel] != pins[rel])
+        self.assertTrue(set(differ) <= {"kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"},
+                        "a pinned file changed that W46 and W48 did not record: " + ", ".join(differ))
+        rec = {"result": "TOTAL PASS: fixture", "old_commit": self.OLD, "new_commit": self.NEW, "files": got}
+        rt = gen.runtime_block(ROOT, pins, self.NEW, rec, "v4.0.1")
+        self.assertEqual(sorted(rt["differs_from_re_pin"]), differ)
+        self.assertEqual(rt["files"], dict(sorted(got.items())))
+
+    # ---- the dependencies block
+    def test_no_lock_says_lock_none_and_invents_no_pin(self):
+        self.assertEqual(self.b()["dependencies"], {"lock": "none"})
+
+    def test_a_lock_fills_the_block_from_the_file(self):
+        lock = self.lock()
+        d = self.b(lock=lock, python_versions=["3.12", "3.13"])["dependencies"]
+        self.assertEqual(d, {"lock": "requirements.lock", "lock_sha256": sha(lock.read_bytes()), "packages": 2,
+                             "python": ["3.12", "3.13"], "pip_flags": ["--isolated", "--require-hashes", "--only-binary", ":all:"]})
+        self.assertEqual(gen.parse_lock(self.LOCK), [("alpha", "1.0", ["1" * 64, "2" * 64]), ("beta", "2.1.3", ["3" * 64])])
+
+    def test_a_lock_that_pip_would_refuse_or_that_is_incomplete_is_refused(self):
+        h = "--hash=sha256:" + "4" * 64
+        for what, text in (("no hash", "alpha==1.0\n"), ("unpinned", f"alpha>=1.0 {h}\n"), ("an index line", f"--index-url x\nalpha==1.0 {h}\n"),
+                           ("a short hash", "alpha==1.0 --hash=sha256:abc\n"), ("md5", "alpha==1.0 --hash=md5:" + "4" * 32 + "\n"),
+                           ("twice", f"alpha==1.0 {h}\nAlpha==2.0 {h}\n"), ("empty", "# nothing\n"), ("cut", "alpha==1.0 \\\n")):
+            with self.assertRaises(gen.ManifestError, msg=what):
+                self.b(lock=self.lock(text), python_versions=["3.13"])
+        for bad in (None, [], ["3"], ["three.13"]):
+            with self.assertRaises(gen.ManifestError, msg=repr(bad)):
+                self.b(lock=self.lock(), python_versions=bad)
+        with self.assertRaises(gen.ManifestError):
+            self.b(lock=Path(self.tmp) / "absent.lock", python_versions=["3.13"])
+        with self.assertRaises(gen.ManifestError):
+            self.b(python_versions=["3.13"])                                   # versions without a lock
+
+    # ---- what is releasable
+    def test_a_placeholder_name_and_no_lock_each_refuse_a_release_on_their_own(self):
+        self.assertEqual(len(gen.release_problems(self.b())), 2)
+        self.assertEqual(len(gen.release_problems(self.make())), 2)                       # v4.0.1's form: no runtime block, no lock
+        lock = dict(lock=self.lock(), python_versions=["3.13"])
+        only_name = gen.release_problems(self.b(**lock))
+        self.assertEqual(len(only_name), 1)
+        self.assertIn("placeholder", only_name[0])
+        only_lock = gen.release_problems(self.b(release_name="v9.9.9"))
+        self.assertEqual(len(only_lock), 1)
+        self.assertIn("lock: none", only_lock[0])
+        for bad in ("v9.9", "9.9.9", "v9.9.9-rc1", "x"):
+            self.assertTrue(gen.release_problems(self.b(release_name=bad, **lock)), bad)
+        self.assertEqual(gen.release_problems(self.b(release_name="v9.9.9", **lock)), [])
+
+    # ---- --check
+    def argv(self, *extra, lock=False, commit=True, name=gen.RELEASE_PLACEHOLDER):
+        f = {}
+        for k, v in {"t": self.template, "c": self.configs, "f": self.frozen}.items():
+            f[k] = str(write(Path(self.tmp) / (k + ".json"), json.dumps(v)))
+        a = ["--template", f["t"], "--configs", f["c"], "--frozen", f["f"], "--index-dir", str(self.rel.remote / "index"),
+             "--dataset-revision", DATASET_REV, "--reranker-snapshot", str(self.snapdir),
+             "--catalogues", str(self.rel.remote / "catalogues"), "--runtime-tag", "v4.0.1",
+             "--entries-index", str(self.entries_index), "--entries-record", str(self.entries_record),
+             "--entries-revision", ENTRIES_REV]
+        if commit:
+            a += ["--runtime-root", str(self.rt), "--runtime-commit", self.NEW, "--release-name", name]
+        if lock:
+            a += ["--lock", str(self.lock()), "--python-versions", "3.12,3.13"]
+        return a + list(extra)
+
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = gen.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_check_is_equal_on_the_fixtures_and_differs_on_any_one_changed_byte(self):
+        path = Path(self.tmp) / "committed.json"
+        rc, out, err = self.run_cli(self.argv("--out", str(path)))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("not releasable", out)
+        good = path.read_bytes()
+        rc, out, err = self.run_cli(self.argv("--check", str(path)))
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("byte for byte", out)
+        self.assertEqual(path.read_bytes(), good)                               # --check writes nothing
+        for i in sorted({0, 1, len(good) // 3, len(good) // 2, len(good) - 2, len(good) - 1}):
+            path.write_bytes(good[:i] + bytes([good[i] ^ 1]) + good[i + 1:])
+            rc, out, err = self.run_cli(self.argv("--check", str(path)))
+            self.assertEqual(rc, 2, f"byte {i}")
+            self.assertIn("differs from the manifest regenerated", err)
+        for cut in (good[:-1], good + b"\n", good + b" ", b"", good.replace(b"\n", b"\r\n")):       # length and line ends count
+            path.write_bytes(cut)
+            self.assertEqual(self.run_cli(self.argv("--check", str(path)))[0], 2)
+        path.unlink()
+        rc, out, err = self.run_cli(self.argv("--check", str(path)))
+        self.assertEqual(rc, 2)
+        self.assertIn("does not exist", err)
+
+    def test_first_difference_finds_every_single_byte_change(self):
+        text = gen.render(self.b()).encode()
+        self.assertIsNone(gen.first_difference(text, text))
+        for i in range(len(text)):
+            other = text[:i] + bytes([text[i] ^ 0x20]) + text[i + 1:]
+            self.assertEqual(gen.first_difference(text, other)[0], i)
+
+    def test_check_follows_the_inputs_not_the_file(self):
+        path = Path(self.tmp) / "committed.json"
+        self.assertEqual(self.run_cli(self.argv("--out", str(path)))[0], 0)
+        self.change("kafka_sre_rag/retrieval.py", b"a shipped file changed after the manifest was written")
+        rc, _, err = self.run_cli(self.argv("--check", str(path)))
+        self.assertEqual(rc, 2)                                                # a changed pinned file with no byte check record: refused
+        self.assertIn("retrieval.py differs from RE's pin", err)
+        self.change("kafka_sre_rag/retrieval.py", (self.rt / "kafka_sre_rag/retrieval.py").read_bytes())
+        (self.rt / "kafka_sre_rag/retrieval.py").write_bytes(b"shipped kafka_sre_rag/retrieval.py")
+        self.assertEqual(self.run_cli(self.argv("--check", str(path)))[0], 0)    # restored: equal again
+        rc, _, err = self.run_cli(self.argv("--check", str(path), name="v9.9.9"))   # another input, same file: differs
+        self.assertEqual(rc, 2)
+        self.assertIn("differs from the manifest regenerated", err)
+
+    def test_a_release_build_refuses_even_when_the_bytes_are_equal(self):
+        path = Path(self.tmp) / "committed.json"
+        self.assertEqual(self.run_cli(self.argv("--out", str(path)))[0], 0)
+        rc, _, err = self.run_cli(self.argv("--check", str(path), "--release-build"))
+        self.assertEqual(rc, 2)
+        self.assertIn("placeholder", err)
+        self.assertIn("lock: none", err)
+        o2 = Path(self.tmp) / "never.json"
+        rc, _, err = self.run_cli(self.argv("--out", str(o2), "--release-build"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(o2.exists())                                          # a refused release build writes nothing
+        a = self.argv(lock=True, name="v9.9.9")                                 # a named release with its lock is releasable
+        rc, _, err = self.run_cli([*a, "--out", str(path), "--release-build"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(self.run_cli([*a, "--check", str(path), "--release-build"])[0], 0)
+        self.assertEqual(json.loads(path.read_text())["dependencies"]["packages"], 2)
+
+    def test_the_released_manifest_is_unchanged_by_this_work_and_the_installer_still_loads_it(self):
+        self.assertEqual(core.sha256_file(ROOT / "installer/manifest_v4.0.1.json")[:8], "6245df83")
+        self.assertEqual(core.MANIFEST_NAME, "manifest_v4.0.1.json")
+        m = core.load_manifest()
+        self.assertNotIn("dependencies", m)
+        self.assertEqual(m["runtime"], {"tag": "v4.0.1"})
+        self.assertEqual(len(gen.release_problems(m)), 2)                       # it is v4.0.1's form: no runtime block, lock: none
+
+    def test_the_generated_b_manifest_loads_in_the_installer_and_has_no_path(self):
+        m = self.b(lock=self.lock(), python_versions=["3.13"])
+        path = write(Path(self.tmp) / "gen_b.json", gen.render(m))
+        self.assertEqual(core.load_manifest(path)["runtime"]["commit"], self.NEW)
+        for p in (self.tmp, str(ROOT), os.path.expanduser("~")):
+            self.assertNotIn(p, path.read_text())
 
 
 class Launcher(Base):
