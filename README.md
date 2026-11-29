@@ -16,6 +16,7 @@ to the measured tree's, so every measured result is v4.0.0's and was not re-meas
 bar B3 are still not met. The results, the installer acceptance and the limits are in `model_cards/kafka-sre-v4.0.0.md`.
 The rest of this section describes v3.2.0, the previous release on Qwen3.8-27B.
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 **v3.2.0** (2026-11-22) is `v3.1.1` plus the experimental options of milestone M5, which are off by default
 (see "M5: what was tried and what was not met" below). **v3.1.0** is the retrieval runtime on the unmodified base model, with an answer checker and a streaming
 service. The measured reference configuration is Qwen3.8-27B at 4-bit (`mlx-community/Qwen3.8-27B-4bit`),
@@ -57,6 +58,7 @@ What is **not met** (the goals are in `GOAL.md`):
   goal is under 60 s. The first words appear after about 20 s (19.2 s on short questions, 22.9 s on scenarios,
   60 open questions each; none of the 120 within the 10 s goal). Another client's model was loaded on the
   server during the open timing run; the effect is not known.
+<!-- PENDING item 50: laptop wording, do not release as is -->
 - **Laptop.** Everything above is from a Mac Studio. The measurements on a 32 to 36 GB laptop (memory,
   speed, offline use) are not done yet; `agents/laptop-tests.md` is the plan.
 
@@ -292,6 +294,7 @@ evaluation (see "Status") was run through the server path, with the 4-bit build 
 `UNMEASURED CONFIGURATION: generator is not the reference model`; that line is expected there and is not a
 fault. An earlier path check with another model (GLM-5.3-Flash-oQ8e-mtp, `--max-tokens 16000`) also produced answers.
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 A second path check, from the published artefacts in a fresh clone of the tag (2026-11-18): the MLX
 4-bit build of the base model, `mlx-community/Qwen3.8-27B-4bit` (about 16 GB), downloaded and
 served by the local model server, thinking off, ten questions per mode. The median was 70.8 s per
@@ -332,6 +335,7 @@ runners behaved differently in the test: the llama.cpp runner enforced it and cu
 (finish_reason `length`; a longer prompt got a clear HTTP 400), the MLX runner did not enforce it. Do not
 rely on that; set the context. Use the exact name that `ollama list` shows.
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 `reasoning_effort: "none"` turns thinking off on Ollama's OpenAI endpoint; `{"think": false}` is ignored
 there. The runtime refuses a model name that `ollama list` does not show: the short alias `qwen3.8`, which
 Ollama itself resolves, is refused with a message that lists the available names; use `qwen3.8:27b`.
@@ -567,6 +571,7 @@ rate), which is why long scenarios miss the 60 s goal. Full precision on the 305
 median, about twice the 4-bit time. Another client's model was loaded on the server during the open timing run
 (effect not known).
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 Phase 0 of v3 (bf16 model through mlx-lm on the same kind of machine, 40 legacy questions): search terms about 8 s,
 BM25 and rerank on CPU about 6 s, answer about 1.6 minutes (3 chunks) to 1.9 minutes (6 chunks); about 2 minutes in
 total. No laptop was measured.
@@ -677,6 +682,7 @@ None replaced Qwen3.8-27B at 4-bit:
   60 answers cut at the limit. Dropped on speed; its mechanical run was not made.
 - **Gemma 4 31B** was left out: loaded alone it holds 18.0 GB, above the 16.7 GB the project allowed for the model.
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 ### Laptop
 
 The measurements on a 32 to 36 GB laptop (memory, speed, offline use, install time) are **not done yet**. The plan,

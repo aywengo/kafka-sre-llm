@@ -8,6 +8,7 @@ language: [en]
 
 # kafka-sre-llm v4.0.0: the retrieval runtime on Gemma 4 31B
 
+<!-- PENDING item 50: laptop wording, do not release as is (box: the laptop sentence) -->
 > **v4.1.0: installer B (hash-locked dependencies) replaces installer A, and RE is now a named, measured configuration**
 > (section 1). The runtime's code changed, but the prompts and request bodies it builds did not:
 > - **The byte check** (`scripts/m7_v4_bytecheck.py`, the measured tree `a9c0cc0` against the v4.1.0 code at `8855539`)
@@ -367,6 +368,7 @@ Totals only; no h6 item, text or per-item result was opened. -->
 
 <!-- Source: the seconds columns of both reports (runs/m7/M7_RELEASE_TEST_h6.md and runs/m7/M7_RELEASE_TEST_RE.md) and their notes "What to know when reading the arm(s) with fact entries" and "Answers" -->
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 The `GOAL.md` speed bar (median under 60 s in the fast profile) applies to the reference laptop. It is **not measured**
 for v4.0.0. On the Mac Studio, RE's median was 85.3 s on h6 and 59.9 s on D7. Three things limit these figures:
 - each question ran in a new process, so the index and the reranker were loaded cold every time;
@@ -489,6 +491,7 @@ second time was a later reading that also held RE. The table gives non-minor wro
 - The two families differ more on C than on R.
 - Both families find far fewer statements in R than in C.
 
+<!-- PENDING item 50: laptop wording, do not release as is -->
 ### The laptop: not qualified; Mac Studio reference only
 
 <!-- Source: runs/m7/logs/laptop_ref_RE.log (summary at the end; the .out file is empty); runs/m7/reports/b13_laptop_ref_re.md;
@@ -653,6 +656,7 @@ sources held all three chunks. One run each. **The offline block in those tests 
   `~/.cache/huggingface/hub/blobs/` store. Deleting the reranker folder removed about 350 KB of links, and the repair
   re-linked the files without a download. The same holds for the entries repairs, which downloaded 0 MB. The case 7
   repair is the one that tested a real re-download.
+<!-- PENDING item 50: laptop wording, do not release as is -->
 - The laptop is not qualified (no 32 to 36 GB laptop run).
 - The pip packages are not hash-locked in v4.0.1 (installer B, in v4.1.0, locks them; above). `requirements.txt` pins only `torch` (2.15.0) and
   `sentence-transformers` (6.3.0); a fresh install takes the current versions of the other packages. On 2026-11-28 a fresh
@@ -885,6 +889,7 @@ installer section above -->
 
 - **The thorough answer profile** is off. In the D5 test it failed its rule on Gemma 31B, on wrong statements
   (`MILESTONE.md`, rows K5/K6 and W33). Z2, its hidden look, was not run; the only hidden look of M7 went to RE.
+<!-- PENDING item 50: laptop wording, do not release as is -->
 - **The laptop run** is not in v4.0.0, v4.0.1 or v4.1.0 (W46). **The installer** is in v4.0.1 (installer A; its
   acceptance was met in a macOS VM on the Mac Studio, one run) and in v4.1.0 (installer B; its acceptance:
   **{{met / not met}}**); see section 2.
@@ -945,6 +950,7 @@ the legacy v3 figure: AGENTS.md and out/kafka-sre-docs-index-v3/README.md ("Meas
 **Limits M7 named before any answer.**
 - 2 wrong statements per 10 answers is not reachable.
 - There is no proof of zero harm.
+<!-- PENDING item 50: laptop wording, do not release as is -->
 - The laptop bars cannot be met without the laptop run.
 - "Helps on every task type" is not reachable.
 
