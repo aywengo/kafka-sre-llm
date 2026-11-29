@@ -1,0 +1,162 @@
+{
+ "schema": 1,
+ "release": "v4.1.0",
+ "config": "RE",
+ "runtime": {
+  "tag": "v4.1.0",
+  "commit": "b7294359f10c2a86e72846c65c92da6c9d6df289",
+  "files": {
+   "kafka_sre_rag/__main__.py": "7e7e1833d4464826d55784d8d958bcf98253e72df77645b63f9f1d9f61cdab83",
+   "kafka_sre_rag/config.py": "483aba784a927cc59f84461dea52baf6acc69cea544dd177e35c98a22cb5ce8b",
+   "kafka_sre_rag/frozen.json": "3031725d8844e2b64a7feae0047bfdf8de9c46facfdd2dfee58126a153cf0ecf",
+   "kafka_sre_rag/generators.py": "48ce0bb8d05d240180ab62e13ca8bc44586abf4350e1293d1f7c80e236c9fbcc",
+   "kafka_sre_rag/kb_entries.json": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577",
+   "kafka_sre_rag/kb_entries.py": "5c0f18700849044b70502456f1382e668f9a750ac699faac4c6e6f87b67e8aed",
+   "kafka_sre_rag/kb_entry.py": "89221b38cc444e28ff2d58b7566dbd57326aa9e68ec80556c9a3b06d5587c994",
+   "kafka_sre_rag/pipeline.py": "5b0acc93053d84f8e091b7369b6ab6bec358254d4209579bdeb07272b3b8ff1c",
+   "kafka_sre_rag/prompts.py": "6a00023353671b4f8d25c511394279e05ea941f98b5514f6de75d5b6125cf728",
+   "kafka_sre_rag/retrieval.py": "b18a44a9923c9da6a7df68ef6bb720aef8af51373adb75ac793de4ec96b3bcf3",
+   "scripts/retrieve.py": "7981b711a2c74e6205580a96f521531fcc2f8c1cc2c26063eac97d974d7829e8"
+  },
+  "differs_from_re_pin": {
+   "kafka_sre_rag/__main__.py": {
+    "re_pin": "b53ff5992d1d8ded18ddf52ebca6772b2ecdc2399d7bbfeda41767fc9c87bb58",
+    "shipped": "7e7e1833d4464826d55784d8d958bcf98253e72df77645b63f9f1d9f61cdab83",
+    "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
+    "measured_commit": "a9c0cc0c244835ab2217c652e3b036e2ecdadac8",
+    "checked_commit": "b7294359f10c2a86e72846c65c92da6c9d6df289"
+   },
+   "kafka_sre_rag/pipeline.py": {
+    "re_pin": "435a01dea942c362a22cc52950df65572e204f56d915f3ee642e4264a5a519b7",
+    "shipped": "5b0acc93053d84f8e091b7369b6ab6bec358254d4209579bdeb07272b3b8ff1c",
+    "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
+    "measured_commit": "a9c0cc0c244835ab2217c652e3b036e2ecdadac8",
+    "checked_commit": "b7294359f10c2a86e72846c65c92da6c9d6df289"
+   },
+   "kafka_sre_rag/prompts.py": {
+    "re_pin": "1df5989e41a8bc67d578de1b5e7cf76df7078a46ae2c42551ab424c82434db7b",
+    "shipped": "6a00023353671b4f8d25c511394279e05ea941f98b5514f6de75d5b6125cf728",
+    "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
+    "measured_commit": "a9c0cc0c244835ab2217c652e3b036e2ecdadac8",
+    "checked_commit": "b7294359f10c2a86e72846c65c92da6c9d6df289"
+   }
+  }
+ },
+ "index": {
+  "repo": "aywengo/kafka-sre-docs-index-v3",
+  "repo_type": "dataset",
+  "revision": "131df0419f7410ac59935c2c16dbf7f2c5de1073",
+  "file": "chunks.jsonl",
+  "install_to": "work/v3/chunks_s1.jsonl",
+  "sha256": "233c23b0478006a8afae881b83836a226a6af89517256be4d9aac2cc7d500e92",
+  "chunks": 6444,
+  "sha256sums": {
+   "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "NOTICE": "8d24b5ed191fb3fd4a800dd1f1df094c02bab65b6bc3fd0ea6b098dcedde97dc",
+   "README.md": "c664142ca2a538163d129d6cd728d96fdfa9a91853a182568d934c1dcfc5fef5",
+   "chunks.jsonl": "233c23b0478006a8afae881b83836a226a6af89517256be4d9aac2cc7d500e92",
+   "frozen.json": "787239ccef23894a29d691670dcb6e396700137d4bff16f79dcf2d38489a85d3",
+   "notices/apache-kafka/NOTICE": "11a23c7823a4547fda7567c458328bd77dc7326ac734c6c139b01f1538a8a38a"
+  }
+ },
+ "entries": {
+  "file": "work/m7/kb/entries_index.jsonl",
+  "sha256": "9722a8f3b323bccc4c89e7c38929236e57a13507965548754e2eef28ac266938",
+  "entries": 7028,
+  "record": "kafka_sre_rag/kb_entries.json",
+  "record_sha256": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577",
+  "source": {
+   "kind": "hf_dataset",
+   "repo": "aywengo/kafka-sre-fact-entries-v4",
+   "repo_type": "dataset",
+   "revision": "45e2a57bdb58889f80097542d1c8c940513d3215",
+   "file": "entries_index.jsonl",
+   "folder": "entries"
+  }
+ },
+ "reranker": {
+  "repo": "BAAI/bge-reranker-v2-m3",
+  "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+  "files": {
+   ".gitattributes": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930",
+   "README.md": "c887aa6dd2598f908bf0582ca7068cc816585c7a1b6a07df305b631ede0cb174",
+   "assets/BEIR-bge-en-v1.5.png": "c1e57bfc0bb87408ac0d5084acce36a26914a2ea19f2f9f3560e71be9d4daef6",
+   "assets/BEIR-e5-mistral.png": "5119f2d1b364f79eaa2954bd5efb4a7e56364ee8748571964d800f85683280c4",
+   "assets/CMTEB-retrieval-bge-zh-v1.5.png": "ce02a58c566da5f733b6928cc968865e4d472c8a276546bfce5d0f4452050ed4",
+   "assets/llama-index.png": "62c4fbdeeb44296da80bdd2f0a7a6b5e44f3492072af84fdf3ed99d01a53e596",
+   "assets/miracl-bge-m3.png": "98f40bf0ba104f3efa52ef76da1434fb776834cdc732e6b29d2550672ea2df1b",
+   "config.json": "13dcd6c31d9fec9d1d8e158702072f62d7fa7d312a64b9fe057bec9a08cfe41a",
+   "model.safetensors": "d9e3e081faff1eefb84019509b2f5558fd74c1a05a2c7db22f74174fcedb5286",
+   "sentencepiece.bpe.model": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+   "special_tokens_map.json": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+   "tokenizer.json": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15",
+   "tokenizer_config.json": "7e4c1cc848840aeccdd763458c18dd525eb0f795c992e00ebe9c28554e7db2d4"
+  }
+ },
+ "catalogues": {
+  "dir": "work/m4/catalogues",
+  "hash": "e319653a543211a5366cd1a5734c83ee4d2683c2d41077058369116804a8447e",
+  "files": {
+   "argocd.json": "900e0f55fee5068dafe19f7632a6731440e752cb2870819d65ca5575114d3e79",
+   "connect_rest.json": "fa076e9391b4d8e67a4ea7782f9c8086e913955e955b788fd1839764cf9afc9b",
+   "kafka_cli.json": "9e688b762c6462d023958335a0421d7fdf6a70959c6882c8045697145f260b63",
+   "kafka_config.json": "436bd532f48ccd5f0c6a6e845746a2fdfdf6733ad11bdb1979835bcee228236d",
+   "kafka_config_history.json": "2f88ace30c40bdf44f0964fc87eecb3bcb5b2da14ab93f41abaa18ff23f3d8ed",
+   "kubernetes.json": "5984562fe61d3302ca511f14e09a20290947c6a7ca1506d5fe28dfeaa414f05d",
+   "protocol_errors.json": "8a05ad8e9afa7181fd822ea74aa527ce5b71c849a919ccfdb72f077f32c906df",
+   "strimzi_annotations.json": "9af6f085f8b1e6dc32a7cf116f65129f8b5cb4b2140d4a89bbb2d1225f761c12",
+   "strimzi_resources.json": "f5b6c3e00b06bfdcc7ef44b0c14a3d2efc3a397c4256c05dda39e5e085938090"
+  }
+ },
+ "model": {
+  "repo": "mlx-community/gemma-4-31b-it-4bit",
+  "revision": "696d436c404745a59f30e4939a658162b0a9e57f",
+  "omlx_model_id": "gemma-4-31b-it-4bit",
+  "files": {
+   ".gitattributes": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930",
+   "README.md": "5d3bbf7f85bf064fa77c4d4ebec0b20875503569284663d5cfda5bbbd28aa6c3",
+   "config.json": "a01be3d45e0eb70ae89cef6d3e823dd44de6ec4dfc41b91dc357f97e457915c0",
+   "generation_config.json": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de",
+   "model-00001-of-00004.safetensors": "988e2b1fd41d93b62b8c432f52f632c43b8cb7f86df4b957db36a3cc0dab40ca",
+   "model-00002-of-00004.safetensors": "a496a96fbd39cd11a9871f91d026013d91069dcac15f89ca861b93976f3857cf",
+   "model-00003-of-00004.safetensors": "afa555ff0e1bc458c5b08aeef1f4499dce63e2bfb5d3a2aac716e47c0a5672c1",
+   "model-00004-of-00004.safetensors": "b55567ae065357d047daca926e45619ec0edef994f165356111c95d4d1021587",
+   "model.safetensors.index.json": "a9ca8373aacc37ab9d7f16ff4bbb392c055e1b51b0fec6258cbfc578056c5fef",
+   "processor_config.json": "de3e580aebdc98272d4c4547daffe6525fcbae18a83a0e0bcf0d7444d4ee6f37",
+   "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+   "tokenizer_config.json": "080d9e1aff284e2f6043889cd05367966f7c7b80e025fbc0b06745e218158656"
+  }
+ },
+ "launch": {
+  "env": {
+   "HF_HUB_OFFLINE": "1",
+   "TRANSFORMERS_OFFLINE": "1"
+  },
+  "argv": [
+   "--backend",
+   "openai",
+   "--model",
+   "gemma-4-31b-it-4bit",
+   "--extra-body",
+   "{\"chat_template_kwargs\": {\"enable_thinking\": false}}",
+   "--lookup-cards",
+   "--kb-entries"
+  ]
+ },
+ "omlx_build": null,
+ "dependencies": {
+  "lock": "requirements.lock",
+  "lock_sha256": "9418bebf799060c15ba48486d6888d3ce9f37f409e63d2a959fbb424c7d7ce65",
+  "packages": 67,
+  "python": [
+   "3.12",
+   "3.13"
+  ],
+  "pip_flags": [
+   "--isolated",
+   "--require-hashes",
+   "--only-binary",
+   ":all:"
+  ]
+ }
+}

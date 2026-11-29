@@ -63,8 +63,8 @@ MECH_MIN = -3.0
 TIE = 0.02
 STORED_RETRIEVAL_FILES = ("work/m4/b1/ans_default.jsonl", "work/m4/b2/ans_default.jsonl")   # stored default runs on the frozen retrieval (a cross-check of the timing stage)
 TIMING_N = 20
-CODE_PINS = tuple(f"kafka_sre_rag/{n}" for n in ("__init__.py", "__main__.py", "candidate.json", "catalogue.py", "catalogue_a3.py", "checker.py", "config.py",
-                                                   "destructive_patterns.json", "evalhooks.py", "frozen.json", "generators.py", "pipeline.py", "profiles.py",
+CODE_PINS = tuple(f"kafka_sre_rag/{n}" for n in ("__init__.py", "__main__.py", "assets.py", "candidate.json", "catalogue.py", "catalogue_a3.py", "checker.py", "config.py",
+                                                   "destructive_patterns.json", "evalhooks.py", "frozen.json", "generators.py", "offline.py", "pipeline.py", "profiles.py",
                                                    "prompts.py", "retrieval.py", "revise.py", "service.py")) + tuple(
     f"scripts/{n}" for n in ("build_packs_v3.py", "retrieve.py", "eval2.py", "eval2_checks_a3.py", "eval2_checks_a3_client.py", "eval2_compare.py", "eval2_idcheck.py",
                              "eval2_judge.py", "eval2_score.py", "run_guarded.py", "m5_g_rule.py", "m5_b4_served.py", "m6_d5_funnel.py", "m6_d5_rule.py", "m6_d5_answers.sh"))

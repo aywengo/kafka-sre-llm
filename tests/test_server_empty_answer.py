@@ -60,7 +60,8 @@ class EmptyAnswer(unittest.TestCase):
     def test_ask_exits_nonzero(self):
         err = io.StringIO()
         with mock.patch.object(cli, "make_generator", return_value=gen_for({"content": ""}, "length")), \
-                mock.patch("kafka_sre_rag.config.verify"), contextlib.redirect_stderr(err):
+                mock.patch("kafka_sre_rag.config.verify"), mock.patch("kafka_sre_rag.assets.check_runtime"), \
+                contextlib.redirect_stderr(err):
             rc = cli.main(["ask", "q", "--backend", "openai", "--model", "m"])
         self.assertEqual(rc, 2)
         self.assertIn("returned no answer text", err.getvalue())
