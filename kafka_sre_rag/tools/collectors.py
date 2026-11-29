@@ -431,7 +431,7 @@ def inspect_tls_cert_metadata(
             "name": target_secret,
             "api_group": "",
         },
-        "claim": f"Live CA Secret {target_secret} is managed by Strimzi Cluster Operator (generation {generation}, issuer {issuer}).",
+        "claim": f"Live TLS certificate metadata for {target_secret} observed (generation {generation}, issuer {issuer}).",
         "applies_when": {
             "kafka_version_range": ">=3.7.0",
             "strimzi_version_range": ">=0.40.0",
@@ -445,8 +445,6 @@ def inspect_tls_cert_metadata(
             "digest": f"sha256:{digest}",
         },
         "ownership_observation": {
-            "reconciling_controller": "kafka.strimzi.io/cluster-operator",
-            "owned_live_resource": "ksre:resource/operator-ca-secret",
             "sync_state": "Synced",
         },
         "preconditions": [],
@@ -548,11 +546,173 @@ def inspect_argocd_sync_drift(
     return [fact]
 
 
+def inspect_resource_ownership(
+    cluster: str,
+    namespace: str,
+    context: str,
+    kind: str,
+    name: str,
+    runner: Optional[RunnerType] = None,
+    now: Optional[str | datetime] = None,
+) -> List[Dict[str, Any]]:
+    """Gather Kubernetes object metadata and ownerReferences to identify reconciling controller and managing CR.
+
+    Collector ID: ksre:collector/inspect-resource-ownership
+    Strict schema-by-construction guarantees:
+      1. Requires non-empty cluster, namespace, context, kind, and name.
+      2. Forbids cross-namespace / --all-namespaces access.
+      3. Forbids Secret payloads (data/stringData are stripped by construction).
+      4. Emits validated conditional fact with grants_write_authority strictly set to False.
+    """
+    _validate_scope(cluster, namespace, context)
+    if not kind or not str(kind).strip():
+        raise ValueError("Target scope requires explicit, non-empty 'kind'")
+    if not name or not str(name).strip():
+        raise ValueError("Target scope requires explicit, non-empty 'name'")
+
+    kind_clean = str(kind).strip()
+    name_clean = str(name).strip()
+
+    run = runner or default_runner
+    # Crucial security guarantee: never request or retrieve Secret data
+    if kind_clean.lower() in ("secret", "secrets"):
+        cmd = [
+            "kubectl", "get", "secret", name_clean,
+            "-n", namespace,
+            "--context", context,
+            "-o", "jsonpath={.metadata}",
+        ]
+    else:
+        cmd = [
+            "kubectl", "get", kind_clean.lower(), name_clean,
+            "-n", namespace,
+            "--context", context,
+            "-o", "json",
+        ]
+
+    rc, stdout, stderr = run(cmd)
+    observed_time = _now_iso(now)
+
+    metadata: Dict[str, Any] = {}
+    obj_api_group = ""
+    norm_kind = kind_clean
+    if rc == 0 and stdout.strip():
+        try:
+            parsed = json.loads(stdout)
+            sanitized = sanitize_k8s_json(parsed)
+            if "metadata" in sanitized and isinstance(sanitized["metadata"], dict):
+                metadata = sanitized["metadata"]
+                if "kind" in sanitized:
+                    norm_kind = sanitized["kind"]
+                if "apiVersion" in sanitized:
+                    api_ver = sanitized["apiVersion"]
+                    obj_api_group = api_ver.split("/")[0] if "/" in api_ver else ""
+            else:
+                metadata = sanitized
+                if "kind" in sanitized:
+                    norm_kind = sanitized["kind"]
+        except Exception:
+            metadata = {"name": name_clean}
+    else:
+        metadata = {"name": name_clean}
+
+    # Strict guarantee: never retain data or stringData
+    metadata.pop("data", None)
+    metadata.pop("stringData", None)
+
+    owner_refs = metadata.get("ownerReferences", [])
+    controller_ref = None
+    if isinstance(owner_refs, list):
+        controller_ref = next((r for r in owner_refs if isinstance(r, dict) and r.get("controller") is True), None)
+        if not controller_ref and owner_refs and isinstance(owner_refs[0], dict):
+            controller_ref = owner_refs[0]
+
+    c_kind = ""
+    c_name = ""
+    c_api = ""
+    reconciling_controller = ""
+    owned_live_resource = ""
+
+    if controller_ref:
+        c_kind = controller_ref.get("kind", "")
+        c_name = controller_ref.get("name", "")
+        c_api = controller_ref.get("apiVersion", "")
+        if c_api.startswith("kafka.strimzi.io") or c_kind in ("Kafka", "KafkaNodePool", "StrimziPodSet"):
+            reconciling_controller = "kafka.strimzi.io/cluster-operator"
+        elif c_api.startswith("argoproj.io") or c_kind == "Application":
+            reconciling_controller = "argoproj.io/application"
+        else:
+            reconciling_controller = f"{c_api}/{c_kind.lower()}" if c_api else c_kind
+
+        k_low = norm_kind.lower()
+        if k_low in ("secret", "secrets"):
+            owned_live_resource = "ksre:resource/operator-ca-secret"
+        elif k_low in ("pvc", "pvcs", "persistentvolumeclaim"):
+            owned_live_resource = "ksre:resource/broker-pvc"
+        elif k_low in ("pod", "pods"):
+            owned_live_resource = "ksre:resource/broker-pod"
+        elif k_low in ("kafka", "kafkas"):
+            owned_live_resource = "ksre:resource/strimzi-kafka-cr"
+        elif k_low in ("kafkanodepool", "kafkanodepools"):
+            owned_live_resource = "ksre:resource/strimzi-nodepool-cr"
+        else:
+            owned_live_resource = f"ksre:resource/{k_low}"
+
+    raw_telemetry = f"kind={norm_kind},name={name_clean},controller={c_kind}/{c_name},apiVersion={c_api},reconciler={reconciling_controller}"
+    digest = hashlib.sha256(raw_telemetry.encode("utf-8")).hexdigest()
+
+    ownership_obs: Dict[str, Any] = {"sync_state": "Synced"}
+    if reconciling_controller:
+        ownership_obs["reconciling_controller"] = reconciling_controller
+    if owned_live_resource:
+        ownership_obs["owned_live_resource"] = owned_live_resource
+
+    claim = (
+        f"Resource {norm_kind}/{name_clean} in namespace {namespace} is controlled by {c_kind}/{c_name}."
+        if controller_ref else
+        f"Resource {norm_kind}/{name_clean} in namespace {namespace} has no active controller ownerReferences."
+    )
+
+    fact = {
+        "id": f"ksre:fact/resource-ownership/{cluster}/{namespace}/{norm_kind.lower()}-{name_clean}",
+        "target": {
+            "cluster": cluster,
+            "namespace": namespace,
+            "kind": norm_kind,
+            "name": name_clean,
+            "api_group": obj_api_group,
+        },
+        "claim": claim,
+        "applies_when": {
+            "sync_state": "Synced",
+        },
+        "observed_at": observed_time,
+        "max_age_seconds": 300,
+        "evidence_ref": {
+            "collector_id": "ksre:collector/inspect-resource-ownership",
+            "ref": f"{norm_kind.lower()}/{name_clean}",
+            "digest": f"sha256:{digest}",
+        },
+        "ownership_observation": ownership_obs,
+        "preconditions": [],
+        "contraindications": [
+            "Direct live mutation of controller-managed resources causes reconciliation fighting or data loss."
+        ],
+        "grants_write_authority": False,
+    }
+
+    valid, errs = validate_conditional_fact(fact)
+    if not valid:
+        raise ValueError(f"Generated fact violates schema: {errs}")
+    return [fact]
+
+
 COLLECTORS = {
     "ksre:collector/inspect-broker-health": inspect_broker_health,
     "ksre:collector/inspect-storage-status": inspect_storage_status,
     "ksre:collector/inspect-tls-cert-metadata": inspect_tls_cert_metadata,
     "ksre:collector/inspect-argocd-sync-drift": inspect_argocd_sync_drift,
+    "ksre:collector/inspect-resource-ownership": inspect_resource_ownership,
 }
 
 

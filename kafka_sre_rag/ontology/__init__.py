@@ -123,9 +123,9 @@ def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
 
     # Optional jsonschema check when jsonschema library is available
     try:
-        from jsonschema import Draft202012Validator  # type: ignore
+        from jsonschema import Draft202012Validator, FormatChecker  # type: ignore
         schema = load_schema("conditional-fact")
-        v = Draft202012Validator(schema)
+        v = Draft202012Validator(schema, format_checker=FormatChecker())
         js_errors = [e.message for e in v.iter_errors(fact)]
         if js_errors:
             errors.extend(js_errors)
@@ -195,10 +195,21 @@ def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
         if "storage_expansion_supported" in applies and not isinstance(applies["storage_expansion_supported"], bool):
             errors.append("applies_when.storage_expansion_supported must be boolean")
 
-    # observed_at date-time format
+    # observed_at RFC 3339 date-time format
     obs = fact.get("observed_at")
     if not isinstance(obs, str) or not _ISO_DATE_RE.match(obs.strip()):
-        errors.append(f"observed_at must be an ISO8601 date-time string: {obs!r}")
+        errors.append(f"observed_at must be an ISO8601 / RFC 3339 date-time string: {obs!r}")
+    else:
+        try:
+            from datetime import datetime as _dt
+            s_clean = obs.strip()
+            if s_clean.endswith("Z"):
+                s_clean = s_clean[:-1] + "+00:00"
+            parsed_dt = _dt.fromisoformat(s_clean)
+            if parsed_dt.tzinfo is None:
+                errors.append(f"observed_at must include explicit timezone offset: {obs!r}")
+        except Exception as exc:
+            errors.append(f"observed_at is not a valid RFC 3339 calendar date-time: {obs!r} ({exc})")
 
     # max_age_seconds
     max_age = fact.get("max_age_seconds")
@@ -213,6 +224,14 @@ def validate_conditional_fact(fact: Dict[str, Any]) -> Tuple[bool, List[str]]:
         coll_id = ev.get("collector_id")
         if not isinstance(coll_id, str) or not _COLLECTOR_ID_RE.match(coll_id):
             errors.append(f"evidence_ref.collector_id invalid: {coll_id!r}")
+        else:
+            try:
+                doc = load_collectors_doc()
+                known_ids = {c["id"] for c in doc.get("collectors", []) if isinstance(c, dict) and "id" in c}
+                if known_ids and coll_id not in known_ids:
+                    errors.append(f"evidence_ref.collector_id {coll_id!r} is not registered in operational/collectors.yaml")
+            except Exception:
+                pass
         ref = ev.get("ref")
         if not isinstance(ref, str) or len(ref.strip()) == 0:
             errors.append("evidence_ref.ref must be a non-empty string")

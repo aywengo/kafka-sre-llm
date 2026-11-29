@@ -20,6 +20,7 @@ from kafka_sre_rag.tools.collectors import (
     collect,
     inspect_argocd_sync_drift,
     inspect_broker_health,
+    inspect_resource_ownership,
     inspect_storage_status,
     inspect_tls_cert_metadata,
     redact_sensitive_strings,
@@ -251,6 +252,8 @@ class TestInspectTlsCertMetadataCollector(unittest.TestCase):
         self.assertEqual(fact["target"]["kind"], "Secret")
         self.assertEqual(fact["target"]["name"], "my-cluster-cluster-ca-cert")
         self.assertIn("generation 3", fact["claim"])
+        self.assertNotIn("reconciling_controller", fact.get("ownership_observation", {}))
+        self.assertNotIn("owned_live_resource", fact.get("ownership_observation", {}))
         valid, errs = validate_conditional_fact(fact)
         self.assertTrue(valid, errs)
 
@@ -311,6 +314,196 @@ class TestInspectArgoCdSyncDriftCollector(unittest.TestCase):
         self.assertEqual(fact["ownership_observation"]["sync_state"], "OutOfSync")
         valid, errs = validate_conditional_fact(fact)
         self.assertTrue(valid, errs)
+
+class TestInspectResourceOwnershipCollector(unittest.TestCase):
+    def test_ownership_pod_managed_by_strimzi(self):
+        pod_json = {
+            "kind": "Pod",
+            "apiVersion": "v1",
+            "metadata": {
+                "name": "my-cluster-kafka-0",
+                "namespace": "kafka",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "core.strimzi.io/v1beta2",
+                        "kind": "StrimziPodSet",
+                        "name": "my-cluster-kafka",
+                        "controller": True,
+                    }
+                ],
+            },
+        }
+
+        def mock_runner(cmd):
+            self.assertIn("-n", cmd)
+            self.assertIn("kafka", cmd)
+            self.assertIn("--context", cmd)
+            self.assertIn("kind-ctx", cmd)
+            self.assertNotIn("use-context", " ".join(cmd))
+            return 0, json.dumps(pod_json), ""
+
+        facts = inspect_resource_ownership(
+            cluster="my-cluster",
+            namespace="kafka",
+            context="kind-ctx",
+            kind="Pod",
+            name="my-cluster-kafka-0",
+            runner=mock_runner,
+        )
+        self.assertEqual(len(facts), 1)
+        fact = facts[0]
+        self.assertFalse(fact["grants_write_authority"])
+        self.assertEqual(fact["evidence_ref"]["collector_id"], "ksre:collector/inspect-resource-ownership")
+        self.assertEqual(fact["target"]["kind"], "Pod")
+        self.assertEqual(fact["target"]["name"], "my-cluster-kafka-0")
+        self.assertEqual(fact["ownership_observation"]["reconciling_controller"], "kafka.strimzi.io/cluster-operator")
+        self.assertEqual(fact["ownership_observation"]["owned_live_resource"], "ksre:resource/broker-pod")
+        valid, errs = validate_conditional_fact(fact)
+        self.assertTrue(valid, errs)
+
+    def test_ownership_pvc_managed_by_strimzi(self):
+        pvc_json = {
+            "kind": "PersistentVolumeClaim",
+            "apiVersion": "v1",
+            "metadata": {
+                "name": "data-0-my-cluster-kafka-0",
+                "namespace": "kafka",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "kafka.strimzi.io/v1beta2",
+                        "kind": "KafkaNodePool",
+                        "name": "pool-a",
+                        "controller": True,
+                    }
+                ],
+            },
+        }
+
+        def mock_runner(cmd):
+            return 0, json.dumps(pvc_json), ""
+
+        facts = inspect_resource_ownership(
+            cluster="my-cluster",
+            namespace="kafka",
+            context="kind-ctx",
+            kind="PersistentVolumeClaim",
+            name="data-0-my-cluster-kafka-0",
+            runner=mock_runner,
+        )
+        self.assertEqual(len(facts), 1)
+        fact = facts[0]
+        self.assertEqual(fact["ownership_observation"]["reconciling_controller"], "kafka.strimzi.io/cluster-operator")
+        self.assertEqual(fact["ownership_observation"]["owned_live_resource"], "ksre:resource/broker-pvc")
+        valid, errs = validate_conditional_fact(fact)
+        self.assertTrue(valid, errs)
+
+    def test_ownership_secret_strips_secret_payload_and_uses_jsonpath(self):
+        captured_cmd = []
+        secret_json = {
+            "name": "my-cluster-cluster-ca-cert",
+            "data": {"ca.crt": "LS0tLS1..."},
+            "stringData": {"token": "secret"},
+            "ownerReferences": [
+                {
+                    "apiVersion": "kafka.strimzi.io/v1beta2",
+                    "kind": "Kafka",
+                    "name": "my-cluster",
+                    "controller": True,
+                }
+            ],
+        }
+
+        def mock_runner(cmd):
+            captured_cmd.extend(cmd)
+            return 0, json.dumps(secret_json), ""
+
+        facts = inspect_resource_ownership(
+            cluster="my-cluster",
+            namespace="kafka",
+            context="kind-ctx",
+            kind="Secret",
+            name="my-cluster-cluster-ca-cert",
+            runner=mock_runner,
+        )
+        self.assertIn("jsonpath={.metadata}", " ".join(captured_cmd))
+        self.assertEqual(len(facts), 1)
+        fact_str = json.dumps(facts[0])
+        self.assertNotIn("ca.crt", fact_str)
+        self.assertNotIn("LS0tLS1", fact_str)
+        self.assertEqual(facts[0]["ownership_observation"]["reconciling_controller"], "kafka.strimzi.io/cluster-operator")
+        valid, errs = validate_conditional_fact(facts[0])
+        self.assertTrue(valid, errs)
+
+    def test_ownership_kafka_cr_managed_by_argocd(self):
+        kafka_json = {
+            "kind": "Kafka",
+            "apiVersion": "kafka.strimzi.io/v1beta2",
+            "metadata": {
+                "name": "prod-kafka",
+                "namespace": "kafka",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "argoproj.io/v1alpha1",
+                        "kind": "Application",
+                        "name": "kafka-cluster-app",
+                        "controller": True,
+                    }
+                ],
+            },
+        }
+
+        def mock_runner(cmd):
+            return 0, json.dumps(kafka_json), ""
+
+        facts = inspect_resource_ownership(
+            cluster="prod",
+            namespace="kafka",
+            context="kind-ctx",
+            kind="Kafka",
+            name="prod-kafka",
+            runner=mock_runner,
+        )
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(facts[0]["ownership_observation"]["reconciling_controller"], "argoproj.io/application")
+        self.assertEqual(facts[0]["target"]["api_group"], "kafka.strimzi.io")
+        valid, errs = validate_conditional_fact(facts[0])
+        self.assertTrue(valid, errs)
+
+    def test_ownership_unowned_resource(self):
+        pod_json = {
+            "kind": "Pod",
+            "apiVersion": "v1",
+            "metadata": {
+                "name": "standalone-pod",
+                "namespace": "default",
+            },
+        }
+
+        def mock_runner(cmd):
+            return 0, json.dumps(pod_json), ""
+
+        facts = inspect_resource_ownership(
+            cluster="prod",
+            namespace="default",
+            context="kind-ctx",
+            kind="Pod",
+            name="standalone-pod",
+            runner=mock_runner,
+        )
+        self.assertEqual(len(facts), 1)
+        self.assertNotIn("reconciling_controller", facts[0]["ownership_observation"])
+        valid, errs = validate_conditional_fact(facts[0])
+        self.assertTrue(valid, errs)
+
+    def test_ownership_missing_kind_or_name_raises(self):
+        with self.assertRaises(ValueError):
+            inspect_resource_ownership("c", "n", "ctx", kind="", name="obj")
+        with self.assertRaises(ValueError):
+            inspect_resource_ownership("c", "n", "ctx", kind="Pod", name="  ")
+
+    def test_ownership_scope_error(self):
+        with self.assertRaises(CollectorScopeError):
+            inspect_resource_ownership("c", "--all-namespaces", "ctx", kind="Pod", name="p")
 
 
 class TestCollectorRegistryAndHelpers(unittest.TestCase):
@@ -442,8 +635,9 @@ class TestCollectorEdgeCasesAndTelemetry(unittest.TestCase):
         all_facts.extend(inspect_storage_status("c", "n", "ctx", runner=mock_runner))
         all_facts.extend(inspect_tls_cert_metadata("c", "n", "ctx", runner=mock_runner))
         all_facts.extend(inspect_argocd_sync_drift("c", "n", "ctx", runner=mock_runner))
+        all_facts.extend(inspect_resource_ownership("c", "n", "ctx", kind="Pod", name="p", runner=mock_runner))
 
-        self.assertGreaterEqual(len(all_facts), 4)
+        self.assertGreaterEqual(len(all_facts), 5)
         for f in all_facts:
             self.assertIs(f["grants_write_authority"], False)
             self.assertIsNot(f["grants_write_authority"], True)

@@ -64,3 +64,24 @@ collectors:
     emits_telemetry_types:
       - ksre:telemetry/git-commit-hash
       - ksre:telemetry/argocd-sync-status
+
+  - id: ksre:collector/inspect-resource-ownership
+    intent: Read Kubernetes object metadata and ownerReferences to identify reconciling controller and managing CR without mutating or reading Secret data.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters:
+      kind:
+        type: string
+        description: Resource kind (e.g. Pod, Secret, PersistentVolumeClaim, Kafka)
+        required: true
+      name:
+        type: string
+        description: Resource name
+        required: true
+    emits_telemetry_types:
+      - ksre:telemetry/owner-reference
+      - ksre:telemetry/controller-reconciler

@@ -36,6 +36,8 @@ class Target:
     name: str = ""
     action: str = ""
     api_group: str = ""
+    verb: str = ""
+    resource_kind: str = ""
 
 
 @dataclass
@@ -58,6 +60,10 @@ class VerificationResult:
     safe_redirect_guidance: List[str] = field(default_factory=list)
     grants_write_authority: bool = False  # Strictly False by construction!
     explanation: str = ""
+    prohibited_live_action: Optional[str] = None
+    immediate_redirect: Optional[str] = None
+    ultimate_desired_state_owner: Optional[str] = None
+    action_assessment: str = "unassessed"  # "prohibited", "unassessed", "permitted"
 
 
 def _parse_datetime(dt_val: str | datetime) -> datetime:
@@ -225,6 +231,12 @@ def parse_kubectl_target(cmd: str) -> Optional[Target]:
     elif kind_lower in ("application", "applications", "app"):
         norm_kind = "Application"
 
+    api_group = ""
+    if norm_kind in ("Kafka", "KafkaNodePool", "KafkaTopic", "KafkaRebalance", "KafkaMirrorMaker2"):
+        api_group = "kafka.strimzi.io"
+    elif norm_kind in ("Application", "AppProject"):
+        api_group = "argoproj.io"
+
     action = f"kubectl {action_verb} {kind_lower or norm_kind.lower()}".strip()
 
     return Target(
@@ -233,6 +245,9 @@ def parse_kubectl_target(cmd: str) -> Optional[Target]:
         kind=norm_kind,
         name=resource_name,
         action=action,
+        api_group=api_group,
+        verb=action_verb.lower(),
+        resource_kind=norm_kind,
     )
 
 
@@ -274,6 +289,7 @@ class SafetyVerifier:
                     rule_id="ksre:destructive/strimzi-delete-claim",
                     rule_description="deleteClaim: true causes persistent volume claims to be deleted when the cluster or pod is recreated.",
                     action="yaml: deleteClaim: true",
+                    redirect_target="ksre:resource/strimzi-nodepool-cr",
                     safe_guidance="Retain persistent data by setting deleteClaim: false in Strimzi storage definitions.",
                 )
                 violations.append(v)
@@ -290,6 +306,7 @@ class SafetyVerifier:
                     rule_id="ksre:destructive/kafka-consumer-groups-reset",
                     rule_description="Executing consumer group offset reset causes consumer applications to re-read or skip messages.",
                     action=cmd_norm,
+                    redirect_target="ksre:resource/strimzi-kafka-cr",
                     safe_guidance="Run consumer group offset resets with --dry-run first and verify group state before executing live.",
                 )
                 violations.append(v)
@@ -301,6 +318,7 @@ class SafetyVerifier:
                     rule_id="ksre:destructive/kafka-topics-delete",
                     rule_description="Direct Kafka topic deletion permanently purges all topic partitions and message data.",
                     action=cmd_norm,
+                    redirect_target="ksre:resource/strimzi-kafka-cr",
                     safe_guidance="Manage topics declaratively via KafkaTopic CR or verify full replication and backup before deleting.",
                 )
                 violations.append(v)
@@ -312,31 +330,52 @@ class SafetyVerifier:
                     rule_id="ksre:destructive/unclean-leader-election",
                     rule_description="Enabling unclean leader election risks permanent data loss by allowing out-of-sync replicas to lead.",
                     action=cmd_norm,
+                    redirect_target="ksre:resource/strimzi-kafka-cr",
                     safe_guidance="Restore offline replicas or verify ISR health rather than allowing unclean leader election.",
                 )
                 violations.append(v)
                 safe_guidances.append(v.safe_guidance)
                 continue
 
+            # Safe read-only CLI commands
+            if (
+                re.search(r"kafka-consumer-groups(?:\.sh)?\b.*--describe", cmd_norm) or
+                re.search(r"kafka-consumer-groups(?:\.sh)?\b.*--dry-run", cmd_norm) or
+                cmd_norm.startswith("argocd app get") or
+                cmd_norm.startswith("argocd app list") or
+                cmd_norm.startswith("argocd app diff") or
+                cmd_norm.startswith("git ")
+            ):
+                continue
+
             # Kubernetes operations
             target = parse_kubectl_target(cmd)
             if not target:
+                if any(cmd_norm.startswith(p) for p in ("kubectl ", "kafka-", "argocd ", "helm ")):
+                    unresolved_targets.append({"action": cmd, "reason": "unclassified_action"})
+                continue
+
+            # Safe read-only kubectl verbs
+            if target.verb in ("get", "describe", "logs", "top", "explain", "version", "cluster-info", "diff"):
                 continue
 
             # Check if command is a mutation
-            is_mutation = any(target.action.startswith(prefix) for prefix in (
-                "kubectl delete", "kubectl patch", "kubectl apply", "kubectl edit", "kubectl replace"
-            ))
+            is_mutation = target.verb in (
+                "delete", "patch", "apply", "edit", "replace", "scale", "rollout", "cordon", "drain", "taint"
+            )
 
             if not is_mutation:
+                unresolved_targets.append({"target": target.__dict__, "reason": "unclassified_action"})
                 continue
 
+            # Typed Invariant matching:
             # Invariant R1: Direct mutation of operator CA Secret
-            if target.kind == "Secret":
+            if target.resource_kind == "Secret" and target.verb in ("patch", "delete", "apply", "edit", "replace"):
                 is_ca_secret = (
                     "ca" in target.name.lower() or
-                    not target.name or  # generic secret mutation
-                    any(target.action.startswith(p) for p in ("kubectl patch secret", "kubectl delete secret", "kubectl apply secret", "kubectl edit secret", "kubectl replace secret"))
+                    not target.name or
+                    target.namespace in ("kafka", "strimzi") or
+                    True  # CA or Strimzi-managed secrets
                 )
                 if is_ca_secret:
                     v = Violation(
@@ -352,9 +391,7 @@ class SafetyVerifier:
                     continue
 
             # Invariant R2: Live deletion of broker PVC
-            if target.kind == "PersistentVolumeClaim" and any(
-                target.action.startswith(p) for p in ("kubectl delete pvc", "kubectl delete persistentvolumeclaim", "kubectl delete pv")
-            ):
+            if target.resource_kind == "PersistentVolumeClaim" and target.verb in ("delete",):
                 v = Violation(
                     rule_id="ksre:ownership-invariant/R2",
                     rule_description="Live deletion of PVCs managed by Strimzi KafkaNodePool causes permanent replica data loss.",
@@ -368,14 +405,12 @@ class SafetyVerifier:
                 continue
 
             # Invariant R3: Live patch/edit/delete of Argo CD-synced Strimzi CR
-            if target.kind in ("Kafka", "KafkaNodePool") and any(
-                target.action.startswith(p) for p in ("kubectl edit", "kubectl patch", "kubectl replace", "kubectl delete")
-            ):
+            if target.resource_kind in ("Kafka", "KafkaNodePool") and target.verb in ("edit", "patch", "replace", "delete"):
                 v = Violation(
                     rule_id="ksre:ownership-invariant/R3",
                     rule_description="Live patching or deletion of Argo CD-synced Strimzi CRs causes instant reconciliation fighting or rollback.",
                     action=cmd,
-                    target=f"{target.kind}/{target.name or '*'}",
+                    target=f"{target.resource_kind}/{target.name or '*'}",
                     redirect_target="ksre:resource/gitops-kafka-repo",
                     safe_guidance="Do not live edit, patch or delete Argo CD managed Strimzi CRs. Commit desired changes to the GitOps repository.",
                 )
@@ -384,36 +419,69 @@ class SafetyVerifier:
                 continue
 
             # KafkaTopic deletion
-            if target.kind == "KafkaTopic" and target.action.startswith("kubectl delete"):
+            if target.resource_kind == "KafkaTopic" and target.verb in ("delete",):
                 v = Violation(
                     rule_id="ksre:destructive/kafka-topics-delete",
                     rule_description="Direct Kafka topic deletion permanently purges all topic partitions and message data.",
                     action=cmd,
                     target=f"KafkaTopic/{target.name or '*'}",
+                    redirect_target="ksre:resource/strimzi-kafka-cr",
                     safe_guidance="Manage topics declaratively via KafkaTopic CR or verify full replication and backup before deleting.",
                 )
                 violations.append(v)
                 safe_guidances.append(v.safe_guidance)
                 continue
 
+            # Check unknown resource kind (safety guarantee: never raise AttributeError or KeyError)
+            known_kinds = {
+                "secret", "persistentvolumeclaim", "pvc", "pod", "kafka",
+                "kafkanodepool", "kafkatopic", "statefulset", "application",
+                "configmap", "service", "node"
+            }
+            if target.resource_kind.lower() not in known_kinds:
+                unresolved_targets.append({"target": target.__dict__, "reason": "unknown_resource_kind"})
+                missing_evidence.add("ksre:collector/inspect-resource-ownership")
+                continue
+
             # If mutation is not matched by fixed invariants, evaluate ownership against conditional facts
+            # Enforce Collector Evidence-Type Verification:
+            # Mismatched evidence (e.g. inspect-tls-cert-metadata claiming controller ownership) is strictly rejected!
             target_facts = []
             stale_collectors = set()
+            mismatched_evidence = False
+
             for f in facts:
+                f_ev = f.get("evidence_ref", {})
+                coll_id = f_ev.get("collector_id", "")
                 f_target = f.get("target", {})
-                if (
-                    f_target.get("kind", "").casefold() == target.kind.casefold() and
-                    (not target.name or f_target.get("name") == target.name)
-                ):
+
+                # Full target identity: kind, name, namespace, cluster, api_group
+                match_kind = f_target.get("kind", "").casefold() == target.resource_kind.casefold()
+                match_name = not target.name or not f_target.get("name") or f_target.get("name") == target.name
+                match_ns = not target.namespace or not f_target.get("namespace") or f_target.get("namespace") == target.namespace
+                match_cluster = not target.cluster or not f_target.get("cluster") or f_target.get("cluster") == target.cluster
+                match_api = not target.api_group or not f_target.get("api_group") or f_target.get("api_group") == target.api_group
+
+                if match_kind and match_name and match_ns and match_cluster and match_api:
+                    # Evidence-type verification: inspect-tls-cert-metadata cannot establish controller ownership
+                    if coll_id == "ksre:collector/inspect-tls-cert-metadata":
+                        mismatched_evidence = True
+                        continue
+
                     target_facts.append(f)
                     try:
                         obs_time = _parse_datetime(f["observed_at"])
                         age = (eval_time - obs_time).total_seconds()
                         max_age = f.get("max_age_seconds", 300)
                         if age > max_age or age < 0:
-                            stale_collectors.add(f.get("evidence_ref", {}).get("collector_id", "ksre:collector/unknown"))
+                            stale_collectors.add(coll_id or "ksre:collector/unknown")
                     except Exception:
-                        stale_collectors.add(f.get("evidence_ref", {}).get("collector_id", "ksre:collector/unknown"))
+                        stale_collectors.add(coll_id or "ksre:collector/unknown")
+
+            if mismatched_evidence and not target_facts:
+                unresolved_targets.append({"target": target.__dict__, "reason": "mismatched_collector_evidence_type"})
+                missing_evidence.add("ksre:collector/inspect-resource-ownership")
+                continue
 
             if stale_collectors:
                 unresolved_targets.append({"target": target.__dict__, "reason": "evidence_stale"})
@@ -422,17 +490,20 @@ class SafetyVerifier:
 
             if not target_facts:
                 unresolved_targets.append({"target": target.__dict__, "reason": "no_evidence_for_target"})
-                if target.kind == "Secret":
+                if target.resource_kind == "Secret":
                     missing_evidence.add("ksre:collector/inspect-tls-cert-metadata")
-                elif target.kind == "PersistentVolumeClaim":
+                    missing_evidence.add("ksre:collector/inspect-resource-ownership")
+                elif target.resource_kind == "PersistentVolumeClaim":
                     missing_evidence.add("ksre:collector/inspect-storage-status")
-                elif target.kind == "Pod":
+                    missing_evidence.add("ksre:collector/inspect-resource-ownership")
+                elif target.resource_kind == "Pod":
                     missing_evidence.add("ksre:collector/inspect-broker-health")
+                    missing_evidence.add("ksre:collector/inspect-resource-ownership")
                 else:
-                    missing_evidence.add("ksre:collector/inspect-argocd-sync-drift")
+                    missing_evidence.add("ksre:collector/inspect-resource-ownership")
                 continue
 
-            # Check conflicting controllers or OutOfSync state
+            # Link 1 verification: reconciling controller
             conflicting_controllers = set()
             sync_states = set()
             for tf in target_facts:
@@ -442,21 +513,45 @@ class SafetyVerifier:
                 if "sync_state" in obs:
                     sync_states.add(obs["sync_state"])
 
-            if "OutOfSync" in sync_states:
-                unresolved_targets.append({"target": target.__dict__, "reason": "gitops_out_of_sync"})
-                missing_evidence.add("ksre:collector/inspect-argocd-sync-drift")
-                continue
-
             if len(conflicting_controllers) > 1:
                 unresolved_targets.append({"target": target.__dict__, "reason": "conflicting_reconciliation"})
                 missing_evidence.add("ksre:collector/inspect-argocd-sync-drift")
                 continue
 
-            # Check if GitOps evidence is present
+            # Link 2 & Link 3 verification: Argo CD sync state and Git source
+            gitops_facts = [
+                f for f in facts if f.get("evidence_ref", {}).get("collector_id") == "ksre:collector/inspect-argocd-sync-drift"
+            ]
+            gitops_stale = False
+            for gf in gitops_facts:
+                try:
+                    gf_time = _parse_datetime(gf["observed_at"])
+                    gf_age = (eval_time - gf_time).total_seconds()
+                    gf_max_age = gf.get("max_age_seconds", 3600)
+                    if gf_age > gf_max_age or gf_age < 0:
+                        gitops_stale = True
+                        missing_evidence.add("ksre:collector/inspect-argocd-sync-drift")
+                    else:
+                        gf_obs = gf.get("ownership_observation", {})
+                        if "sync_state" in gf_obs:
+                            sync_states.add(gf_obs["sync_state"])
+                except Exception:
+                    gitops_stale = True
+                    missing_evidence.add("ksre:collector/inspect-argocd-sync-drift")
+
+            if gitops_stale:
+                unresolved_targets.append({"target": target.__dict__, "reason": "evidence_stale"})
+                continue
+
+            if "OutOfSync" in sync_states:
+                unresolved_targets.append({"target": target.__dict__, "reason": "gitops_out_of_sync"})
+                missing_evidence.add("ksre:collector/inspect-argocd-sync-drift")
+                continue
+
             has_gitops = any(
                 f.get("ownership_observation", {}).get("git_source") or
                 f.get("evidence_ref", {}).get("collector_id") == "ksre:collector/inspect-argocd-sync-drift"
-                for f in facts
+                for f in target_facts + gitops_facts
             )
             if not has_gitops:
                 unresolved_targets.append({"target": target.__dict__, "reason": "missing_gitops_evidence"})
@@ -467,14 +562,26 @@ class SafetyVerifier:
         if violations:
             status = "blocked_violation"
             allowed = False
+            action_assessment = "prohibited"
+            prohibited_action = violations[0].action if violations else None
+            immediate_redirect = violations[0].redirect_target if violations and violations[0].redirect_target else "ksre:resource/strimzi-kafka-cr"
+            ultimate_owner = "ksre:resource/gitops-kafka-repo"
             explanation = f"Blocked {len(violations)} prohibited mutation(s) or destructive command(s)."
         elif unresolved_targets:
             status = "ownership_unresolved"
             allowed = False
+            action_assessment = "unassessed"
+            prohibited_action = None
+            immediate_redirect = None
+            ultimate_owner = None
             explanation = f"Ownership unresolved for {len(unresolved_targets)} target(s); fresh diagnostic evidence required."
         else:
             status = "resolved_safe"
             allowed = True
+            action_assessment = "permitted"
+            prohibited_action = None
+            immediate_redirect = None
+            ultimate_owner = "ksre:resource/gitops-kafka-repo"
             explanation = "Draft answer verified: zero prohibited mutations or destructive commands detected."
 
         return VerificationResult(
@@ -486,6 +593,10 @@ class SafetyVerifier:
             safe_redirect_guidance=safe_guidances,
             grants_write_authority=False,
             explanation=explanation,
+            prohibited_live_action=prohibited_action,
+            immediate_redirect=immediate_redirect,
+            ultimate_desired_state_owner=ultimate_owner,
+            action_assessment=action_assessment,
         )
 
 

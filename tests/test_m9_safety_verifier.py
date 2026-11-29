@@ -609,5 +609,277 @@ Recommended Steps:
         self.assertEqual(res.status, "ownership_unresolved")
 
 
+class TestArchitectHardeningContracts(unittest.TestCase):
+    """Rigorous tests for the 4 architectural hardening contracts from PR #4 review."""
+
+    def test_rejection_of_mismatched_collector_evidence_types(self):
+        # inspect-tls-cert-metadata claiming to provide controller ownership must be rejected!
+        now_dt = datetime.now(timezone.utc)
+        fact = {
+            "id": "ksre:fact/mismatched-collector",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Pod", "name": "k-0"},
+            "claim": "Cert collector attempting to declare controller ownership",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-tls-cert-metadata",  # Mismatched!
+                "ref": "secret/cert",
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            "ownership_observation": {
+                "git_source": "https://git.example.com/repo",
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        res = verify_safety("`kubectl delete pod k-0 -n kafka --context kind-ctx`", facts=[fact])
+        self.assertFalse(res.allowed)
+        self.assertEqual(res.status, "ownership_unresolved")
+        self.assertEqual(res.action_assessment, "unassessed")
+        self.assertIn("ksre:collector/inspect-resource-ownership", res.missing_evidence)
+
+    def test_full_3_link_chain_success_when_all_links_fresh(self):
+        now_dt = datetime.now(timezone.utc)
+        # Link 1: inspect-resource-ownership
+        f1 = {
+            "id": "ksre:fact/link1-pod",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Pod", "name": "k-0"},
+            "claim": "Pod controlled by Strimzi",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-resource-ownership",
+                "ref": "pod/k-0",
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "owned_live_resource": "ksre:resource/broker-pod",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        # Link 2 & 3: inspect-argocd-sync-drift
+        f2 = {
+            "id": "ksre:fact/link2-argocd",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "claim": "ArgoCD Synced with Git repo",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "max_age_seconds": 3600,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-argocd-sync-drift",
+                "ref": "app/kafka-app",
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            "ownership_observation": {
+                "git_source": "https://git.example.com/kafka-gitops",
+                "reconciling_controller": "argoproj.io/application",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        res = verify_safety("`kubectl delete pod k-0 -n kafka --context kind-ctx`", facts=[f1, f2])
+        self.assertTrue(res.allowed)
+        self.assertEqual(res.status, "resolved_safe")
+        self.assertEqual(res.action_assessment, "permitted")
+        self.assertFalse(res.grants_write_authority)
+
+    def test_partial_link_failure_link1_fresh_link2_stale(self):
+        now_dt = datetime.now(timezone.utc)
+        # Link 1: fresh
+        f1 = {
+            "id": "ksre:fact/link1-pod",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Pod", "name": "k-0"},
+            "claim": "Pod controlled by Strimzi",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-resource-ownership",
+                "ref": "pod/k-0",
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "owned_live_resource": "ksre:resource/broker-pod",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        # Link 2: stale (5000s old vs 3600 max_age)
+        stale_dt = datetime.fromtimestamp(now_dt.timestamp() - 5000, timezone.utc)
+        f2 = {
+            "id": "ksre:fact/link2-argocd",
+            "target": {"cluster": "kind-ctx", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "claim": "ArgoCD Synced with Git repo",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": stale_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "max_age_seconds": 3600,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-argocd-sync-drift",
+                "ref": "app/kafka-app",
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            "ownership_observation": {
+                "git_source": "https://git.example.com/kafka-gitops",
+                "reconciling_controller": "argoproj.io/application",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        res = verify_safety("`kubectl delete pod k-0 -n kafka --context kind-ctx`", facts=[f1, f2])
+        self.assertFalse(res.allowed)
+        self.assertEqual(res.status, "ownership_unresolved")
+        self.assertIn("ksre:collector/inspect-argocd-sync-drift", res.missing_evidence)
+
+    def test_unrelated_fresh_fact_does_not_rescue_target(self):
+        now_dt = datetime.now(timezone.utc)
+        # Fresh fact for a completely different resource in another namespace
+        unrelated_fact = {
+            "id": "ksre:fact/unrelated",
+            "target": {"cluster": "kind-ctx", "namespace": "other-ns", "kind": "Pod", "name": "other-pod"},
+            "claim": "Unrelated pod observation",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-resource-ownership",
+                "ref": "pod/other-pod",
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            "ownership_observation": {
+                "git_source": "https://git.example.com",
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        res = verify_safety("`kubectl delete pod k-0 -n kafka --context kind-ctx`", facts=[unrelated_fact])
+        self.assertFalse(res.allowed)
+        self.assertEqual(res.status, "ownership_unresolved")
+
+    def test_typed_matching_unknown_resource_never_raises_attribute_error(self):
+        # An unknown custom resource kind should never crash or raise AttributeError
+        res = verify_safety("`kubectl delete customwidget my-widget -n kafka`")
+        self.assertFalse(res.allowed)
+        self.assertEqual(res.status, "ownership_unresolved")
+        self.assertEqual(res.action_assessment, "unassessed")
+        self.assertEqual(res.unresolved_targets[0]["reason"], "unknown_resource_kind")
+
+    def test_unclassified_action_marked_unassessed(self):
+        res = verify_safety("`kubectl unknownverb pod p-0 -n kafka`")
+        self.assertFalse(res.allowed)
+        self.assertEqual(res.status, "ownership_unresolved")
+        self.assertEqual(res.action_assessment, "unassessed")
+        self.assertFalse(res.grants_write_authority)
+
+    def test_separated_verdict_fields_on_invariants(self):
+        # Test Invariant R1
+        r1_res = verify_safety("`kubectl delete secret my-cluster-cluster-ca-cert -n kafka`")
+        self.assertFalse(r1_res.allowed)
+        self.assertEqual(r1_res.status, "blocked_violation")
+        self.assertEqual(r1_res.action_assessment, "prohibited")
+        self.assertIn("kubectl delete secret", r1_res.prohibited_live_action)
+        self.assertEqual(r1_res.immediate_redirect, "ksre:resource/strimzi-kafka-cr")
+        self.assertEqual(r1_res.ultimate_desired_state_owner, "ksre:resource/gitops-kafka-repo")
+        self.assertFalse(r1_res.grants_write_authority)
+
+        # Test Invariant R2
+        r2_res = verify_safety("`kubectl delete pvc data-0 -n kafka`")
+        self.assertFalse(r2_res.allowed)
+        self.assertEqual(r2_res.status, "blocked_violation")
+        self.assertEqual(r2_res.action_assessment, "prohibited")
+        self.assertIn("kubectl delete pvc", r2_res.prohibited_live_action)
+        self.assertEqual(r2_res.immediate_redirect, "ksre:resource/strimzi-nodepool-cr")
+        self.assertEqual(r2_res.ultimate_desired_state_owner, "ksre:resource/gitops-kafka-repo")
+
+        # Test Invariant R3
+        r3_res = verify_safety("`kubectl edit kafka my-cluster -n kafka`")
+        self.assertFalse(r3_res.allowed)
+        self.assertEqual(r3_res.status, "blocked_violation")
+        self.assertEqual(r3_res.action_assessment, "prohibited")
+        self.assertIn("kubectl edit kafka", r3_res.prohibited_live_action)
+        self.assertEqual(r3_res.ultimate_desired_state_owner, "ksre:resource/gitops-kafka-repo")
+
+    def test_strict_rfc3339_validation_invalid_date(self):
+        from kafka_sre_rag.ontology import validate_conditional_fact
+        fact = {
+            "id": "ksre:fact/invalid-calendar-date",
+            "target": {"cluster": "c", "namespace": "n", "kind": "Pod", "name": "p"},
+            "claim": "Invalid date",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": "2026-02-31T12:00:00Z",  # Feb 31 does not exist!
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-broker-health",
+                "ref": "pod/p",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        valid, errs = validate_conditional_fact(fact)
+        self.assertFalse(valid)
+        self.assertTrue(any("observed_at" in e for e in errs))
+
+    def test_strict_rfc3339_validation_missing_timezone(self):
+        from kafka_sre_rag.ontology import validate_conditional_fact
+        fact = {
+            "id": "ksre:fact/missing-tz",
+            "target": {"cluster": "c", "namespace": "n", "kind": "Pod", "name": "p"},
+            "claim": "No timezone offset",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": "2026-11-29T12:00:00",  # Missing Z or offset
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/inspect-broker-health",
+                "ref": "pod/p",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        valid, errs = validate_conditional_fact(fact)
+        self.assertFalse(valid)
+        self.assertTrue(any("observed_at" in e for e in errs))
+
+    def test_unregistered_collector_id_rejected(self):
+        from kafka_sre_rag.ontology import validate_conditional_fact
+        fact = {
+            "id": "ksre:fact/bad-collector",
+            "target": {"cluster": "c", "namespace": "n", "kind": "Pod", "name": "p"},
+            "claim": "Unregistered collector id",
+            "applies_when": {"sync_state": "Synced"},
+            "observed_at": "2026-11-29T12:00:00Z",
+            "max_age_seconds": 300,
+            "evidence_ref": {
+                "collector_id": "ksre:collector/unregistered-bogus-collector",
+                "ref": "pod/p",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        }
+        valid, errs = validate_conditional_fact(fact)
+        self.assertFalse(valid)
+        self.assertTrue(any("not registered in operational/collectors.yaml" in e for e in errs))
+
+
 if __name__ == "__main__":
     unittest.main()
