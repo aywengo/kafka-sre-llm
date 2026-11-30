@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-SOURCE_COMMIT = "1e8eadf82cbab4a8a6b4b181a6bd562691f3f899"
+SOURCE_COMMIT = "e18cc05d036aef86e72fdd1dfce26a38f30b08cc"
 VERSION = "0.2.0"
 SLICE = "Slice 1"
 

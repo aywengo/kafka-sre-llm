@@ -1,6 +1,6 @@
 {
   "source_repository": "https://github.com/aywengo/kafka-sre-ontology",
-  "source_commit": "1e8eadf82cbab4a8a6b4b181a6bd562691f3f899",
+  "source_commit": "e18cc05d036aef86e72fdd1dfce26a38f30b08cc",
   "version": "0.2.0",
   "slice": "Slice 1",
   "files": {
