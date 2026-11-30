@@ -56,6 +56,8 @@ class ResolutionResult:
     safe_change_target: Optional[str] = None
     immediate_redirect: Optional[str] = None
     ultimate_desired_state_owner: Optional[str] = None
+    gitops_app_id: Optional[str] = None
+    gitops_application: Optional[str] = None
     blocked: bool = False
     invariants_violated: List[str] = field(default_factory=list)
     prohibited_actions: List[str] = field(default_factory=list)
@@ -330,6 +332,7 @@ def target_matches(
     t_kind: str,
     t_name: str,
     t_group: str = "",
+    t_uid: Optional[str] = None,
 ) -> bool:
     if t_cluster and ft.get("cluster") and ft.get("cluster") != t_cluster:
         return False
@@ -345,6 +348,8 @@ def target_matches(
         return False
     if t_name and not ft.get("name"):
         return False
+    if t_uid is not None and ft.get("uid") and str(ft.get("uid")).strip() != str(t_uid).strip():
+        return False
     tg = (t_group or "").strip().lower()
     fg = (ft.get("api_group") or "").strip().lower()
     if (t_kind or "").casefold() in ("secret", "pod", "configmap", "persistentvolumeclaim"):
@@ -355,6 +360,22 @@ def target_matches(
     if tg and fg and tg != fg:
         return False
     return True
+
+
+def normalize_parent_reference(
+    pref: Dict[str, Any], default_cluster: str = "", default_namespace: str = ""
+) -> Tuple[str, str, str, str, str, Optional[str]]:
+    cluster = (pref.get("cluster") or default_cluster or "").strip()
+    namespace = (pref.get("namespace") or default_namespace or "").strip()
+    kind = (pref.get("kind") or "").strip().casefold()
+    name = (pref.get("name") or "").strip()
+    group = (pref.get("api_group") or "").strip().lower()
+    if kind in ("secret", "pod", "configmap", "persistentvolumeclaim"):
+        if group in ("", "core"):
+            group = "core"
+    uid = pref.get("uid")
+    uid_norm = str(uid).strip() if uid is not None and str(uid).strip() else None
+    return (cluster, namespace, group, kind, name, uid_norm)
 
 
 def resolve_ownership(
@@ -588,6 +609,7 @@ def resolve_ownership(
 
     # 2. Trace Deployment-Specific Chain Step-by-Step
     ultimate_desired_state_owner: Optional[str] = None
+    gitops_app_id: Optional[str] = None
     observed_git_source: Optional[str] = None
 
     if is_operator_cr:
@@ -596,7 +618,7 @@ def resolve_ownership(
             for f in target_facts
             if f.get("ownership_observation", {}).get("git_source")
         ]
-        if not git_sources:
+        if not git_sources or any(not f.get("ownership_observation", {}).get("git_source") for f in target_facts):
             return ResolutionResult(
                 status="ownership_unresolved",
                 ownership_status="ownership_unresolved",
@@ -604,6 +626,10 @@ def resolve_ownership(
                 grants_write_authority=False,
                 reason="missing_gitops_evidence",
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
                 explanation=f"GitOps desired state sync evidence is missing for {target.kind}/{target.name}.",
             )
         if len(set(git_sources)) > 1:
@@ -614,17 +640,64 @@ def resolve_ownership(
                 grants_write_authority=False,
                 reason="conflicting_git_source",
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
                 explanation=f"Conflicting Git sources observed for {target.kind}/{target.name}: {sorted(set(git_sources))}.",
             )
+
+        gitops_apps = [
+            f["ownership_observation"]["gitops_application"]
+            for f in target_facts
+            if f.get("ownership_observation", {}).get("gitops_application") and str(f["ownership_observation"]["gitops_application"]).strip()
+        ]
+        if not gitops_apps or any(
+            not f.get("ownership_observation", {}).get("gitops_application") or
+            not str(f.get("ownership_observation", {}).get("gitops_application")).strip()
+            for f in target_facts
+        ):
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="missing_gitops_application",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
+                explanation=f"GitOps application binding is missing for {target.kind}/{target.name}.",
+            )
+        distinct_apps = set(str(a).strip() for a in gitops_apps)
+        if len(distinct_apps) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_gitops_application",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
+                explanation=f"Conflicting GitOps applications observed for {target.kind}/{target.name}: {sorted(distinct_apps)}.",
+            )
         observed_git_source = git_sources[0]
+        gitops_app_id = next(iter(distinct_apps))
         ultimate_desired_state_owner = observed_git_source
     else:
         parents = [
-            f["ownership_observation"]["parent_reference"]
+            f.get("ownership_observation", {}).get("parent_reference")
             for f in target_facts
             if f.get("ownership_observation", {}).get("parent_reference")
         ]
-        if not parents:
+        if not parents or any(
+            not f.get("ownership_observation", {}).get("parent_reference")
+            for f in target_facts
+        ):
             return ResolutionResult(
                 status="ownership_unresolved",
                 ownership_status="ownership_unresolved",
@@ -632,17 +705,43 @@ def resolve_ownership(
                 grants_write_authority=False,
                 reason="missing_parent_reference",
                 missing_evidence=["ksre:collector/inspect-resource-ownership"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
                 explanation=f"No concrete parent_reference found on ownership observation for {target.kind}/{target.name}.",
             )
+
+        distinct_parent_keys = set(
+            normalize_parent_reference(p, target.cluster, target.namespace)
+            for p in parents
+            if isinstance(p, dict)
+        )
+        if len(distinct_parent_keys) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_parent_references",
+                missing_evidence=["ksre:collector/inspect-resource-ownership"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
+                explanation=f"Conflicting parent references observed for {target.kind}/{target.name}.",
+            )
+
         parent_ref = parents[0]
         p_cluster = parent_ref.get("cluster") or target.cluster
         p_namespace = parent_ref.get("namespace") or target.namespace
         p_group = parent_ref.get("api_group", "")
         p_kind = parent_ref["kind"]
         p_name = parent_ref["name"]
+        p_uid = parent_ref.get("uid")
 
         parent_facts = [
-            f for f in facts if target_matches(f.get("target", {}), p_cluster, p_namespace, p_kind, p_name, p_group)
+            f for f in facts if target_matches(f.get("target", {}), p_cluster, p_namespace, p_kind, p_name, p_group, p_uid)
         ]
         if not parent_facts:
             return ResolutionResult(
@@ -652,6 +751,10 @@ def resolve_ownership(
                 grants_write_authority=False,
                 reason="missing_parent_cr_evidence",
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
                 explanation=f"Missing evidence linking {target.kind}/{target.name} to concrete parent CR {p_kind}/{p_name}.",
             )
 
@@ -665,6 +768,10 @@ def resolve_ownership(
                     grants_write_authority=False,
                     reason=p_reason,
                     missing_evidence=p_missing,
+                    canonical_mutation_path=None,
+                    safe_change_target=None,
+                    immediate_redirect=None,
+                    ultimate_desired_state_owner=None,
                     explanation=p_expl,
                 )
 
@@ -673,7 +780,7 @@ def resolve_ownership(
             for f in parent_facts
             if f.get("ownership_observation", {}).get("git_source")
         ]
-        if not p_git_sources:
+        if not p_git_sources or any(not f.get("ownership_observation", {}).get("git_source") for f in parent_facts):
             return ResolutionResult(
                 status="ownership_unresolved",
                 ownership_status="ownership_unresolved",
@@ -681,6 +788,10 @@ def resolve_ownership(
                 grants_write_authority=False,
                 reason="missing_gitops_evidence",
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
                 explanation=f"GitOps desired state sync evidence is missing for parent CR {p_kind}/{p_name}.",
             )
         if len(set(p_git_sources)) > 1:
@@ -691,9 +802,53 @@ def resolve_ownership(
                 grants_write_authority=False,
                 reason="conflicting_git_source",
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
                 explanation=f"Conflicting Git sources observed for parent CR {p_kind}/{p_name}: {sorted(set(p_git_sources))}.",
             )
+
+        p_gitops_apps = [
+            f["ownership_observation"]["gitops_application"]
+            for f in parent_facts
+            if f.get("ownership_observation", {}).get("gitops_application") and str(f["ownership_observation"]["gitops_application"]).strip()
+        ]
+        if not p_gitops_apps or any(
+            not f.get("ownership_observation", {}).get("gitops_application") or
+            not str(f.get("ownership_observation", {}).get("gitops_application")).strip()
+            for f in parent_facts
+        ):
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="missing_gitops_application",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
+                explanation=f"GitOps application binding is missing for parent CR {p_kind}/{p_name}.",
+            )
+        distinct_p_apps = set(str(a).strip() for a in p_gitops_apps)
+        if len(distinct_p_apps) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_gitops_application",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                canonical_mutation_path=None,
+                safe_change_target=None,
+                immediate_redirect=None,
+                ultimate_desired_state_owner=None,
+                explanation=f"Conflicting GitOps applications observed for parent CR {p_kind}/{p_name}: {sorted(distinct_p_apps)}.",
+            )
         observed_git_source = p_git_sources[0]
+        gitops_app_id = next(iter(distinct_p_apps))
         ultimate_desired_state_owner = observed_git_source
 
     invariants = invariants_by_target.get(matched_resource["id"], [])
@@ -743,6 +898,8 @@ def resolve_ownership(
         safe_change_target=catalog_target,
         immediate_redirect=immediate_redirect,
         ultimate_desired_state_owner=ultimate_desired_state_owner,
+        gitops_app_id=gitops_app_id,
+        gitops_application=gitops_app_id,
         blocked=blocked,
         invariants_violated=violated_invariants,
         prohibited_actions=prohibited_actions,
