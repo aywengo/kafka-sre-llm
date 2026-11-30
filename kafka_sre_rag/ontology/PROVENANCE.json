@@ -1,0 +1,13 @@
+{
+  "source_repository": "https://github.com/aywengo/kafka-sre-ontology",
+  "source_commit": "e18cc05d036aef86e72fdd1dfce26a38f30b08cc",
+  "version": "0.2.0",
+  "slice": "Slice 1",
+  "files": {
+    "operational/ownership.yaml": "e52319ffd2d641ae4bd20db65ca03777df5fbcf4991ccd5cd1edf71732cf9e10",
+    "operational/collectors.yaml": "88debe3803c57b49d2af2331dacc0616447599137f0ca37b4f72ca306681b982",
+    "schema/ownership.schema.json": "e47752ed8f86659b8fef31457504c911f2c49f5787ecaa70b76606de24b8390d",
+    "schema/conditional-fact.schema.json": "168443aa40d06c3cb589e92b60660dcbc312f8d3843fc78d30003ef6e3c55179",
+    "schema/collector.schema.json": "8d93ce2d86dbd5a742cd32c64792173de882978fcd6b6a18e0004a56de5d8022"
+  }
+}
