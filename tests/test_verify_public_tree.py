@@ -1,8 +1,16 @@
 """Offline unit tests for scripts/verify_public_tree.py.
 
-Uses temporary synthetic git repositories and directories to verify that all
-sealed/heldout/encrypted/key/seed/weight/oversized/secret-diff violations are
-caught fail-closed while clean public trees pass cleanly.
+Uses temporary synthetic git repositories and directories to verify:
+- Path-first rejection WITHOUT reading prohibited Git blobs (spied via mock).
+- Full reachable commit-history scanning (intermediate add-then-delete paths
+  and add-then-delete secrets/tokens in permitted paths).
+- Merge commit scanning (oversized Git blobs and prohibited paths introduced
+  through a merged side branch).
+- Git-object size validation via `git cat-file --batch-check` (even when the
+  working tree file is modified/shrunk after staging).
+- Immutable Git blob-ID protection on BOTH staged index and HEAD.
+- `--manifest` allowlist enforcement on staged and committed paths.
+- Unsafe symlink rejection.
 """
 
 from __future__ import annotations
@@ -15,6 +23,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import verify_public_tree as V  # noqa: E402
@@ -88,7 +97,7 @@ class TestVerifyPublicTreePathRules(unittest.TestCase):
         self.assertNotEqual(V.check_path(legacy, is_diff_or_commit=True, strict_no_legacy_enc=False), [])
 
 
-class TestVerifyPublicTreeIntegration(unittest.TestCase):
+class TestVerifyPublicTreeHardenedGitObjectChecks(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -102,56 +111,219 @@ class TestVerifyPublicTreeIntegration(unittest.TestCase):
         (d / "ok.py").write_text("x = 1\n", encoding="utf-8")
         out = io.StringIO()
         with redirect_stdout(out):
-            rc = V.main(["--dir", str(d), "--json"])
-        self.assertEqual(rc, 0)
+            self.assertEqual(V.main(["--dir", str(d), "--json"]), 0)
         self.assertTrue(json.loads(out.getvalue())["ok"])
 
-        # Add heldout file and oversized file
         (d / "mcp_harness" / "heldout").mkdir(parents=True)
         (d / "mcp_harness" / "heldout" / "s1.yaml").write_text("case: 1\n", encoding="utf-8")
         (d / "big.txt").write_bytes(b"a" * 2048)
 
         out2 = io.StringIO()
         with redirect_stdout(out2):
-            rc2 = V.main(["--dir", str(d), "--max-blob-bytes", "1024", "--json"])
-        self.assertEqual(rc2, 1)
-        rep = json.loads(out2.getvalue())
-        rules = {v["rule"] for v in rep["violations"]}
+            self.assertEqual(V.main(["--dir", str(d), "--max-blob-bytes", "1024", "--json"]), 1)
+        rules = {v["rule"] for v in json.loads(out2.getvalue())["violations"]}
         self.assertIn("forbidden_heldout_path", rules)
         self.assertIn("blob_exceeds_max_bytes", rules)
 
-    def test_git_commit_range_catches_reverted_heldout_commit_and_secret_content(self) -> None:
-        repo = self.tmp / "git_repo"
+    def test_intermediate_add_then_delete_prohibited_path_and_secret_content_both_fail(self) -> None:
+        repo = self.tmp / "git_intermediate"
         repo.mkdir()
         _init_temp_git_repo(repo)
         base_sha = _git(repo, "rev-parse", "HEAD")
 
-        # Commit 1 adds a forbidden heldout file
+        # Commit 1 adds a prohibited heldout path AND a forbidden secret in a permitted script path
         (repo / "mcp_harness" / "heldout").mkdir(parents=True)
-        (repo / "mcp_harness" / "heldout" / "leak.yaml").write_text("leak\n", encoding="utf-8")
+        (repo / "mcp_harness" / "heldout" / "leak.yaml").write_text("sealed\n", encoding="utf-8")
+        fake_key = "-----BEGIN RSA " + "PRIVATE KEY-----"
+        (repo / "scripts" / "temp_helper.py").write_text(f"KEY = '{fake_key}'\n", encoding="utf-8")
         _git(repo, "add", ".")
-        _git(repo, "commit", "-m", "bad commit adding heldout")
+        _git(repo, "commit", "-m", "intermediate commit with leak")
 
-        # Commit 2 deletes it again — net tree is clean, but history is STILL poisoned!
+        # Commit 2 deletes both — net diff against base_sha is completely empty!
         (repo / "mcp_harness" / "heldout" / "leak.yaml").unlink()
+        (repo / "scripts" / "temp_helper.py").unlink()
         _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "remove heldout later")
+        _git(repo, "commit", "-m", "clean up later")
 
-        # Tree scan alone passes, but commit-range scan catches commit 1!
-        out_tree = io.StringIO()
-        with redirect_stdout(out_tree):
-            rc_tree = V.main(["--repo", str(repo), "--json"])
-        self.assertEqual(rc_tree, 0)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = V.main(["--repo", str(repo), "--base", base_sha, "--json"])
+        self.assertEqual(rc, 1)
+        rep = json.loads(out.getvalue())
+        rules = {(v["scope"], v["rule"], v["path"]) for v in rep["violations"]}
+        self.assertIn(("commit", "forbidden_heldout_path", "mcp_harness/heldout/leak.yaml"), rules)
+        self.assertIn(("commit", "forbidden_blob_content:private_key_block", "scripts/temp_helper.py"), rules)
 
-        out_range = io.StringIO()
-        with redirect_stdout(out_range):
-            rc_range = V.main(["--repo", str(repo), "--base", base_sha, "--json"])
-        self.assertEqual(rc_range, 1)
-        rep = json.loads(out_range.getvalue())
-        self.assertTrue(any(v["scope"] == "commit" and v["rule"] == "forbidden_heldout_path" for v in rep["violations"]))
+    def test_merge_commit_bringing_in_oversized_blob_or_prohibited_path_fails(self) -> None:
+        repo = self.tmp / "git_merge"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        base_sha = _git(repo, "rev-parse", "HEAD")
+        main_branch = _git(repo, "branch", "--show-current")
 
-    def test_staged_diff_catches_private_key_and_home_path(self) -> None:
-        repo = self.tmp / "git_secret"
+        # Side branch commits an oversized permitted blob and a prohibited path
+        _git(repo, "checkout", "-b", "side-bad")
+        (repo / "scripts" / "huge.txt").write_bytes(b"x" * 2048)
+        (repo / "mcp_harness" / "heldout").mkdir(parents=True)
+        (repo / "mcp_harness" / "heldout" / "hidden.yaml").write_text("x\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "side branch with oversized blob and heldout")
+
+        # Advance main so merge creates a real 2-parent merge commit
+        _git(repo, "checkout", main_branch)
+        (repo / "scripts" / "clean.py").write_text("print(1)\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "clean advance on main")
+
+        _git(repo, "merge", "--no-ff", "side-bad", "-m", "merge side-bad")
+        # Even if a follow-up commit deletes both files, the merged commits remain reachable!
+        (repo / "scripts" / "huge.txt").unlink()
+        (repo / "mcp_harness" / "heldout" / "hidden.yaml").unlink()
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "delete merged files")
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = V.main(["--repo", str(repo), "--base", base_sha, "--max-blob-bytes", "1024", "--json"])
+        self.assertEqual(rc, 1)
+        rules = {v["rule"] for v in json.loads(out.getvalue())["violations"]}
+        self.assertIn("blob_exceeds_max_bytes", rules)
+        self.assertIn("forbidden_heldout_path", rules)
+
+    def test_prohibited_path_rejected_without_reading_blob_content(self) -> None:
+        repo = self.tmp / "git_no_blob_read"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        base_sha = _git(repo, "rev-parse", "HEAD")
+
+        (repo / "mcp_harness" / "heldout").mkdir(parents=True)
+        (repo / "mcp_harness" / "heldout" / "sealed.yaml").write_text("NEVER READ THIS\n", encoding="utf-8")
+        _git(repo, "add", "mcp_harness/heldout/sealed.yaml")
+        sealed_oid = _git(repo, "rev-parse", ":mcp_harness/heldout/sealed.yaml")
+        _git(repo, "commit", "-m", "commit sealed path")
+
+        read_oids = []
+        real_read = V.read_git_blob_bytes
+
+        def spy_read(repo_path: Path, oid: str) -> bytes:
+            read_oids.append(oid)
+            return real_read(repo_path, oid)
+
+        out = io.StringIO()
+        with mock.patch.object(V, "read_git_blob_bytes", side_effect=spy_read):
+            with redirect_stdout(out):
+                rc = V.main(["--repo", str(repo), "--base", base_sha, "--json"])
+
+        self.assertEqual(rc, 1)
+        self.assertNotIn(sealed_oid, read_oids, "Verifier MUST NOT read blob content of a prohibited path")
+
+    def test_staged_protected_file_modification_caught_by_immutable_blob_id(self) -> None:
+        repo = self.tmp / "git_protected_blob"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        for rel in sorted(V.PROTECTED_PR7_PR8_PATHS):
+            p = repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("original immutable content\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "seed protected PR7/PR8 files")
+        base_sha = _git(repo, "rev-parse", "HEAD")
+
+        # Stage a modification to GOAL.md WITHOUT committing yet (path still exists, different blob ID!)
+        (repo / "GOAL.md").write_text("tampered content\n", encoding="utf-8")
+        _git(repo, "add", "GOAL.md")
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = V.main([
+                "--repo", str(repo),
+                "--base", base_sha,
+                "--require-ancestor", base_sha,
+                "--protect-pr7-pr8",
+                "--json",
+            ])
+        self.assertEqual(rc, 1)
+        rep = json.loads(out.getvalue())
+        self.assertTrue(
+            any(
+                v["scope"] == "staged"
+                and v["rule"] == "protected_blob_mismatch"
+                and v["path"] == "GOAL.md"
+                for v in rep["violations"]
+            ),
+            f"Expected staged protected_blob_mismatch for GOAL.md, got {rep['violations']}",
+        )
+
+    def test_manifest_allowlist_and_clean_extraction_pass_and_fail(self) -> None:
+        repo = self.tmp / "git_manifest"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        for rel in sorted(V.PROTECTED_PR7_PR8_PATHS):
+            p = repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("immutable\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "base with protected files")
+        base_sha = _git(repo, "rev-parse", "HEAD")
+
+        manifest = self.tmp / "approved_manifest.txt"
+        manifest.write_text("# Approved M8 files\nscripts/m8_clean.py\n", encoding="utf-8")
+
+        # Valid staged extraction matching manifest + protected blob IDs -> PASS
+        (repo / "scripts" / "m8_clean.py").write_text("print('clean')\n", encoding="utf-8")
+        _git(repo, "add", "scripts/m8_clean.py")
+        out_ok = io.StringIO()
+        with redirect_stdout(out_ok):
+            rc_ok = V.main([
+                "--repo", str(repo),
+                "--base", base_sha,
+                "--require-ancestor", base_sha,
+                "--protect-pr7-pr8",
+                "--manifest", str(manifest),
+                "--json",
+            ])
+        self.assertEqual(rc_ok, 0, msg=out_ok.getvalue())
+
+        # Stage an extra file outside the approved manifest -> FAIL
+        (repo / "scripts" / "unlisted.py").write_text("print('surprise')\n", encoding="utf-8")
+        _git(repo, "add", "scripts/unlisted.py")
+        out_bad = io.StringIO()
+        with redirect_stdout(out_bad):
+            rc_bad = V.main([
+                "--repo", str(repo),
+                "--base", base_sha,
+                "--require-ancestor", base_sha,
+                "--protect-pr7-pr8",
+                "--manifest", str(manifest),
+                "--json",
+            ])
+        self.assertEqual(rc_bad, 1)
+        rep = json.loads(out_bad.getvalue())
+        self.assertTrue(
+            any(v["rule"] == "path_outside_manifest" and v["path"] == "scripts/unlisted.py" for v in rep["violations"])
+        )
+
+    def test_staged_git_object_size_checked_not_working_tree_size(self) -> None:
+        repo = self.tmp / "git_obj_size"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        base_sha = _git(repo, "rev-parse", "HEAD")
+
+        # Stage a 2048-byte blob, then shrink the working tree file to 4 bytes!
+        p = repo / "scripts" / "staged_big.txt"
+        p.write_bytes(b"A" * 2048)
+        _git(repo, "add", "scripts/staged_big.txt")
+        p.write_bytes(b"tiny")
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = V.main(["--repo", str(repo), "--base", base_sha, "--max-blob-bytes", "1024", "--json"])
+        self.assertEqual(rc, 1)
+        rules = {v["rule"] for v in json.loads(out.getvalue())["violations"]}
+        self.assertIn("blob_exceeds_max_bytes", rules)
+
+    def test_staged_secret_home_path_and_escaping_symlink_rejected(self) -> None:
+        repo = self.tmp / "git_secret_symlink"
         repo.mkdir()
         _init_temp_git_repo(repo)
         fake_key_header = "-----BEGIN RSA " + "PRIVATE KEY-----"
@@ -160,58 +332,17 @@ class TestVerifyPublicTreeIntegration(unittest.TestCase):
             f"K = '{fake_key_header}'\nP = '{fake_home}'\n",
             encoding="utf-8",
         )
-        _git(repo, "add", "scripts/oops.py")
+        (repo / "scripts" / "escape_link").symlink_to("../../etc/passwd")
+        _git(repo, "add", "scripts/oops.py", "scripts/escape_link")
 
         out = io.StringIO()
         with redirect_stdout(out):
             rc = V.main(["--repo", str(repo), "--scan-staged-diff", "--json"])
         self.assertEqual(rc, 1)
-        rep = json.loads(out.getvalue())
-        rules = {v["rule"] for v in rep["violations"]}
-        self.assertIn("forbidden_diff_content:private_key_block", rules)
-        self.assertIn("forbidden_diff_content:hardcoded_home_path", rules)
-
-    def test_protect_pr7_pr8_catches_unexpected_modification(self) -> None:
-        repo = self.tmp / "git_protect"
-        repo.mkdir()
-        _init_temp_git_repo(repo)
-        # Seed all protected PR #7 / PR #8 paths
-        for rel in sorted(V.PROTECTED_PR7_PR8_PATHS):
-            p = repo / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("original\n", encoding="utf-8")
-        _git(repo, "add", ".")
-        _git(repo, "commit", "-m", "seed protected files")
-        base_sha = _git(repo, "rev-parse", "HEAD")
-
-        # Clean branch passes
-        out_ok = io.StringIO()
-        with redirect_stdout(out_ok):
-            rc_ok = V.main([
-                "--repo", str(repo),
-                "--base", base_sha,
-                "--require-ancestor", base_sha,
-                "--protect-pr7-pr8",
-                "--json",
-            ])
-        self.assertEqual(rc_ok, 0)
-
-        # Modifying GOAL.md in extraction branch is flagged
-        (repo / "GOAL.md").write_text("overwritten!\n", encoding="utf-8")
-        _git(repo, "add", "GOAL.md")
-        _git(repo, "commit", "-m", "accidental GOAL overwrite")
-
-        out_bad = io.StringIO()
-        with redirect_stdout(out_bad):
-            rc_bad = V.main([
-                "--repo", str(repo),
-                "--base", base_sha,
-                "--protect-pr7-pr8",
-                "--json",
-            ])
-        self.assertEqual(rc_bad, 1)
-        rep = json.loads(out_bad.getvalue())
-        self.assertTrue(any(v["rule"] == "protected_pr7_pr8_modified" and v["path"] == "GOAL.md" for v in rep["violations"]))
+        rules = {v["rule"] for v in json.loads(out.getvalue())["violations"]}
+        self.assertIn("forbidden_blob_content:private_key_block", rules)
+        self.assertIn("forbidden_blob_content:hardcoded_home_path", rules)
+        self.assertIn("unsafe_symlink_target", rules)
 
 
 if __name__ == "__main__":

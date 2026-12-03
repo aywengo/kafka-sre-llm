@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Deterministic, offline public-tree & extraction safety guard.
+"""Deterministic, offline Git-object public-tree & extraction safety guard.
 
-Scans tracked + staged git files (or a target directory) and optional git
-commit ranges / diffs, failing closed (non-zero exit) if ANY denylisted sealed
-evaluation path, heldout harness path, encrypted blob, secret/key/seed file,
-local workspace/weight blob, oversized artifact, or forbidden diff content is
-present.
+Scans staged Git index objects, HEAD tree objects, every reachable commit in a
+commit range (including merge commits), or a target filesystem directory,
+failing closed (non-zero exit) on ANY violation:
 
-Designed as the mandatory pre-commit / pre-push verification gate for post-M8
-clean extraction onto `origin/main` (preserving PR #7 and PR #8).
+- Path-first rejection: prohibited paths (sealed heldout harnesses, eval/hidden,
+  encrypted blobs, H6 paths, keys/seeds/secrets, local workspaces, weight
+  extensions) AND paths outside an explicitly provided `--manifest` are rejected
+  BEFORE any Git blob or diff content is ever read.
+- Git-object verification: inspects actual Git index and commit tree objects
+  (mode, Git blob object size via `git cat-file --batch-check`, and full blob
+  content via `git cat-file -p`), not just working-tree files or net diffs.
+  Add-then-delete secrets or oversized blobs in intermediate or merge commits
+  are always caught.
+- Immutable blob-ID protection: compares protected files (PR #7 `GOAL.md`,
+  PR #8 M9 verifier/collectors/ontology, frozen legacy baseline files, and any
+  `--protect-path` entries) by exact Git `(mode, blob_oid)` against `--base` in
+  BOTH the staged index and `HEAD`.
 """
 
 from __future__ import annotations
@@ -16,18 +25,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 DEFAULT_MAX_BLOB_BYTES = 5 * 1024 * 1024  # 5 MiB
 
 # Frozen legacy M4/M6 encrypted evaluation files already tracked on origin/main (b018d38).
 # Allowed ONLY as unmodified baseline files in a tree scan; NEVER allowed to be added or
-# modified in new commits/diffs, and disallowed completely under --strict-no-legacy-enc.
+# modified in new commits/staged changes, and disallowed under --strict-no-legacy-enc.
 FROZEN_LEGACY_ENC_FILES: frozenset[str] = frozenset({
     "eval/hidden/tier_a.jsonl.enc",
     "eval/hidden/tier_a3.jsonl.enc",
@@ -103,6 +113,10 @@ FORBIDDEN_EXTENSIONS: Tuple[str, ...] = (
     ".seed",
 )
 
+ALLOWED_REGULAR_MODES: frozenset[str] = frozenset({"100644", "100755"})
+SYMLINK_MODE = "120000"
+GITLINK_MODE = "160000"
+
 RE_HELDOUT_PATH = re.compile(r"(?i)(^|[/_.-])held[_-]?out([/_.-]|$)")
 RE_H6_PATH = re.compile(r"(?i)(^|[/_.-])h6([/_.-]|$)")
 RE_SECRET_KEY_PATH = re.compile(
@@ -114,8 +128,8 @@ RE_SECRET_KEY_PATH = re.compile(
 )
 RE_SEED_PATH = re.compile(r"(?i)(^|[/_.-])seeds?([/_.-]|$)")
 
-# Forbidden literal patterns in added diff lines.
-FORBIDDEN_DIFF_CONTENT_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+# Forbidden literal patterns scanned on permitted reachable/staged Git blobs.
+FORBIDDEN_CONTENT_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("private_key_block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("openai_like_secret", re.compile(r"\bsk-[A-Za-z0-9_-]{24,}\b")),
     ("github_pat_secret", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{24,}\b")),
@@ -129,7 +143,14 @@ class Violation:
     rule: str
     path: str
     detail: str
-    scope: str = "tree"  # "tree", "commit", "diff", "content", "branch"
+    scope: str = "tree"  # "tree", "staged", "commit", "head", "content", "branch", "manifest"
+
+
+@dataclass(frozen=True)
+class GitEntry:
+    mode: str
+    oid: str
+    path: str
 
 
 def normalize_rel_path(path: str) -> str:
@@ -139,15 +160,48 @@ def normalize_rel_path(path: str) -> str:
     return norm
 
 
+def load_manifest(manifest_path: Path) -> Tuple[Set[str], List[Violation]]:
+    """Load newline-delimited extraction allowlist manifest, rejecting prohibited entries."""
+    if not manifest_path.is_file():
+        raise RuntimeError(f"Extraction manifest file does not exist: {manifest_path}")
+    allowed: Set[str] = set()
+    violations: List[Violation] = []
+    for raw_line in manifest_path.read_text(encoding="utf-8").splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        norm = normalize_rel_path(stripped)
+        if not norm:
+            continue
+        path_vs = check_path(norm, is_diff_or_commit=True, strict_no_legacy_enc=True)
+        if path_vs:
+            for v in path_vs:
+                violations.append(
+                    Violation(
+                        rule=f"manifest_contains_prohibited_path:{v.rule}",
+                        path=norm,
+                        detail=f"Manifest lists prohibited path: {v.detail}",
+                        scope="manifest",
+                    )
+                )
+        else:
+            allowed.add(norm)
+    return allowed, violations
+
+
 def check_path(
     rel_path: str,
     *,
     is_diff_or_commit: bool = False,
     strict_no_legacy_enc: bool = False,
+    scope_override: Optional[str] = None,
 ) -> List[Violation]:
-    """Evaluate all path-level denylist rules against one normalized POSIX relative path."""
+    """Evaluate all path-level denylist rules against one normalized POSIX relative path.
+
+    Always executed BEFORE reading any Git blob or diff content.
+    """
     p = normalize_rel_path(rel_path)
-    scope = "diff" if is_diff_or_commit else "tree"
+    scope = scope_override or ("diff" if is_diff_or_commit else "tree")
     violations: List[Violation] = []
     lower = p.lower()
     basename = os.path.basename(p)
@@ -263,30 +317,10 @@ def check_path(
     return violations
 
 
-def check_file_size(
-    root: Path,
-    rel_path: str,
-    max_blob_bytes: int,
-    *,
-    scope: str = "tree",
-) -> Optional[Violation]:
-    full = root / rel_path
-    if not full.is_file():
-        return None
-    size = full.stat().st_size
-    if size > max_blob_bytes:
-        return Violation(
-            rule="blob_exceeds_max_bytes",
-            path=normalize_rel_path(rel_path),
-            detail=f"File size {size} bytes exceeds limit {max_blob_bytes} bytes",
-            scope=scope,
-        )
-    return None
-
-
-def _run_git(repo: Path, args: Sequence[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _run_git(repo: Path, args: Sequence[str], *, check: bool = True, input_text: Optional[str] = None) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
+        input=input_text,
         capture_output=True,
         text=True,
         check=False,
@@ -294,6 +328,229 @@ def _run_git(repo: Path, args: Sequence[str], *, check: bool = True) -> subproce
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed (rc={proc.returncode}): {proc.stderr.strip()}")
     return proc
+
+
+def read_git_blob_bytes(repo: Path, oid: str) -> bytes:
+    """Read raw bytes of a permitted Git blob object via `git cat-file blob <oid>`.
+
+    Isolated as a single helper so callers only invoke it AFTER path, manifest,
+    mode, and size checks pass (and tests can assert it is never called for
+    prohibited paths).
+    """
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "blob", oid],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"git cat-file blob {oid} failed (rc={proc.returncode}): "
+            f"{proc.stderr.decode('utf-8', errors='replace').strip()}"
+        )
+    return proc.stdout
+
+
+def batch_git_object_sizes(repo: Path, oids: Iterable[str]) -> Dict[str, Tuple[str, int]]:
+    """Query actual Git object type and byte size via `git cat-file --batch-check`."""
+    unique = sorted({o for o in oids if o and not set(o) == {"0"}})
+    if not unique:
+        return {}
+    stdin_payload = "\n".join(unique) + "\n"
+    proc = _run_git(
+        repo,
+        ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+        input_text=stdin_payload,
+    )
+    out: Dict[str, Tuple[str, int]] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 3 and parts[1] != "missing":
+            out[parts[0]] = (parts[1], int(parts[2]))
+    return out
+
+
+def list_staged_entries(repo: Path) -> Dict[str, GitEntry]:
+    """Return every entry in the Git index (`git ls-files --stage -z`)."""
+    raw = _run_git(repo, ["ls-files", "--stage", "-z"]).stdout
+    entries: Dict[str, GitEntry] = {}
+    for rec in raw.split("\0"):
+        if not rec:
+            continue
+        meta, path = rec.split("\t", 1)
+        mode, oid, _stage = meta.split()
+        norm = normalize_rel_path(path)
+        entries[norm] = GitEntry(mode=mode, oid=oid, path=norm)
+    return entries
+
+
+def list_tree_entries(repo: Path, tree_ref: str) -> Dict[str, GitEntry]:
+    """Return every blob/symlink/gitlink entry in a Git tree (`git ls-tree -r -z <ref>`)."""
+    raw = _run_git(repo, ["ls-tree", "-r", "-z", tree_ref]).stdout
+    entries: Dict[str, GitEntry] = {}
+    for rec in raw.split("\0"):
+        if not rec:
+            continue
+        meta, path = rec.split("\t", 1)
+        mode, _obj_type, oid = meta.split()
+        norm = normalize_rel_path(path)
+        entries[norm] = GitEntry(mode=mode, oid=oid, path=norm)
+    return entries
+
+
+def _is_safe_repo_symlink(link_path: str, target_text: str) -> bool:
+    target = target_text.strip()
+    if not target or target.startswith("/") or target.startswith("\\"):
+        return False
+    link_dir = posixpath.dirname(link_path)
+    resolved = posixpath.normpath(posixpath.join(link_dir, target))
+    if resolved == ".." or resolved.startswith("../") or resolved.startswith("/"):
+        return False
+    return True
+
+
+def scan_blob_content(
+    blob_bytes: bytes,
+    path: str,
+    *,
+    scope: str = "content",
+    context_prefix: str = "",
+) -> List[Violation]:
+    """Scan a permitted Git blob's bytes for forbidden secret/home-path literals."""
+    text = blob_bytes.decode("utf-8", errors="ignore")
+    violations: List[Violation] = []
+    for rule_name, pattern in FORBIDDEN_CONTENT_PATTERNS:
+        if pattern.search(text):
+            violations.append(
+                Violation(
+                    rule=f"forbidden_blob_content:{rule_name}",
+                    path=path,
+                    detail=f"{context_prefix}Blob matches forbidden content pattern {rule_name!r}",
+                    scope=scope,
+                )
+            )
+    return violations
+
+
+def _validate_git_entry_object(
+    repo: Path,
+    entry: GitEntry,
+    size_map: Mapping[str, Tuple[str, int]],
+    *,
+    max_blob_bytes: int,
+    scan_content: bool,
+    scope: str,
+    context_prefix: str = "",
+    scanned_content_cache: Optional[Dict[Tuple[str, str], List[Violation]]] = None,
+) -> List[Violation]:
+    """Validate Git mode, actual Git blob object size, and (if permitted) blob content.
+
+    MUST ONLY be called AFTER path denylist and manifest checks have already passed!
+    """
+    violations: List[Violation] = []
+
+    if entry.mode == GITLINK_MODE:
+        violations.append(
+            Violation(
+                rule="disallowed_git_mode",
+                path=entry.path,
+                detail=f"{context_prefix}Disallowed gitlink/submodule mode {entry.mode}",
+                scope=scope,
+            )
+        )
+        return violations
+
+    if entry.mode not in ALLOWED_REGULAR_MODES and entry.mode != SYMLINK_MODE:
+        violations.append(
+            Violation(
+                rule="disallowed_git_mode",
+                path=entry.path,
+                detail=f"{context_prefix}Unexpected Git file mode {entry.mode}",
+                scope=scope,
+            )
+        )
+        return violations
+
+    obj_info = size_map.get(entry.oid)
+    if obj_info is None:
+        violations.append(
+            Violation(
+                rule="missing_git_object",
+                path=entry.path,
+                detail=f"{context_prefix}Git object {entry.oid} not found",
+                scope=scope,
+            )
+        )
+        return violations
+
+    obj_type, obj_size = obj_info
+    if obj_type != "blob":
+        violations.append(
+            Violation(
+                rule="unexpected_git_object_type",
+                path=entry.path,
+                detail=f"{context_prefix}Expected Git blob object, got {obj_type}",
+                scope=scope,
+            )
+        )
+        return violations
+
+    if obj_size > max_blob_bytes:
+        violations.append(
+            Violation(
+                rule="blob_exceeds_max_bytes",
+                path=entry.path,
+                detail=(
+                    f"{context_prefix}Git blob {entry.oid[:12]} size {obj_size} bytes "
+                    f"exceeds limit {max_blob_bytes} bytes"
+                ),
+                scope=scope,
+            )
+        )
+        return violations
+
+    if entry.mode == SYMLINK_MODE:
+        raw = read_git_blob_bytes(repo, entry.oid)
+        target = raw.decode("utf-8", errors="replace")
+        if not _is_safe_repo_symlink(entry.path, target):
+            violations.append(
+                Violation(
+                    rule="unsafe_symlink_target",
+                    path=entry.path,
+                    detail=f"{context_prefix}Symlink target {target!r} escapes repository root",
+                    scope=scope,
+                )
+            )
+        return violations
+
+    if scan_content:
+        cache_key = (entry.path, entry.oid)
+        if scanned_content_cache is not None and cache_key in scanned_content_cache:
+            cached = scanned_content_cache[cache_key]
+            for v in cached:
+                violations.append(
+                    Violation(
+                        rule=v.rule,
+                        path=v.path,
+                        detail=f"{context_prefix}{v.detail}",
+                        scope=scope,
+                    )
+                )
+        else:
+            raw = read_git_blob_bytes(repo, entry.oid)
+            found = scan_blob_content(raw, entry.path, scope=scope, context_prefix="")
+            if scanned_content_cache is not None:
+                scanned_content_cache[cache_key] = found
+            for v in found:
+                violations.append(
+                    Violation(
+                        rule=v.rule,
+                        path=v.path,
+                        detail=f"{context_prefix}{v.detail}",
+                        scope=scope,
+                    )
+                )
+
+    return violations
 
 
 def scan_directory(
@@ -313,122 +570,233 @@ def scan_directory(
             full = Path(dirpath) / fname
             rel = full.relative_to(target_dir).as_posix()
             scanned += 1
-            violations.extend(
-                check_path(rel, is_diff_or_commit=False, strict_no_legacy_enc=strict_no_legacy_enc)
-            )
-            size_v = check_file_size(target_dir, rel, max_blob_bytes, scope="tree")
-            if size_v is not None:
-                violations.append(size_v)
+            path_vs = check_path(rel, is_diff_or_commit=False, strict_no_legacy_enc=strict_no_legacy_enc)
+            if path_vs:
+                violations.extend(path_vs)
+                continue
+            if full.is_file():
+                size = full.stat().st_size
+                if size > max_blob_bytes:
+                    violations.append(
+                        Violation(
+                            rule="blob_exceeds_max_bytes",
+                            path=rel,
+                            detail=f"File size {size} bytes exceeds limit {max_blob_bytes} bytes",
+                            scope="tree",
+                        )
+                    )
     return scanned, violations
 
 
-def scan_git_tree(
+def scan_staged_index(
     repo: Path,
     *,
+    base_entries: Optional[Mapping[str, GitEntry]] = None,
+    head_entries: Optional[Mapping[str, GitEntry]] = None,
+    manifest: Optional[Set[str]] = None,
     max_blob_bytes: int = DEFAULT_MAX_BLOB_BYTES,
     strict_no_legacy_enc: bool = False,
-) -> Tuple[int, List[Violation]]:
-    """Scan all git-tracked and staged files in repo."""
-    tracked_raw = _run_git(repo, ["ls-files", "-z"]).stdout
-    staged_raw = _run_git(repo, ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]).stdout
-
-    paths: Set[str] = set()
-    for blob in (tracked_raw, staged_raw):
-        for entry in blob.split("\0"):
-            if entry:
-                paths.add(normalize_rel_path(entry))
-
+    scan_staged_content: bool = False,
+    scanned_content_cache: Optional[Dict[Tuple[str, str], List[Violation]]] = None,
+) -> Tuple[int, List[Violation], Dict[str, GitEntry]]:
+    """Validate every staged Git index entry (path-first, then mode, Git blob size, and content)."""
+    staged = list_staged_entries(repo)
+    reference = base_entries if base_entries is not None else head_entries
     violations: List[Violation] = []
-    for p in sorted(paths):
-        violations.extend(
-            check_path(p, is_diff_or_commit=False, strict_no_legacy_enc=strict_no_legacy_enc)
+
+    # 1. Path & manifest checks FIRST (zero blob reads for prohibited or unapproved paths).
+    permitted_entries: List[Tuple[GitEntry, bool]] = []
+    for path in sorted(staged.keys()):
+        entry = staged[path]
+        changed_from_ref = reference is not None and reference.get(path) != entry
+
+        path_vs = check_path(
+            path,
+            is_diff_or_commit=changed_from_ref,
+            strict_no_legacy_enc=strict_no_legacy_enc or changed_from_ref,
+            scope_override="staged" if changed_from_ref else "tree",
         )
-        size_v = check_file_size(repo, p, max_blob_bytes, scope="tree")
-        if size_v is not None:
-            violations.append(size_v)
-    return len(paths), violations
-
-
-def scan_diff_content(
-    diff_text: str,
-    *,
-    scope: str = "content",
-) -> List[Violation]:
-    """Scan added lines in a unified git diff for forbidden secret/home-path literals."""
-    violations: List[Violation] = []
-    current_file = "<unknown>"
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            current_file = normalize_rel_path(line[6:])
+        if path_vs:
+            violations.extend(path_vs)
             continue
-        if not line.startswith("+") or line.startswith("+++"):
+
+        if manifest is not None and changed_from_ref and path not in manifest:
+            violations.append(
+                Violation(
+                    rule="path_outside_manifest",
+                    path=path,
+                    detail="Staged change is not listed in the approved extraction manifest",
+                    scope="staged",
+                )
+            )
             continue
-        added = line[1:]
-        for rule_name, pattern in FORBIDDEN_DIFF_CONTENT_PATTERNS:
-            if pattern.search(added):
+
+        permitted_entries.append((entry, changed_from_ref))
+
+    # Also catch deletions outside manifest when reference is provided.
+    if manifest is not None and reference is not None:
+        for ref_path in sorted(set(reference.keys()) - set(staged.keys())):
+            if ref_path not in manifest:
                 violations.append(
                     Violation(
-                        rule=f"forbidden_diff_content:{rule_name}",
-                        path=current_file,
-                        detail=f"Added line matches forbidden content pattern {rule_name!r}",
-                        scope=scope,
+                        rule="path_outside_manifest",
+                        path=ref_path,
+                        detail="Staged deletion is not listed in the approved extraction manifest",
+                        scope="staged",
                     )
                 )
-    return violations
+
+    # 2. Batch-query actual Git blob object sizes for all permitted entries.
+    size_map = batch_git_object_sizes(repo, (e.oid for e, _ in permitted_entries))
+
+    # 3. Validate mode, Git blob object size, and (for changed entries) blob content.
+    for entry, changed_from_ref in permitted_entries:
+        should_scan = changed_from_ref and (scan_staged_content or base_entries is not None)
+        violations.extend(
+            _validate_git_entry_object(
+                repo,
+                entry,
+                size_map,
+                max_blob_bytes=max_blob_bytes,
+                scan_content=should_scan,
+                scope="staged" if changed_from_ref else "tree",
+                scanned_content_cache=scanned_content_cache,
+            )
+        )
+
+    return len(staged), violations, staged
+
+
+def _parse_diff_tree_raw(raw_output: str) -> List[Tuple[str, str, str, str, str, str]]:
+    """Parse `git diff-tree -r -m --root --raw -z <sha>` output into (old_mode, new_mode, old_oid, new_oid, status, path)."""
+    tokens = raw_output.split("\0")
+    results: List[Tuple[str, str, str, str, str, str]] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if not tok:
+            i += 1
+            continue
+        if not tok.startswith(":"):
+            i += 1
+            continue
+        parts = tok[1:].split()
+        if len(parts) < 5:
+            i += 1
+            continue
+        old_mode, new_mode, old_oid, new_oid, status = parts[:5]
+        if status.startswith(("R", "C")):
+            if i + 2 >= len(tokens):
+                break
+            _old_path = tokens[i + 1]
+            new_path = tokens[i + 2]
+            results.append((old_mode, new_mode, old_oid, new_oid, status, normalize_rel_path(new_path)))
+            i += 3
+        else:
+            if i + 1 >= len(tokens):
+                break
+            path = tokens[i + 1]
+            results.append((old_mode, new_mode, old_oid, new_oid, status, normalize_rel_path(path)))
+            i += 2
+    return results
 
 
 def scan_git_commit_range(
     repo: Path,
     commit_range: str,
     *,
-    protect_pr7_pr8: bool = False,
+    base_entries: Optional[Mapping[str, GitEntry]] = None,
+    manifest: Optional[Set[str]] = None,
+    max_blob_bytes: int = DEFAULT_MAX_BLOB_BYTES,
+    scanned_content_cache: Optional[Dict[Tuple[str, str], List[Violation]]] = None,
 ) -> Tuple[int, List[Violation]]:
-    """Check EVERY commit in commit_range (not just net diff) + added diff content."""
+    """Validate EVERY reachable commit and EVERY added/modified Git blob object in commit_range.
+
+    Covers regular commits AND merge commits (`-m`), checking path denylist and
+    `--manifest` BEFORE any Git blob is inspected, then checking Git mode, actual
+    Git blob object size via `git cat-file --batch-check`, and full blob content
+    so add-then-delete secrets or oversized blobs in intermediate/merge commits
+    can never evade detection.
+    """
     revs_out = _run_git(repo, ["rev-list", commit_range]).stdout
     commits = [c.strip() for c in revs_out.splitlines() if c.strip()]
     violations: List[Violation] = []
 
+    # Collect per-commit permitted entries FIRST while rejecting prohibited paths immediately.
+    permitted_commit_entries: List[Tuple[str, GitEntry]] = []
+
     for sha in commits:
-        names_out = _run_git(
+        raw_out = _run_git(
             repo,
-            ["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "-z", sha],
+            ["diff-tree", "--no-commit-id", "-r", "-m", "--root", "--raw", "-z", sha],
         ).stdout
-        for raw_path in names_out.split("\0"):
-            if not raw_path:
+        seen_in_commit: Set[Tuple[str, str, str, str]] = set()
+        for _old_mode, new_mode, _old_oid, new_oid, status, path in _parse_diff_tree_raw(raw_out):
+            dedup_key = (status, new_mode, new_oid, path)
+            if dedup_key in seen_in_commit:
                 continue
-            p = normalize_rel_path(raw_path)
-            for v in check_path(p, is_diff_or_commit=True, strict_no_legacy_enc=True):
+            seen_in_commit.add(dedup_key)
+
+            # 1. Path denylist FIRST — never touch the blob if path is prohibited!
+            path_vs = check_path(
+                path,
+                is_diff_or_commit=True,
+                strict_no_legacy_enc=True,
+                scope_override="commit",
+            )
+            if path_vs:
+                for v in path_vs:
+                    violations.append(
+                        Violation(
+                            rule=v.rule,
+                            path=v.path,
+                            detail=f"[commit {sha[:8]}] {v.detail}",
+                            scope="commit",
+                        )
+                    )
+                continue
+
+            # 2. Manifest check BEFORE reading any blob!
+            if manifest is not None and path not in manifest:
                 violations.append(
                     Violation(
-                        rule=v.rule,
-                        path=v.path,
-                        detail=f"[commit {sha[:8]}] {v.detail}",
+                        rule="path_outside_manifest",
+                        path=path,
+                        detail=f"[commit {sha[:8]}] Path is not listed in approved extraction manifest",
                         scope="commit",
                     )
                 )
+                continue
 
-    # Net diff check + added-line content scan
-    net_diff_names = _run_git(repo, ["diff", "--name-status", commit_range]).stdout
-    for line in net_diff_names.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t")
-        status = parts[0]
-        changed_paths = [normalize_rel_path(x) for x in parts[1:]]
-        if protect_pr7_pr8:
-            for cp in changed_paths:
-                if cp in PROTECTED_PR7_PR8_PATHS:
-                    violations.append(
-                        Violation(
-                            rule="protected_pr7_pr8_modified",
-                            path=cp,
-                            detail=f"Protected PR #7/#8 file touched ({status}) in {commit_range}",
-                            scope="diff",
-                        )
-                    )
+            # Deleted entries have new_mode == "000000" and zero OID; no new blob to inspect.
+            if status == "D" or new_mode == "000000" or set(new_oid) == {"0"}:
+                continue
 
-    diff_text = _run_git(repo, ["diff", "--unified=0", commit_range]).stdout
-    violations.extend(scan_diff_content(diff_text, scope="content"))
+            entry = GitEntry(mode=new_mode, oid=new_oid, path=path)
+            # If this exact (mode, oid) is already identical to base_entries[path], skip blob scan.
+            if base_entries is not None and base_entries.get(path) == entry:
+                continue
+
+            permitted_commit_entries.append((sha, entry))
+
+    # 3. Batch-query actual Git blob object sizes for all permitted reachable blobs.
+    size_map = batch_git_object_sizes(repo, (e.oid for _, e in permitted_commit_entries))
+
+    # 4. Validate mode, Git blob object size, and full blob content for every permitted blob.
+    for sha, entry in permitted_commit_entries:
+        violations.extend(
+            _validate_git_entry_object(
+                repo,
+                entry,
+                size_map,
+                max_blob_bytes=max_blob_bytes,
+                scan_content=True,
+                scope="commit",
+                context_prefix=f"[commit {sha[:8]}] ",
+                scanned_content_cache=scanned_content_cache,
+            )
+        )
+
     return len(commits), violations
 
 
@@ -444,31 +812,81 @@ def check_required_ancestor(repo: Path, ancestor_ref: str) -> Optional[Violation
     return None
 
 
-def check_protected_pr7_pr8_present(repo: Path) -> List[Violation]:
+def check_protected_blob_ids(
+    protected_paths: Iterable[str],
+    *,
+    base_entries: Optional[Mapping[str, GitEntry]],
+    staged_entries: Mapping[str, GitEntry],
+    head_entries: Optional[Mapping[str, GitEntry]],
+    require_existence: bool = True,
+) -> List[Violation]:
+    """Compare protected paths by exact immutable Git (mode, blob_oid) in BOTH staged index and HEAD."""
     violations: List[Violation] = []
-    tracked = set(
-        normalize_rel_path(p)
-        for p in _run_git(repo, ["ls-files", "-z"]).stdout.split("\0")
-        if p
-    )
-    for req in sorted(PROTECTED_PR7_PR8_PATHS):
-        if req not in tracked:
-            violations.append(
-                Violation(
-                    rule="protected_pr7_pr8_missing",
-                    path=req,
-                    detail="Protected PR #7/#8 file is missing from tracked git tree",
-                    scope="tree",
+    for raw_p in sorted({normalize_rel_path(p) for p in protected_paths}):
+        if base_entries is not None:
+            base_entry = base_entries.get(raw_p)
+            if base_entry is None:
+                if require_existence:
+                    violations.append(
+                        Violation(
+                            rule="protected_path_missing_in_base",
+                            path=raw_p,
+                            detail="Protected path is missing in base reference tree",
+                            scope="branch",
+                        )
+                    )
+                continue
+
+            staged_entry = staged_entries.get(raw_p)
+            if staged_entry != base_entry:
+                violations.append(
+                    Violation(
+                        rule="protected_blob_mismatch",
+                        path=raw_p,
+                        detail=(
+                            f"Staged Git object differs from immutable base: "
+                            f"base=({base_entry.mode},{base_entry.oid[:12]}), "
+                            f"staged={None if staged_entry is None else (staged_entry.mode, staged_entry.oid[:12])}"
+                        ),
+                        scope="staged",
+                    )
                 )
-            )
+
+            if head_entries is not None:
+                head_entry = head_entries.get(raw_p)
+                if head_entry != base_entry:
+                    violations.append(
+                        Violation(
+                            rule="protected_blob_mismatch",
+                            path=raw_p,
+                            detail=(
+                                f"HEAD Git object differs from immutable base: "
+                                f"base=({base_entry.mode},{base_entry.oid[:12]}), "
+                                f"HEAD={None if head_entry is None else (head_entry.mode, head_entry.oid[:12])}"
+                            ),
+                            scope="head",
+                        )
+                    )
+        else:
+            if require_existence and raw_p not in staged_entries:
+                violations.append(
+                    Violation(
+                        rule="protected_pr7_pr8_missing",
+                        path=raw_p,
+                        detail="Protected file is missing from staged/tracked Git index",
+                        scope="tree",
+                    )
+                )
     return violations
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
-            "Offline public-tree and git-history safety verifier. Exits non-zero if any "
-            "sealed/heldout/encrypted/key/seed/weight path or forbidden diff content is found."
+            "Offline Git-object public-tree and extraction history safety verifier. "
+            "Exits non-zero if any sealed/heldout/encrypted/key/seed/weight path, "
+            "oversized Git blob, forbidden content in any reachable/staged blob, "
+            "unapproved manifest path, or protected blob-ID mismatch is found."
         )
     )
     p.add_argument(
@@ -488,13 +906,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--base",
         type=str,
         default=None,
-        help="Base git ref (checks commit range <base>..HEAD and staged diff)",
+        help="Immutable base Git ref or SHA (scans <base>..HEAD commits, staged blobs, and protected blob IDs)",
     )
     p.add_argument(
         "--commit-range",
         type=str,
         default=None,
-        help="Explicit git commit range to scan commit-by-commit (e.g. origin/main..HEAD)",
+        help="Explicit Git commit range to scan commit-by-commit (e.g. origin/main..HEAD)",
     )
     p.add_argument(
         "--require-ancestor",
@@ -503,14 +921,29 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Fail if HEAD does not have this ref/SHA as an ancestor (e.g. origin/main or b018d38)",
     )
     p.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help=(
+            "Path to approved extraction manifest file (one relative path per line). "
+            "When supplied, fails closed on any staged or commit-range path outside the manifest."
+        ),
+    )
+    p.add_argument(
         "--protect-pr7-pr8",
         action="store_true",
-        help="Verify all PR #7 (GOAL.md) and PR #8 (M9 verifier/collectors) files are present and untouched in diff",
+        help="Verify all PR #7 (GOAL.md) and PR #8 (M9 verifier/collectors/ontology) files match base blob IDs",
+    )
+    p.add_argument(
+        "--protect-path",
+        action="append",
+        default=[],
+        help="Additional relative path whose immutable Git blob ID must match --base (repeatable)",
     )
     p.add_argument(
         "--scan-staged-diff",
         action="store_true",
-        help="Also scan staged git diff lines for forbidden secret/home-path literals",
+        help="Scan content of all staged permitted Git blobs changed relative to HEAD/base",
     )
     p.add_argument(
         "--strict-no-legacy-enc",
@@ -521,7 +954,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--max-blob-bytes",
         type=int,
         default=DEFAULT_MAX_BLOB_BYTES,
-        help=f"Maximum allowed file size in bytes (default: {DEFAULT_MAX_BLOB_BYTES})",
+        help=f"Maximum allowed Git blob / file size in bytes (default: {DEFAULT_MAX_BLOB_BYTES})",
     )
     p.add_argument(
         "--json",
@@ -539,6 +972,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     scanned_commits = 0
 
     try:
+        manifest_paths: Optional[Set[str]] = None
+        if args.manifest is not None:
+            manifest_paths, m_vs = load_manifest(args.manifest)
+            violations.extend(m_vs)
+
         if args.target_dir is not None:
             scanned_files, dir_violations = scan_directory(
                 args.target_dir,
@@ -548,20 +986,67 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             violations.extend(dir_violations)
         else:
             repo = args.repo
-            scanned_files, tree_violations = scan_git_tree(
-                repo,
-                max_blob_bytes=args.max_blob_bytes,
-                strict_no_legacy_enc=args.strict_no_legacy_enc,
-            )
-            violations.extend(tree_violations)
+            effective_base = args.base or args.require_ancestor
+
+            head_entries: Optional[Dict[str, GitEntry]] = None
+            head_probe = _run_git(repo, ["rev-parse", "--verify", "HEAD"], check=False)
+            if head_probe.returncode == 0:
+                head_entries = list_tree_entries(repo, "HEAD")
+
+            base_entries: Optional[Dict[str, GitEntry]] = None
+            if effective_base is not None:
+                base_entries = list_tree_entries(repo, effective_base)
 
             if args.require_ancestor:
                 anc_v = check_required_ancestor(repo, args.require_ancestor)
                 if anc_v is not None:
                     violations.append(anc_v)
 
+            content_cache: Dict[Tuple[str, str], List[Violation]] = {}
+
+            scanned_files, staged_violations, staged_entries = scan_staged_index(
+                repo,
+                base_entries=base_entries,
+                head_entries=head_entries,
+                manifest=manifest_paths,
+                max_blob_bytes=args.max_blob_bytes,
+                strict_no_legacy_enc=args.strict_no_legacy_enc,
+                scan_staged_content=args.scan_staged_diff or (args.base is not None),
+                scanned_content_cache=content_cache,
+            )
+            violations.extend(staged_violations)
+
+            # Immutable blob-ID checks for explicitly protected paths + PR #7/#8 + frozen baseline files.
+            explicit_protected: Set[str] = set(args.protect_path)
             if args.protect_pr7_pr8:
-                violations.extend(check_protected_pr7_pr8_present(repo))
+                explicit_protected.update(PROTECTED_PR7_PR8_PATHS)
+            if explicit_protected:
+                violations.extend(
+                    check_protected_blob_ids(
+                        explicit_protected,
+                        base_entries=base_entries,
+                        staged_entries=staged_entries,
+                        head_entries=head_entries,
+                        require_existence=True,
+                    )
+                )
+            if base_entries is not None and not args.strict_no_legacy_enc:
+                # Ensure frozen legacy enc/h6/runs files present in base are never altered by blob ID.
+                frozen_in_base = [
+                    p
+                    for p in (*FROZEN_LEGACY_ENC_FILES, *FROZEN_LEGACY_H6_METADATA, *FROZEN_LEGACY_RUNS_FILES)
+                    if p in base_entries
+                ]
+                if frozen_in_base:
+                    violations.extend(
+                        check_protected_blob_ids(
+                            frozen_in_base,
+                            base_entries=base_entries,
+                            staged_entries=staged_entries,
+                            head_entries=head_entries,
+                            require_existence=False,
+                        )
+                    )
 
             commit_range = args.commit_range
             if commit_range is None and args.base is not None:
@@ -571,28 +1056,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 scanned_commits, range_violations = scan_git_commit_range(
                     repo,
                     commit_range,
-                    protect_pr7_pr8=args.protect_pr7_pr8,
+                    base_entries=base_entries,
+                    manifest=manifest_paths,
+                    max_blob_bytes=args.max_blob_bytes,
+                    scanned_content_cache=content_cache,
                 )
                 violations.extend(range_violations)
-
-            if args.scan_staged_diff or args.base is not None:
-                staged_diff = _run_git(repo, ["diff", "--cached", "--unified=0"]).stdout
-                if staged_diff:
-                    violations.extend(scan_diff_content(staged_diff, scope="staged_content"))
-                staged_names = _run_git(
-                    repo, ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]
-                ).stdout
-                for raw_p in staged_names.split("\0"):
-                    if not raw_p:
-                        continue
-                    violations.extend(
-                        check_path(raw_p, is_diff_or_commit=True, strict_no_legacy_enc=True)
-                    )
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    # Deduplicate while preserving deterministic order
     seen: Set[Tuple[str, str, str, str]] = set()
     unique_violations: List[Violation] = []
     for v in violations:
