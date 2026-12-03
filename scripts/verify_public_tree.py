@@ -1141,6 +1141,17 @@ def extract_from_commit(
         if v.path in manifest_paths:
             violations.append(v)
 
+    # Pre-build O(N) exact + case/Unicode-folded ancestor/descendant index maps for destination index
+    # so file<->directory conflicts are rejected BEFORE any `git checkout` runs.
+    dest_index_by_canon: Dict[str, List[str]] = {}
+    dest_ancestors_to_descendants: Dict[str, List[str]] = {}
+    for tracked_path in sorted(staged_entries.keys()):
+        dest_index_by_canon.setdefault(canonical_collision_key(tracked_path), []).append(tracked_path)
+        t_parts = tracked_path.split("/")
+        for k in range(1, len(t_parts)):
+            anc_canon = canonical_collision_key("/".join(t_parts[:k]))
+            dest_ancestors_to_descendants.setdefault(anc_canon, []).append(tracked_path)
+
     matched_entries: List[GitEntry] = []
     for raw_path in sorted(manifest_paths):
         if raw_path in colliding_dest or raw_path in colliding_src:
@@ -1184,6 +1195,72 @@ def extract_from_commit(
                     scope="extract",
                 )
             )
+            continue
+
+        # File/directory conflict preflight against destination index & worktree (exact + case-folded).
+        has_fd_conflict = False
+        p_parts = raw_path.split("/")
+        for k in range(1, len(p_parts)):
+            anc = "/".join(p_parts[:k])
+            anc_canon = canonical_collision_key(anc)
+            if anc_canon in dest_index_by_canon:
+                violations.append(
+                    Violation(
+                        rule="file_directory_conflict",
+                        path=raw_path,
+                        detail=(
+                            f"Manifest path {raw_path!r} conflicts with tracked ancestor file "
+                            f"{dest_index_by_canon[anc_canon][:3]!r} in destination index"
+                        ),
+                        scope="extract",
+                    )
+                )
+                has_fd_conflict = True
+            wt_anc = repo / anc
+            if os.path.lexists(wt_anc) and (os.path.islink(wt_anc) or not wt_anc.is_dir()):
+                violations.append(
+                    Violation(
+                        rule="file_directory_conflict",
+                        path=raw_path,
+                        detail=(
+                            f"Manifest path {raw_path!r} conflicts with non-directory ancestor "
+                            f"{anc!r} in destination worktree"
+                        ),
+                        scope="extract",
+                    )
+                )
+                has_fd_conflict = True
+
+        p_canon = canonical_collision_key(raw_path)
+        if p_canon in dest_ancestors_to_descendants:
+            violations.append(
+                Violation(
+                    rule="file_directory_conflict",
+                    path=raw_path,
+                    detail=(
+                        f"Manifest path {raw_path!r} conflicts with tracked descendant(s) "
+                        f"{dest_ancestors_to_descendants[p_canon][:3]!r} in destination index"
+                    ),
+                    scope="extract",
+                )
+            )
+            has_fd_conflict = True
+        wt_p = repo / raw_path
+        if os.path.lexists(wt_p) and not os.path.islink(wt_p) and wt_p.is_dir():
+            violations.append(
+                Violation(
+                    rule="file_directory_conflict",
+                    path=raw_path,
+                    detail=(
+                        f"Manifest path {raw_path!r} conflicts with existing directory "
+                        f"{raw_path!r} in destination worktree"
+                    ),
+                    scope="extract",
+                )
+            )
+            has_fd_conflict = True
+
+        if has_fd_conflict:
             continue
 
         if raw_path in protected_paths:

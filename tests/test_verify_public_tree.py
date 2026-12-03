@@ -615,6 +615,96 @@ class TestVerifyPublicTreeHardenedGitObjectChecks(unittest.TestCase):
         self.assertFalse((repo / "scripts" / "m8_one.py").exists())
         self.assertFalse((repo / "mcp_harness" / "heldout").exists())
 
+    def test_extract_from_rejects_file_directory_conflicts_without_modifying_index_or_worktree(self) -> None:
+        """Both directions of file<->directory reorganization must abort BEFORE git checkout."""
+
+        def _full_snapshot(repo_dir: Path) -> tuple[str, dict[str, bytes]]:
+            idx = _git(repo_dir, "-c", "core.quotePath=false", "ls-files", "--stage", "-z")
+            wt = {
+                p.relative_to(repo_dir).as_posix(): p.read_bytes()
+                for p in sorted(repo_dir.rglob("*"))
+                if ".git" not in p.parts and p.is_file()
+            }
+            return idx, wt
+
+        # Case 1: Tracked regular file `docs/guide` -> directory `docs/guide/intro.md` in source
+        repo1 = self.tmp / "git_fd_file_to_dir"
+        repo1.mkdir()
+        _init_temp_git_repo(repo1)
+        (repo1 / "docs").mkdir()
+        (repo1 / "docs" / "guide").write_text("original regular file\n", encoding="utf-8")
+        _git(repo1, "add", ".")
+        _git(repo1, "commit", "-m", "base tracks docs/guide as regular file")
+        base1 = _git(repo1, "rev-parse", "HEAD")
+
+        _git(repo1, "checkout", "-b", "m8-src-1")
+        (repo1 / "docs" / "guide").unlink()
+        (repo1 / "docs" / "guide").mkdir()
+        (repo1 / "docs" / "guide" / "intro.md").write_text("# intro\n", encoding="utf-8")
+        (repo1 / "scripts" / "ok_extra.py").write_text("print('ok')\n", encoding="utf-8")
+        _git(repo1, "add", "-A")
+        _git(repo1, "commit", "-m", "source replaces docs/guide with directory")
+        src1 = _git(repo1, "rev-parse", "HEAD")
+
+        _git(repo1, "checkout", "-b", "extract-1", base1)
+        snap1_before = _full_snapshot(repo1)
+        mf1 = self.tmp / "mf_file_to_dir.txt"
+        mf1.write_text("scripts/ok_extra.py\ndocs/guide/intro.md\n", encoding="utf-8")
+        out1 = io.StringIO()
+        with redirect_stdout(out1):
+            rc1 = V.main([
+                "--repo", str(repo1),
+                "--extract-from", src1,
+                "--base", base1,
+                "--require-ancestor", base1,
+                "--manifest", str(mf1),
+                "--json",
+            ])
+        self.assertEqual(rc1, 1)
+        rep1 = json.loads(out1.getvalue())
+        self.assertIn("file_directory_conflict", {v["rule"] for v in rep1["violations"]})
+        self.assertEqual(rep1["extracted_files"], [])
+        self.assertEqual(_full_snapshot(repo1), snap1_before)
+
+        # Case 2: Tracked directory `docs/guide/intro.md` -> regular file `docs/guide` in source
+        repo2 = self.tmp / "git_fd_dir_to_file"
+        repo2.mkdir()
+        _init_temp_git_repo(repo2)
+        (repo2 / "docs" / "guide").mkdir(parents=True)
+        (repo2 / "docs" / "guide" / "intro.md").write_text("original nested file\n", encoding="utf-8")
+        _git(repo2, "add", ".")
+        _git(repo2, "commit", "-m", "base tracks docs/guide/intro.md")
+        base2 = _git(repo2, "rev-parse", "HEAD")
+
+        _git(repo2, "checkout", "-b", "m8-src-2")
+        (repo2 / "docs" / "guide" / "intro.md").unlink()
+        (repo2 / "docs" / "guide").rmdir()
+        (repo2 / "docs" / "guide").write_text("now a regular file\n", encoding="utf-8")
+        (repo2 / "scripts" / "ok_extra2.py").write_text("print('ok2')\n", encoding="utf-8")
+        _git(repo2, "add", "-A")
+        _git(repo2, "commit", "-m", "source replaces docs/guide dir with regular file")
+        src2 = _git(repo2, "rev-parse", "HEAD")
+
+        _git(repo2, "checkout", "-b", "extract-2", base2)
+        snap2_before = _full_snapshot(repo2)
+        mf2 = self.tmp / "mf_dir_to_file.txt"
+        mf2.write_text("scripts/ok_extra2.py\ndocs/guide\n", encoding="utf-8")
+        out2 = io.StringIO()
+        with redirect_stdout(out2):
+            rc2 = V.main([
+                "--repo", str(repo2),
+                "--extract-from", src2,
+                "--base", base2,
+                "--require-ancestor", base2,
+                "--manifest", str(mf2),
+                "--json",
+            ])
+        self.assertEqual(rc2, 1)
+        rep2 = json.loads(out2.getvalue())
+        self.assertIn("file_directory_conflict", {v["rule"] for v in rep2["violations"]})
+        self.assertEqual(rep2["extracted_files"], [])
+        self.assertEqual(_full_snapshot(repo2), snap2_before)
+
 
 if __name__ == "__main__":
     unittest.main()
