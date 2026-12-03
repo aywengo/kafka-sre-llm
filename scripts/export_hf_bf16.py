@@ -35,17 +35,22 @@ Design properties:
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
+import fcntl
 import hashlib
 import json
 import math
 import os
+import platform
 import secrets
 import shutil
 import struct
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.1"
 EXPORTER_ID = "scripts/export_hf_bf16.py"
@@ -880,6 +885,195 @@ def validate_text_architecture_and_tying(
         )
 
 
+def expected_gemma4_vision_and_projector_shapes(
+    target_config: Mapping[str, Any],
+) -> Dict[str, Tuple[int, ...]]:
+    """Compute exact expected Gemma 4 vision tower & multimodal embedder shapes from config.json."""
+    vision_cfg = target_config.get("vision_config")
+    text_cfg = target_config.get("text_config")
+    if not isinstance(vision_cfg, Mapping):
+        return {}
+    if not isinstance(text_cfg, Mapping):
+        raise ArchitectureValidationError("Multimodal target config missing text_config dict")
+
+    def _pos_int(cfg: Mapping[str, Any], key: str, default: Optional[int] = None) -> int:
+        val = cfg.get(key, default)
+        if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
+            raise ArchitectureValidationError(
+                f"Invalid or missing positive int vision/text config field {key!r}: {val!r}"
+            )
+        return val
+
+    v_hidden = _pos_int(vision_cfg, "hidden_size", 768)
+    v_inter = _pos_int(vision_cfg, "intermediate_size", 3072)
+    v_layers = _pos_int(vision_cfg, "num_hidden_layers", 16)
+    v_heads = _pos_int(vision_cfg, "num_attention_heads", 12)
+    v_kv_heads = _pos_int(vision_cfg, "num_key_value_heads", 12)
+    v_head_dim = _pos_int(vision_cfg, "head_dim", v_hidden // v_heads)
+    patch_size = _pos_int(vision_cfg, "patch_size", 16)
+    pos_emb_size = _pos_int(vision_cfg, "position_embedding_size", 10240)
+    standardize = bool(vision_cfg.get("standardize", False))
+    use_clipped = bool(vision_cfg.get("use_clipped_linears", False))
+    mm_hidden = _pos_int(vision_cfg, "output_proj_dims", v_hidden) if vision_cfg.get("output_proj_dims") is not None else v_hidden
+    text_hidden = _pos_int(text_cfg, "hidden_size")
+
+    expected: Dict[str, Tuple[int, ...]] = {
+        "model.vision_tower.patch_embedder.input_proj.weight": (v_hidden, 3 * patch_size * patch_size),
+        "model.vision_tower.patch_embedder.position_embedding_table": (2, pos_emb_size, v_hidden),
+        "model.embed_vision.embedding_projection.weight": (text_hidden, mm_hidden),
+    }
+    if standardize:
+        expected["model.vision_tower.std_bias"] = (v_hidden,)
+        expected["model.vision_tower.std_scale"] = (v_hidden,)
+
+    q_out = v_heads * v_head_dim
+    kv_out = v_kv_heads * v_head_dim
+
+    for i in range(v_layers):
+        lp = f"model.vision_tower.encoder.layers.{i}"
+        linear_specs = (
+            (f"{lp}.self_attn.q_proj", (q_out, v_hidden)),
+            (f"{lp}.self_attn.k_proj", (kv_out, v_hidden)),
+            (f"{lp}.self_attn.v_proj", (kv_out, v_hidden)),
+            (f"{lp}.self_attn.o_proj", (v_hidden, q_out)),
+            (f"{lp}.mlp.gate_proj", (v_inter, v_hidden)),
+            (f"{lp}.mlp.up_proj", (v_inter, v_hidden)),
+            (f"{lp}.mlp.down_proj", (v_hidden, v_inter)),
+        )
+        for lin_prefix, weight_shape in linear_specs:
+            expected[f"{lin_prefix}.linear.weight"] = weight_shape
+            if use_clipped:
+                expected[f"{lin_prefix}.input_min"] = (1,)
+                expected[f"{lin_prefix}.input_max"] = (1,)
+                expected[f"{lin_prefix}.output_min"] = (1,)
+                expected[f"{lin_prefix}.output_max"] = (1,)
+
+        expected[f"{lp}.self_attn.q_norm.weight"] = (v_head_dim,)
+        expected[f"{lp}.self_attn.k_norm.weight"] = (v_head_dim,)
+        expected[f"{lp}.input_layernorm.weight"] = (v_hidden,)
+        expected[f"{lp}.post_attention_layernorm.weight"] = (v_hidden,)
+        expected[f"{lp}.pre_feedforward_layernorm.weight"] = (v_hidden,)
+        expected[f"{lp}.post_feedforward_layernorm.weight"] = (v_hidden,)
+
+    return expected
+
+
+def validate_multimodal_vision_and_projector(
+    base_non_lang_items: Sequence[PlannedTensor],
+    target_config: Mapping[str, Any],
+) -> None:
+    """Validate vision tower & multimodal projector tensor names and shapes against target config."""
+    vision_cfg = target_config.get("vision_config")
+    audio_cfg = target_config.get("audio_config")
+    if vision_cfg is None:
+        return
+    expected_vision = expected_gemma4_vision_and_projector_shapes(target_config)
+    actual_by_key = {t.target_key: t for t in base_non_lang_items}
+
+    # When audio_config is None, all non-language tensors must match vision + projector exactly.
+    if audio_cfg is None:
+        expected_keys = set(expected_vision.keys())
+        actual_keys = set(actual_by_key.keys())
+        if actual_keys != expected_keys:
+            missing = sorted(expected_keys - actual_keys)
+            extra = sorted(actual_keys - expected_keys)
+            raise ArchitectureValidationError(
+                f"Gemma 4 vision/projector key mismatch against config.json: "
+                f"missing={len(missing)} (sample={missing[:5]}), "
+                f"extra={len(extra)} (sample={extra[:5]})"
+            )
+    else:
+        missing = sorted(set(expected_vision.keys()) - set(actual_by_key.keys()))
+        if missing:
+            raise ArchitectureValidationError(
+                f"Gemma 4 vision/projector missing expected tensor(s): {missing[:5]}"
+            )
+
+    shape_mismatches: List[str] = []
+    for key in sorted(expected_vision.keys()):
+        exp_shape = expected_vision[key]
+        act_shape = actual_by_key[key].shape
+        if act_shape != exp_shape:
+            shape_mismatches.append(f"{key}: actual={list(act_shape)} != expected={list(exp_shape)}")
+    if shape_mismatches:
+        sample = "; ".join(shape_mismatches[:5])
+        raise ArchitectureValidationError(
+            f"Gemma 4 vision/projector tensor shape mismatch ({len(shape_mismatches)} tensor(s)): {sample}"
+        )
+
+
+def validate_against_transformers_meta_model(
+    target_config: Mapping[str, Any],
+    planned_tensors: Sequence[PlannedTensor],
+    mode: str,
+) -> bool:
+    """Cross-check complete (name, shape) parity against a zero-RAM CPU `meta` Transformers model.
+
+    Runs automatically whenever `transformers` and `torch` are installed, using
+    `torch.device("meta")` (zero weight memory allocation, zero GPU touch).
+    Returns True if the check ran, False if `transformers`/`torch` are unavailable.
+    """
+    try:
+        import torch  # type: ignore
+        from transformers import (  # type: ignore
+            Gemma4Config,
+            Gemma4ForCausalLM,
+            Gemma4ForConditionalGeneration,
+            Gemma4TextConfig,
+        )
+    except ImportError:
+        return False
+
+    cfg_copy = json.loads(json.dumps(target_config))
+    try:
+        if mode == "text-only":
+            hf_cfg = Gemma4TextConfig.from_dict(cfg_copy)
+            with torch.device("meta"):
+                model = Gemma4ForCausalLM(hf_cfg)
+            tie_word_embeddings = bool(getattr(hf_cfg, "tie_word_embeddings", True))
+        elif mode == "multimodal":
+            hf_cfg = Gemma4Config.from_dict(cfg_copy)
+            with torch.device("meta"):
+                model = Gemma4ForConditionalGeneration(hf_cfg)
+            tie_word_embeddings = bool(getattr(hf_cfg, "tie_word_embeddings", True))
+        else:
+            raise ExportError(f"Unsupported mode: {mode!r}")
+    except ExportError:
+        raise
+    except Exception as exc:
+        raise ConfigRewriteError(
+            f"Target config.json failed Transformers meta-model instantiation: {exc}"
+        ) from exc
+
+    expected_sd: Dict[str, Tuple[int, ...]] = {
+        k: tuple(int(d) for d in v.shape) for k, v in model.state_dict().items()
+    }
+    if tie_word_embeddings:
+        expected_sd.pop("lm_head.weight", None)
+
+    actual_sd: Dict[str, Tuple[int, ...]] = {t.target_key: t.shape for t in planned_tensors}
+    if set(actual_sd.keys()) != set(expected_sd.keys()):
+        missing = sorted(set(expected_sd.keys()) - set(actual_sd.keys()))
+        extra = sorted(set(actual_sd.keys()) - set(expected_sd.keys()))
+        raise ArchitectureValidationError(
+            f"Transformers meta-model key mismatch ({mode}): "
+            f"missing={len(missing)} (sample={missing[:5]}), "
+            f"extra={len(extra)} (sample={extra[:5]})"
+        )
+
+    mismatches = [
+        f"{k}: actual={list(actual_sd[k])} != expected={list(expected_sd[k])}"
+        for k in sorted(expected_sd.keys())
+        if actual_sd[k] != expected_sd[k]
+    ]
+    if mismatches:
+        raise ArchitectureValidationError(
+            f"Transformers meta-model shape mismatch ({len(mismatches)} tensor(s)): "
+            + "; ".join(mismatches[:5])
+        )
+    return True
+
+
 def compute_config_diff(before: Mapping[str, Any], after: Mapping[str, Any]) -> Dict[str, Any]:
     before_keys = set(before.keys())
     after_keys = set(after.keys())
@@ -1124,6 +1318,12 @@ def build_export_plan(
 
             for base_shard in sorted(base_non_lang_by_shard.keys()):
                 raw_shard_batches.append(tuple(base_non_lang_by_shard[base_shard]))
+
+            base_non_lang_items = [t for t in planned if t.origin == "base_multimodal"]
+            validate_multimodal_vision_and_projector(base_non_lang_items, target_config)
+
+    # Full zero-RAM meta-device Transformers cross-check (text + vision + projector) when installed.
+    validate_against_transformers_meta_model(target_config, planned, mode=mode)
 
     # Optional external reference index keyset check.
     if check_against_index is not None:
@@ -1375,6 +1575,37 @@ def verify_export(
                     )
         rust_safetensors_checked = True
 
+    # 2.5 Re-validate full architecture & meta-model parity against exported headers.
+    exported_items: List[PlannedTensor] = []
+    for item in plan.planned_tensors:
+        out_shard = out_weight_map[item.target_key]
+        out_spec = out_headers[out_shard].tensors[item.target_key]
+        exported_items.append(
+            PlannedTensor(
+                source_key=item.source_key,
+                target_key=item.target_key,
+                source_dir=item.source_dir,
+                source_shard=item.source_shard,
+                rule=item.rule,
+                origin=item.origin,
+                dtype=out_spec.dtype,
+                shape=out_spec.shape,
+                nbytes=out_spec.nbytes,
+                numel=out_spec.numel,
+            )
+        )
+    validate_text_architecture_and_tying(
+        [t for t in exported_items if t.origin == "fused_text"],
+        exported_cfg,
+        mode=plan.mode,
+    )
+    if plan.mode == "multimodal":
+        validate_multimodal_vision_and_projector(
+            [t for t in exported_items if t.origin == "base_multimodal"],
+            exported_cfg,
+        )
+    validate_against_transformers_meta_model(exported_cfg, exported_items, mode=plan.mode)
+
     # 3. Per-tensor dtype, shape, and exact SHA-256 byte parity check
     src_headers = _validate_source_shards_against_plan(plan)
     verified_tensors = 0
@@ -1446,25 +1677,166 @@ def verify_export(
     }
 
 
-def _atomic_promote_directory(staging_dir: Path, output_dir: Path, *, overwrite: bool) -> None:
-    """Atomically promote staging_dir to output_dir with rollback if replacing an existing dir."""
-    if not output_dir.exists():
-        os.rename(staging_dir, output_dir)
+_MACOS_RENAME_SWAP = 0x00000002
+_MACOS_RENAME_EXCL = 0x00000004
+_LINUX_AT_FDCWD = -100
+_LINUX_RENAME_NOREPLACE = 1
+_LINUX_RENAME_EXCHANGE = 2
+_LINUX_SYS_RENAMEAT2 = {
+    "x86_64": 316,
+    "amd64": 316,
+    "aarch64": 276,
+    "arm64": 276,
+}
+
+
+def _atomic_rename_excl(src: Path, dst: Path) -> None:
+    """Atomically rename src -> dst, failing with FileExistsError if dst already exists."""
+    src_b = os.fsencode(src)
+    dst_b = os.fsencode(dst)
+
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = libc.renamex_np
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        fn.restype = ctypes.c_int
+        rc = fn(src_b, dst_b, _MACOS_RENAME_EXCL)
+        if rc != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), str(src), None, str(dst))
         return
 
-    if not overwrite:
-        raise ExportError(f"Output directory already exists: {output_dir}")
+    if sys.platform.startswith("linux"):
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = getattr(libc, "renameat2", None)
+        if fn is not None:
+            fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            fn.restype = ctypes.c_int
+            rc = fn(_LINUX_AT_FDCWD, src_b, _LINUX_AT_FDCWD, dst_b, _LINUX_RENAME_NOREPLACE)
+        else:
+            sysno = _LINUX_SYS_RENAMEAT2.get(platform.machine().lower())
+            if sysno is None:
+                raise ExportError(f"Unsupported Linux arch for renameat2: {platform.machine()}")
+            rc = libc.syscall(
+                ctypes.c_long(sysno),
+                ctypes.c_int(_LINUX_AT_FDCWD),
+                ctypes.c_char_p(src_b),
+                ctypes.c_int(_LINUX_AT_FDCWD),
+                ctypes.c_char_p(dst_b),
+                ctypes.c_uint(_LINUX_RENAME_NOREPLACE),
+            )
+        if rc != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), str(src), None, str(dst))
+        return
 
-    backup_dir = output_dir.parent / f".{output_dir.name}.backup.{os.getpid()}.{secrets.token_hex(6)}"
-    os.rename(output_dir, backup_dir)
+    if os.path.lexists(dst):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dst))
+    os.rename(src, dst)
+
+
+def _atomic_exchange_dirs(src: Path, dst: Path) -> None:
+    """Single-syscall atomic directory swap so dst never disappears during overwrite."""
+    src_b = os.fsencode(src)
+    dst_b = os.fsencode(dst)
+
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = libc.renamex_np
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        fn.restype = ctypes.c_int
+        rc = fn(src_b, dst_b, _MACOS_RENAME_SWAP)
+        if rc != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), str(src), None, str(dst))
+        return
+
+    if sys.platform.startswith("linux"):
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = getattr(libc, "renameat2", None)
+        if fn is not None:
+            fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            fn.restype = ctypes.c_int
+            rc = fn(_LINUX_AT_FDCWD, src_b, _LINUX_AT_FDCWD, dst_b, _LINUX_RENAME_EXCHANGE)
+        else:
+            sysno = _LINUX_SYS_RENAMEAT2.get(platform.machine().lower())
+            if sysno is None:
+                raise ExportError(f"Unsupported Linux arch for renameat2: {platform.machine()}")
+            rc = libc.syscall(
+                ctypes.c_long(sysno),
+                ctypes.c_int(_LINUX_AT_FDCWD),
+                ctypes.c_char_p(src_b),
+                ctypes.c_int(_LINUX_AT_FDCWD),
+                ctypes.c_char_p(dst_b),
+                ctypes.c_uint(_LINUX_RENAME_EXCHANGE),
+            )
+        if rc != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), str(src), None, str(dst))
+        return
+
+    raise ExportError(f"Atomic directory exchange is not supported on platform {sys.platform!r}")
+
+
+@contextmanager
+def _exclusive_output_lock(output_resolved: Path) -> Iterator[None]:
+    """Serialize promotion to output_resolved using an exclusive sibling lockfile."""
+    lock_path = output_resolved.parent / f".{output_resolved.name}.export.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        os.rename(staging_dir, output_dir)
-    except Exception:
-        # Roll back immediately so pre-existing export stays intact.
-        if not output_dir.exists() and backup_dir.exists():
-            os.rename(backup_dir, output_dir)
-        raise
-    shutil.rmtree(backup_dir)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _atomic_promote_directory(staging_dir: Path, output_dir: Path, *, overwrite: bool) -> bool:
+    """Race-safe, gap-free promotion of staging_dir to output_dir.
+
+    Returns True once output_dir holds the newly promoted checkpoint (so caller
+    knows whether staging_dir still holds the failed new build or now holds the
+    exchanged prior directory to remove).
+    """
+    with _exclusive_output_lock(output_dir):
+        if not overwrite:
+            if os.path.lexists(output_dir):
+                raise FileExistsError(
+                    errno.EEXIST,
+                    f"Destination already exists and overwrite=False: {output_dir}",
+                    str(output_dir),
+                )
+            _atomic_rename_excl(staging_dir, output_dir)
+            return True
+
+        # overwrite=True
+        if not os.path.lexists(output_dir):
+            try:
+                _atomic_rename_excl(staging_dir, output_dir)
+                return True
+            except FileExistsError:
+                # Another writer published between lexists and rename; fall through to atomic exchange.
+                pass
+
+        if os.path.islink(output_dir) or not output_dir.is_dir():
+            raise ExportError(
+                f"Cannot atomically exchange non-directory/symlink destination: {output_dir}"
+            )
+
+        # Single-syscall atomic exchange: output_dir NEVER disappears for even a nanosecond.
+        _atomic_exchange_dirs(staging_dir, output_dir)
+
+    # Swap succeeded: output_dir now holds the complete verified new checkpoint,
+    # and staging_dir now holds the old replaced checkpoint. Remove old checkpoint cleanly.
+    shutil.rmtree(staging_dir, ignore_errors=False)
+    return True
+
+
+def _before_promote_hook(staging_dir: Path, output_dir: Path) -> None:
+    """No-op hook executed right before promotion (patchable in concurrency tests)."""
+    return None
 
 
 def execute_export(
@@ -1481,14 +1853,14 @@ def execute_export(
     validate_non_overlapping_paths(plan.source_dir, output_dir, plan.base_hf_dir)
 
     output_resolved = output_dir.resolve(strict=False)
-    had_existing_output = output_resolved.exists()
-    if had_existing_output:
-        if not output_resolved.is_dir():
+    if os.path.lexists(output_resolved):
+        if os.path.islink(output_resolved) or not output_resolved.is_dir():
             raise ExportError(f"Output path exists and is not a directory: {output_dir}")
-        existing = list(output_resolved.iterdir())
-        if existing and not overwrite:
-            raise ExportError(
-                f"Output directory {output_dir} is not empty (pass --overwrite to replace)"
+        if not overwrite:
+            raise FileExistsError(
+                errno.EEXIST,
+                f"Output directory {output_dir} already exists (pass --overwrite to replace)",
+                str(output_dir),
             )
 
     # Validate every source shard header before staging anything.
@@ -1501,6 +1873,7 @@ def execute_export(
     )
     staging_dir.mkdir(mode=0o755, exist_ok=False)
 
+    promoted = False
     try:
         weight_map: Dict[str, str] = {}
         shards_manifest: Dict[str, Any] = {}
@@ -1554,8 +1927,9 @@ def execute_export(
             shutil.copy2(src_path, staging_dir / name)
             copied_companions.append(name)
 
-        # Run full post-export verification inside staging_dir BEFORE replacing any existing output!
-        run_verify = verify or (overwrite and had_existing_output)
+        # Always run full verification inside staging_dir when --verify or --overwrite is set
+        # so an unverified build can never replace an existing checkpoint.
+        run_verify = verify or overwrite
         verification_summary: Optional[Dict[str, Any]] = None
         if run_verify:
             verification_summary = verify_export(
@@ -1588,11 +1962,14 @@ def execute_export(
             encoding="utf-8",
         )
 
-        # Atomically promote verified staging_dir into output_resolved
-        _atomic_promote_directory(staging_dir, output_resolved, overwrite=overwrite or not had_existing_output)
+        _before_promote_hook(staging_dir, output_resolved)
+
+        # Strictly preserve caller's overwrite choice during race-safe atomic promotion.
+        promoted = _atomic_promote_directory(staging_dir, output_resolved, overwrite=overwrite)
         return manifest
     except Exception:
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        if not promoted and staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
         raise
 
 
@@ -1806,7 +2183,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             print(_format_human_summary(manifest))
         return 0
-    except ExportError as exc:
+    except (ExportError, FileExistsError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

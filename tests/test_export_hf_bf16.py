@@ -554,8 +554,13 @@ class TestExportHfBf16TransformersRoundTrip(unittest.TestCase):
         try:
             import torch  # type: ignore
             from transformers import Gemma4ForCausalLM, Gemma4ForConditionalGeneration  # type: ignore
-        except ImportError:
-            self.skipTest("transformers/torch not installed in this Python interpreter")
+        except ImportError as exc:
+            if os.environ.get("KSRE_ALLOW_SKIP_TRANSFORMERS_LOADER") == "1":
+                self.skipTest(f"transformers/torch skipped via explicit opt-in: {exc}")
+            self.fail(
+                "Mandatory CPU transformers loader round-trip test requires transformers and torch "
+                f"(run in the project .venv, or set KSRE_ALLOW_SKIP_TRANSFORMERS_LOADER=1 to opt out): {exc}"
+            )
         return torch, Gemma4ForCausalLM, Gemma4ForConditionalGeneration
 
     def test_text_only_transformers_gemma4_for_causal_lm_round_trip(self) -> None:
@@ -726,6 +731,86 @@ class TestExportHfBf16AtomicAndOverlapSafety(unittest.TestCase):
         leftovers = [p.name for p in self.tmp.iterdir() if ".staging." in p.name or ".backup." in p.name]
         self.assertEqual(leftovers, [])
 
+    def test_concurrent_overwrite_false_race_preserves_second_writer_and_raises_file_exists(self) -> None:
+        out = self.tmp / "raced_output"
+        winner_src = self.tmp / "winner_src"
+        _build_fused_gemma4_fixture(winner_src, tag="winner_v2")
+        winner_plan = E.build_export_plan(winner_src, mode="text-only")
+        first_plan = E.build_export_plan(self.src, mode="text-only")
+
+        winner_snapshot: Dict[str, bytes] = {}
+        raced = {"done": False}
+
+        def simulate_second_writer_publishing(_staging: Path, target_out: Path) -> None:
+            if raced["done"]:
+                return
+            raced["done"] = True
+            # Second writer publishes a complete valid export to target_out AFTER first writer
+            # passed its initial existence check and finished staging!
+            E.execute_export(winner_plan, target_out, overwrite=False, verify=True, quiet=True)
+            winner_snapshot.update(self._snapshot_dir(target_out))
+
+        with mock.patch.object(E, "_before_promote_hook", side_effect=simulate_second_writer_publishing):
+            with self.assertRaises(FileExistsError):
+                E.execute_export(first_plan, out, overwrite=False, verify=True, quiet=True)
+
+        # Winning second writer's export MUST remain byte-for-byte intact and staging cleaned up!
+        self.assertTrue(winner_snapshot, "Second writer did not publish")
+        self.assertEqual(self._snapshot_dir(out), winner_snapshot)
+        leftovers = [p.name for p in self.tmp.iterdir() if ".staging." in p.name or ".backup." in p.name]
+        self.assertEqual(leftovers, [])
+
+    def test_overwrite_true_atomic_exchange_has_no_missing_gap_and_handles_interruptions(self) -> None:
+        out = self.tmp / "live_export"
+        src_v2 = self.tmp / "fused_v2"
+        _build_fused_gemma4_fixture(src_v2, tag="fused_v2")
+
+        plan_v1 = E.build_export_plan(self.src, mode="text-only")
+        plan_v2 = E.build_export_plan(src_v2, mode="text-only")
+
+        E.execute_export(plan_v1, out, overwrite=False, verify=True, quiet=True)
+        snap_v1 = self._snapshot_dir(out)
+
+        # (a) Verify atomic exchange uses single-syscall swap and out never disappears
+        real_exchange = E._atomic_exchange_dirs
+        exchange_called = {"count": 0, "existed_before": False, "existed_after": False}
+
+        def spy_exchange(src_d: Path, dst_d: Path) -> None:
+            exchange_called["count"] += 1
+            exchange_called["existed_before"] = dst_d.is_dir()
+            real_exchange(src_d, dst_d)
+            exchange_called["existed_after"] = dst_d.is_dir()
+
+        with mock.patch.object(E, "_atomic_exchange_dirs", side_effect=spy_exchange):
+            E.execute_export(plan_v2, out, overwrite=True, verify=True, quiet=True)
+
+        self.assertEqual(exchange_called["count"], 1)
+        self.assertTrue(exchange_called["existed_before"])
+        self.assertTrue(exchange_called["existed_after"])
+        snap_v2 = self._snapshot_dir(out)
+        self.assertNotEqual(snap_v2, snap_v1)
+        self.assertEqual(
+            E.verify_export(plan_v2, out)["bit_exact_sha256"],
+            True,
+        )
+
+        # (b) Failure BEFORE swap leaves v2 intact and accessible
+        with mock.patch.object(E, "_atomic_exchange_dirs", side_effect=OSError("injected swap failure")):
+            with self.assertRaises(OSError):
+                E.execute_export(plan_v1, out, overwrite=True, verify=True, quiet=True)
+        self.assertTrue(out.is_dir())
+        self.assertEqual(self._snapshot_dir(out), snap_v2)
+
+        # (c) Interruption AFTER swap (during old-dir cleanup) leaves complete verified v1 at out
+        with mock.patch.object(E.shutil, "rmtree", side_effect=OSError("injected cleanup interrupt")):
+            with self.assertRaises(OSError):
+                E.execute_export(plan_v1, out, overwrite=True, verify=True, quiet=True)
+        self.assertTrue(out.is_dir())
+        self.assertEqual(
+            E.verify_export(plan_v1, out)["bit_exact_sha256"],
+            True,
+        )
+
 
 class TestExportHfBf16StrictConformanceAndArchitecture(unittest.TestCase):
     """Tests for Findings 3 & 4: architecture/shape/tie/base checks + strict safetensors + BF16 policy."""
@@ -772,6 +857,48 @@ class TestExportHfBf16StrictConformanceAndArchitecture(unittest.TestCase):
             ])
         self.assertNotEqual(rc, 0)
         self.assertIn("Shape mismatch against --base-hf-dir", stderr_buf.getvalue())
+
+    def test_multimodal_vision_patch_size_config_vs_weight_shape_mismatch_rejected(self) -> None:
+        # Exact Reviewer repro: base vision_config sets patch_size=2 (requires [16, 12]),
+        # while saved base shard contains patch_embedder.input_proj.weight [16, 48] (patch_size=4).
+        src = self.tmp / "fused_mm_ok"
+        base = self.tmp / "base_mm_bad_patch"
+        out = self.tmp / "out_mm_must_not_exist"
+        _build_fused_gemma4_fixture(src)
+        _build_base_hf_multimodal_fixture(base)
+
+        # Mutate base config.json vision_config.patch_size from 4 -> 2 without changing saved weights!
+        cfg_path = base / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["vision_config"]["patch_size"] = 2
+        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+        err_dry = io.StringIO()
+        with redirect_stderr(err_dry):
+            rc_dry = E.main([
+                "--input", str(src),
+                "--base-hf-dir", str(base),
+                "--mode", "multimodal",
+                "--dry-run",
+            ])
+        self.assertNotEqual(rc_dry, 0)
+        self.assertIn("vision/projector tensor shape mismatch", err_dry.getvalue())
+        self.assertIn("[16, 48]", err_dry.getvalue())
+        self.assertIn("[16, 12]", err_dry.getvalue())
+
+        err_exp = io.StringIO()
+        with redirect_stderr(err_exp):
+            rc_exp = E.main([
+                "--input", str(src),
+                "--base-hf-dir", str(base),
+                "--output", str(out),
+                "--mode", "multimodal",
+                "--verify",
+            ])
+        self.assertNotEqual(rc_exp, 0)
+        self.assertFalse(out.exists())
+        leftovers = [p.name for p in self.tmp.iterdir() if ".staging." in p.name]
+        self.assertEqual(leftovers, [])
 
     def test_weight_tying_violations_rejected(self) -> None:
         # Case A: tie_word_embeddings=True but separate lm_head.weight present
@@ -895,7 +1022,7 @@ class TestExportHfBf16StrictConformanceAndArchitecture(unittest.TestCase):
         err = io.StringIO()
         with redirect_stderr(err):
             self.assertNotEqual(E.main(["--input", str(src), "--output", str(out), "--mode", "text-only"]), 0)
-        self.assertIn("not empty", err.getvalue())
+        self.assertIn("already exists", err.getvalue())
 
 
 if __name__ == "__main__":

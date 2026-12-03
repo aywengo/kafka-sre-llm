@@ -344,6 +344,160 @@ class TestVerifyPublicTreeHardenedGitObjectChecks(unittest.TestCase):
         self.assertIn("forbidden_blob_content:hardcoded_home_path", rules)
         self.assertIn("unsafe_symlink_target", rules)
 
+    def test_normalization_collisions_and_ambiguous_git_paths_rejected_without_reading_blobs(self) -> None:
+        # 1. Case collision (Docs/Plan.md vs docs/plan.md) injected directly into Git index via update-index
+        repo_case = self.tmp / "git_case_collision"
+        repo_case.mkdir()
+        _init_temp_git_repo(repo_case)
+        base_sha = _git(repo_case, "rev-parse", "HEAD")
+
+        blob1 = subprocess.run(
+            ["git", "-C", str(repo_case), "hash-object", "-w", "--stdin"],
+            input="doc one\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        blob2 = subprocess.run(
+            ["git", "-C", str(repo_case), "hash-object", "-w", "--stdin"],
+            input="doc two\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        _git(repo_case, "update-index", "--add", "--cacheinfo", f"100644,{blob1},docs/plan.md")
+        _git(repo_case, "update-index", "--add", "--cacheinfo", f"100644,{blob2},Docs/Plan.md")
+
+        read_oids: list[str] = []
+        real_read = V.read_git_blob_bytes
+
+        def spy_read(repo_path: Path, oid: str) -> bytes:
+            read_oids.append(oid)
+            return real_read(repo_path, oid)
+
+        out = io.StringIO()
+        with mock.patch.object(V, "read_git_blob_bytes", side_effect=spy_read):
+            with redirect_stdout(out):
+                rc = V.main(["--repo", str(repo_case), "--base", base_sha, "--json"])
+
+        self.assertEqual(rc, 1)
+        rep = json.loads(out.getvalue())
+        rules = {v["rule"] for v in rep["violations"]}
+        self.assertIn("path_normalization_collision", rules)
+        self.assertNotIn(blob1, read_oids)
+        self.assertNotIn(blob2, read_oids)
+
+        # 2. Unicode NFC vs NFD collision in a Git tree via mktree/commit-tree + backslash path in index
+        repo_uni = self.tmp / "git_unicode_and_backslash"
+        repo_uni.mkdir()
+        _init_temp_git_repo(repo_uni)
+        base_uni = _git(repo_uni, "rev-parse", "HEAD")
+
+        b_nfc = subprocess.run(
+            ["git", "-C", str(repo_uni), "hash-object", "-w", "--stdin"],
+            input="nfc\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        b_nfd = subprocess.run(
+            ["git", "-C", str(repo_uni), "hash-object", "-w", "--stdin"],
+            input="nfd\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        b_bs = subprocess.run(
+            ["git", "-C", str(repo_uni), "hash-object", "-w", "--stdin"],
+            input="backslash\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        # Use git mktree so BOTH NFC and NFD distinct raw entries exist verbatim in the commit tree
+        # regardless of macOS core.precomposeUnicode!
+        sub_tree = subprocess.run(
+            ["git", "-C", str(repo_uni), "mktree", "-z"],
+            input=f"100644 blob {b_nfc}\tcaf\u00e9.md\0" f"100644 blob {b_nfd}\tcafe\u0301.md\0",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        base_tree_lines = _git(repo_uni, "ls-tree", base_uni)
+        root_tree = subprocess.run(
+            ["git", "-C", str(repo_uni), "mktree"],
+            input=f"{base_tree_lines}\n040000 tree {sub_tree}\tdocs\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        bad_commit = _git(repo_uni, "commit-tree", root_tree, "-p", base_uni, "-m", "unicode collision tree")
+        _git(repo_uni, "update-ref", "HEAD", bad_commit)
+        _git(repo_uni, "update-index", "--add", "--cacheinfo", f"100644,{b_bs},scripts\\ambig.py")
+
+        read_oids_uni: list[str] = []
+
+        def spy_read_uni(repo_path: Path, oid: str) -> bytes:
+            read_oids_uni.append(oid)
+            return real_read(repo_path, oid)
+
+        out_uni = io.StringIO()
+        with mock.patch.object(V, "read_git_blob_bytes", side_effect=spy_read_uni):
+            with redirect_stdout(out_uni):
+                rc_uni = V.main(["--repo", str(repo_uni), "--base", base_uni, "--json"])
+
+        self.assertEqual(rc_uni, 1)
+        rules_uni = {v["rule"] for v in json.loads(out_uni.getvalue())["violations"]}
+        self.assertIn("path_normalization_collision", rules_uni)
+        self.assertIn("invalid_or_ambiguous_git_path", rules_uni)
+        self.assertNotIn(b_nfc, read_oids_uni)
+        self.assertNotIn(b_nfd, read_oids_uni)
+        self.assertNotIn(b_bs, read_oids_uni)
+
+    def test_manifest_exact_literal_path_matching_rejects_case_and_dot_slash_near_matches(self) -> None:
+        repo = self.tmp / "git_manifest_exact"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        base_sha = _git(repo, "rev-parse", "HEAD")
+
+        # Case near-match: index has scripts/M8_Clean.py, manifest has scripts/m8_clean.py -> MUST FAIL
+        blob = subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+            input="print('ok')\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},scripts/M8_Clean.py")
+
+        manifest = self.tmp / "manifest_exact.txt"
+        manifest.write_text("scripts/m8_clean.py\n", encoding="utf-8")
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = V.main(["--repo", str(repo), "--base", base_sha, "--manifest", str(manifest), "--json"])
+        self.assertEqual(rc, 1)
+        rules = {v["rule"] for v in json.loads(out.getvalue())["violations"]}
+        self.assertIn("path_outside_manifest", rules)
+
+        # Leading './' in manifest itself -> MUST FAIL as invalid_or_ambiguous_git_path
+        manifest_dot = self.tmp / "manifest_dot.txt"
+        manifest_dot.write_text("./scripts/M8_Clean.py\n", encoding="utf-8")
+        out_dot = io.StringIO()
+        with redirect_stdout(out_dot):
+            rc_dot = V.main(["--repo", str(repo), "--base", base_sha, "--manifest", str(manifest_dot), "--json"])
+        self.assertEqual(rc_dot, 1)
+        rules_dot = {v["rule"] for v in json.loads(out_dot.getvalue())["violations"]}
+        self.assertIn("invalid_or_ambiguous_git_path", rules_dot)
+
+        # Exact match in manifest -> PASS
+        manifest_ok = self.tmp / "manifest_ok.txt"
+        manifest_ok.write_text("scripts/M8_Clean.py\n", encoding="utf-8")
+        out_ok = io.StringIO()
+        with redirect_stdout(out_ok):
+            rc_ok = V.main(["--repo", str(repo), "--base", base_sha, "--manifest", str(manifest_ok), "--json"])
+        self.assertEqual(rc_ok, 0, msg=out_ok.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

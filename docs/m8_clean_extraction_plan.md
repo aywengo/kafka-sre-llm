@@ -141,20 +141,33 @@ Save the reviewed allowlist (one relative POSIX path per line) to
 `out/m8_extraction_manifest.txt`, excluding all Section 2.2 and Section 2.3
 paths.
 
-### Step 3: File-Level Checkout onto the Clean Branch
+### Step 3: File-Level Checkout onto the Clean Branch (Portable macOS + Linux)
 
-Check out ONLY the paths listed in `out/m8_extraction_manifest.txt`:
+Check out ONLY the exact literal paths listed in `out/m8_extraction_manifest.txt`
+without shell word-splitting, glob expansion, or GNU-only `xargs` flags:
 
 ```sh
-xargs -a out/m8_extraction_manifest.txt git checkout "<M8_SOURCE_REF>" --
+.venv/bin/python -c '
+import pathlib, subprocess, sys
+ref, manifest = sys.argv[1], pathlib.Path(sys.argv[2])
+paths = [
+    line.rstrip("\r\n")
+    for line in manifest.read_text(encoding="utf-8").splitlines()
+    if line.strip() and not line.lstrip().startswith("#")
+]
+if not paths:
+    raise SystemExit("ERROR: extraction manifest is empty")
+subprocess.run(["git", "checkout", ref, "--", *paths], check=True)
+' "<M8_SOURCE_REF>" out/m8_extraction_manifest.txt
 git status --short
 ```
 
 ### Step 4: Mandatory Pre-Commit Git-Object Verification Gate
 
 Before running `git commit`, verify the staged index against the pinned
-immutable `BASE_SHA`, the approved `--manifest`, and protected Git blob object
-IDs (plus full offline tests):
+immutable `BASE_SHA`, the exact-literal `--manifest`, and protected Git blob
+object IDs, then run the offline unit tests in the project `.venv` confirming
+**zero skipped loader tests**:
 
 ```sh
 .venv/bin/python scripts/verify_public_tree.py \
@@ -165,11 +178,20 @@ IDs (plus full offline tests):
   --protect-pr7-pr8 \
   --scan-staged-diff
 
-.venv/bin/python -m unittest discover -s tests
+CUDA_VISIBLE_DEVICES="" .venv/bin/python -m unittest -v \
+  tests/test_export_hf_bf16.py \
+  tests/test_verify_public_tree.py \
+  tests/test_m9_collectors.py \
+  tests/test_m9_safety_verifier.py
 ```
 
-Both commands MUST exit `0`. `verify_public_tree.py` checks:
-- Path denylist and `--manifest` compliance **before** reading any Git blob;
+Both commands MUST exit `0` with **zero skipped loader tests** (the CPU
+`transformers` round-trip loader tests in `tests/test_export_hf_bf16.py` fail
+closed by default if `transformers`/`torch` are missing instead of silently
+skipping). `verify_public_tree.py` checks:
+- Exact raw Git path identity (`-c core.quotePath=false` + `-z`), rejecting
+  ambiguous paths, case/Unicode-NFC normalization collisions, denylisted paths,
+  and non-literal `--manifest` mismatches **before** reading any Git blob;
 - Actual staged Git file modes and Git blob sizes (`git cat-file --batch-check`);
 - Full content of every staged permitted blob changed relative to `${BASE_SHA}`;
 - Exact Git `(mode, blob_oid)` equality of every PR #7, PR #8, and frozen
