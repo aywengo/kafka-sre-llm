@@ -1071,6 +1071,191 @@ def check_protected_blob_ids(
     return violations
 
 
+def extract_from_commit(
+    repo: Path,
+    source_ref: str,
+    manifest_paths: Set[str],
+    *,
+    base_entries: Optional[Mapping[str, GitEntry]],
+    staged_entries: Mapping[str, GitEntry],
+    protected_paths: Set[str],
+    max_blob_bytes: int,
+    scanned_content_cache: Optional[Dict[Tuple[str, str], List[Violation]]] = None,
+) -> Tuple[Optional[str], List[str], List[Violation]]:
+    """Validate an entire manifest against a pinned source commit BEFORE running git checkout.
+
+    Requires every manifest entry to match one permitted regular file (mode 100644
+    or 100755) by its exact literal Git path at `<source_ref>^{commit}` and pass
+    denylist, collision, protected-path, blob-size, and blob-content checks.
+    If ANY entry fails validation, returns violations immediately WITHOUT invoking
+    `git checkout`, leaving both the Git index and worktree 100% untouched.
+    Only after all entries pass does it run `git --literal-pathspecs checkout`.
+    """
+    violations: List[Violation] = []
+
+    if not manifest_paths:
+        violations.append(
+            Violation(
+                rule="empty_manifest",
+                path="<manifest>",
+                detail="Extraction manifest contains zero paths",
+                scope="manifest",
+            )
+        )
+        return None, [], violations
+
+    rev_proc = _run_git(repo, ["rev-parse", "--verify", f"{source_ref}^{{commit}}"], check=False)
+    if rev_proc.returncode != 0:
+        violations.append(
+            Violation(
+                rule="invalid_source_commit",
+                path=source_ref,
+                detail=f"Source ref {source_ref!r} does not resolve to a valid Git commit",
+                scope="branch",
+            )
+        )
+        return None, [], violations
+    pinned_sha = rev_proc.stdout.strip()
+
+    src_tree, src_tree_vs = list_tree_entries(repo, pinned_sha)
+    violations.extend(src_tree_vs)
+
+    # Check normalization collisions between manifest paths and existing staged/base paths.
+    existing_union = set(staged_entries.keys())
+    if base_entries is not None:
+        existing_union |= set(base_entries.keys())
+    colliding_dest, dest_coll_vs = detect_path_collisions(
+        existing_union | set(manifest_paths),
+        scope="extract",
+        context_prefix=f"[extract {pinned_sha[:8]}] ",
+    )
+    violations.extend(dest_coll_vs)
+
+    # Check normalization collisions inside the source tree for any manifest path.
+    colliding_src, src_coll_vs = detect_path_collisions(
+        src_tree.keys(),
+        scope="extract",
+        context_prefix=f"[source {pinned_sha[:8]}] ",
+    )
+    for v in src_coll_vs:
+        if v.path in manifest_paths:
+            violations.append(v)
+
+    matched_entries: List[GitEntry] = []
+    for raw_path in sorted(manifest_paths):
+        if raw_path in colliding_dest or raw_path in colliding_src:
+            continue
+
+        # Re-check denylist explicitly before any lookup/blob read.
+        path_vs = check_path(
+            raw_path,
+            is_diff_or_commit=True,
+            strict_no_legacy_enc=True,
+            scope_override="extract",
+        )
+        if path_vs:
+            violations.extend(path_vs)
+            continue
+
+        src_entry = src_tree.get(raw_path)
+        if src_entry is None:
+            violations.append(
+                Violation(
+                    rule="manifest_path_not_in_source_tree",
+                    path=raw_path,
+                    detail=(
+                        f"Exact literal path does not match a leaf file in source commit "
+                        f"{pinned_sha[:8]} (directories, globs/pathspecs, and missing paths are rejected)"
+                    ),
+                    scope="extract",
+                )
+            )
+            continue
+
+        if src_entry.mode not in ALLOWED_REGULAR_MODES:
+            violations.append(
+                Violation(
+                    rule="disallowed_git_mode",
+                    path=raw_path,
+                    detail=(
+                        f"Source entry at {pinned_sha[:8]} has mode {src_entry.mode}; "
+                        "only regular files (100644/100755) may be extracted"
+                    ),
+                    scope="extract",
+                )
+            )
+            continue
+
+        if raw_path in protected_paths:
+            if base_entries is None or base_entries.get(raw_path) != src_entry:
+                violations.append(
+                    Violation(
+                        rule="protected_blob_mismatch",
+                        path=raw_path,
+                        detail=(
+                            f"Manifest attempts to extract protected path {raw_path!r} "
+                            f"whose blob at {pinned_sha[:8]} differs from immutable base"
+                        ),
+                        scope="extract",
+                    )
+                )
+                continue
+
+        matched_entries.append(src_entry)
+
+    # Validate actual Git blob object sizes & content of all matched permitted entries BEFORE checkout.
+    size_map = batch_git_object_sizes(repo, (e.oid for e in matched_entries))
+    for entry in matched_entries:
+        violations.extend(
+            _validate_git_entry_object(
+                repo,
+                entry,
+                size_map,
+                max_blob_bytes=max_blob_bytes,
+                scan_content=True,
+                scope="extract",
+                context_prefix=f"[extract {pinned_sha[:8]}] ",
+                scanned_content_cache=scanned_content_cache,
+            )
+        )
+
+    # Atomic abort: if ANY entry failed, NEVER invoke git checkout!
+    if violations:
+        return pinned_sha, [], violations
+
+    # Every manifest entry is a verified permitted regular file at pinned_sha.
+    # Extract using `git --literal-pathspecs checkout <pinned_sha> -- <paths>` so
+    # filenames with spaces or metacharacters are never interpreted as pathspecs.
+    ordered_paths = [e.path for e in matched_entries]
+    chunk_size = 200
+    for start in range(0, len(ordered_paths), chunk_size):
+        chunk = ordered_paths[start : start + chunk_size]
+        proc = subprocess.run(
+            [
+                "git",
+                "--literal-pathspecs",
+                "-c",
+                "core.quotePath=false",
+                "-C",
+                str(repo),
+                "checkout",
+                pinned_sha,
+                "--",
+                *chunk,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"git --literal-pathspecs checkout {pinned_sha} failed (rc={proc.returncode}): "
+                f"{proc.stderr.strip()}"
+            )
+
+    return pinned_sha, ordered_paths, []
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
@@ -1122,6 +1307,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--extract-from",
+        type=str,
+        default=None,
+        help=(
+            "Pinned source commit SHA/ref for safe extraction (requires --manifest). "
+            "Validates EVERY manifest entry against source commit tree metadata as a permitted "
+            "regular file BEFORE invoking `git --literal-pathspecs checkout`; aborts without "
+            "modifying the index or worktree if any entry fails."
+        ),
+    )
+    p.add_argument(
         "--protect-pr7-pr8",
         action="store_true",
         help="Verify all PR #7 (GOAL.md) and PR #8 (M9 verifier/collectors/ontology) files match base blob IDs",
@@ -1162,8 +1358,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     violations: List[Violation] = []
     scanned_files = 0
     scanned_commits = 0
+    extracted_files: List[str] = []
 
     try:
+        if args.extract_from is not None:
+            if args.target_dir is not None:
+                raise RuntimeError("--extract-from cannot be combined with --dir")
+            if args.manifest is None:
+                raise RuntimeError("--extract-from requires --manifest <path>")
+
         manifest_paths: Optional[Set[str]] = None
         if args.manifest is not None:
             manifest_paths, m_vs = load_manifest(args.manifest)
@@ -1200,6 +1403,33 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             content_cache: Dict[Tuple[str, str], List[Violation]] = {}
 
+            explicit_protected: Set[str] = set(args.protect_path)
+            if args.protect_pr7_pr8:
+                explicit_protected.update(PROTECTED_PR7_PR8_PATHS)
+            all_protected: Set[str] = set(explicit_protected)
+            if base_entries is not None and not args.strict_no_legacy_enc:
+                for p in (*FROZEN_LEGACY_ENC_FILES, *FROZEN_LEGACY_H6_METADATA, *FROZEN_LEGACY_RUNS_FILES):
+                    if p in base_entries:
+                        all_protected.add(p)
+
+            if args.extract_from is not None:
+                # Abort before checkout if manifest itself or branch ancestry already failed!
+                pre_staged, pre_idx_vs = list_staged_entries(repo)
+                violations.extend(pre_idx_vs)
+                if not violations:
+                    assert manifest_paths is not None
+                    _pinned_sha, extracted_files, extract_vs = extract_from_commit(
+                        repo,
+                        args.extract_from,
+                        manifest_paths,
+                        base_entries=base_entries,
+                        staged_entries=pre_staged,
+                        protected_paths=all_protected,
+                        max_blob_bytes=args.max_blob_bytes,
+                        scanned_content_cache=content_cache,
+                    )
+                    violations.extend(extract_vs)
+
             scanned_files, staged_violations, staged_entries = scan_staged_index(
                 repo,
                 base_entries=base_entries,
@@ -1207,14 +1437,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 manifest=manifest_paths,
                 max_blob_bytes=args.max_blob_bytes,
                 strict_no_legacy_enc=args.strict_no_legacy_enc,
-                scan_staged_content=args.scan_staged_diff or (args.base is not None),
+                scan_staged_content=args.scan_staged_diff or (args.base is not None) or (args.extract_from is not None),
                 scanned_content_cache=content_cache,
             )
             violations.extend(staged_violations)
 
-            explicit_protected: Set[str] = set(args.protect_path)
-            if args.protect_pr7_pr8:
-                explicit_protected.update(PROTECTED_PR7_PR8_PATHS)
             if explicit_protected:
                 violations.extend(
                     check_protected_blob_ids(
@@ -1273,6 +1500,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "ok": ok,
         "scanned_files": scanned_files,
         "scanned_commits": scanned_commits,
+        "extracted_files": extracted_files,
         "violation_count": len(unique_violations),
         "violations": [
             {
@@ -1289,9 +1517,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(report, indent=2))
     else:
         status = "PASS" if ok else "FAIL"
+        extra = f", extracted_files={len(extracted_files)}" if args.extract_from is not None else ""
         print(
             f"[verify_public_tree] {status}: scanned_files={scanned_files}, "
-            f"scanned_commits={scanned_commits}, violations={len(unique_violations)}"
+            f"scanned_commits={scanned_commits}{extra}, violations={len(unique_violations)}"
         )
         for v in unique_violations:
             print(f"  - [{v.scope}] {v.rule}: {v.path} ({v.detail})")

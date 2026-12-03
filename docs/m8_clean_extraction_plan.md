@@ -126,39 +126,42 @@ git log --oneline -n 5
 git ls-files mcp_harness/heldout          # Must print nothing
 ```
 
-### Step 2: Create an Explicit Approved Extraction Manifest
+### Step 2: Pin the Source Commit and Create an Approved Extraction Manifest
 
-Inspect candidate changed paths from `<M8_SOURCE_REF>` while excluding
-denylisted paths from inspection, then write ONLY explicitly approved paths
-into a temporary manifest file (outside the repo or git-ignored `out/`):
+Pin the exact local M8 source commit SHA (`PINNED_M8_SHA`) and inspect
+candidate changed paths while excluding denylisted paths from inspection:
 
 ```sh
-git diff --name-only "${BASE_SHA}..<M8_SOURCE_REF>" \
+PINNED_M8_SHA="$(git rev-parse --verify <M8_SOURCE_REF>^{commit})"
+echo "Pinned PINNED_M8_SHA=${PINNED_M8_SHA}"
+
+git diff --name-only "${BASE_SHA}..${PINNED_M8_SHA}" \
   | grep -Ev '(^mcp_harness/heldout/|^eval/hidden/|\.enc$|held[_-]?out|h6|seed|key|^work/|^runs/)'
 ```
 
-Save the reviewed allowlist (one relative POSIX path per line) to
-`out/m8_extraction_manifest.txt`, excluding all Section 2.2 and Section 2.3
-paths.
+Save ONLY explicitly approved regular-file paths (one exact literal Git path
+per line; internal spaces preserved, no directories, no globs/pathspecs, no
+Section 2.2 or Section 2.3 paths) to `out/m8_extraction_manifest.txt`.
 
-### Step 3: File-Level Checkout onto the Clean Branch (Portable macOS + Linux)
+### Step 3: Validated Literal-Path Checkout onto the Clean Branch (Portable macOS + Linux)
 
-Check out ONLY the exact literal paths listed in `out/m8_extraction_manifest.txt`
-without shell word-splitting, glob expansion, or GNU-only `xargs` flags:
+Run `scripts/verify_public_tree.py --extract-from` against the pinned
+`PINNED_M8_SHA` and `out/m8_extraction_manifest.txt`. This validates the
+**entire manifest** against `${PINNED_M8_SHA}` tree metadata (`ls-tree -r -z`)
+as permitted regular files (`100644`/`100755`), verifies denylist/collision/
+protected-blob-ID/size/content rules **before** invoking
+`git --literal-pathspecs checkout`, and aborts without touching either the
+Git index or the worktree if any single entry is invalid (including directory
+entries, globs/pathspecs, symlinks, or missing paths):
 
 ```sh
-.venv/bin/python -c '
-import pathlib, subprocess, sys
-ref, manifest = sys.argv[1], pathlib.Path(sys.argv[2])
-paths = [
-    line.rstrip("\r\n")
-    for line in manifest.read_text(encoding="utf-8").splitlines()
-    if line.strip() and not line.lstrip().startswith("#")
-]
-if not paths:
-    raise SystemExit("ERROR: extraction manifest is empty")
-subprocess.run(["git", "checkout", ref, "--", *paths], check=True)
-' "<M8_SOURCE_REF>" out/m8_extraction_manifest.txt
+.venv/bin/python scripts/verify_public_tree.py \
+  --repo . \
+  --extract-from "${PINNED_M8_SHA}" \
+  --base "${BASE_SHA}" \
+  --require-ancestor "${BASE_SHA}" \
+  --manifest out/m8_extraction_manifest.txt \
+  --protect-pr7-pr8
 git status --short
 ```
 

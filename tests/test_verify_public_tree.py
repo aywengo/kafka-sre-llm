@@ -498,6 +498,123 @@ class TestVerifyPublicTreeHardenedGitObjectChecks(unittest.TestCase):
             rc_ok = V.main(["--repo", str(repo), "--base", base_sha, "--manifest", str(manifest_ok), "--json"])
         self.assertEqual(rc_ok, 0, msg=out_ok.getvalue())
 
+    def test_runbook_step3_extract_from_validates_before_checkout_and_handles_spaces(self) -> None:
+        """Runbook-level test for Step 3 (`--extract-from` + `--manifest`):
+        - Directory entry fails without touching index or worktree.
+        - Glob/pathspec entry fails without touching index or worktree.
+        - Mixed valid + invalid (prohibited/symlink/missing) fails atomically without touching index or worktree.
+        - Valid regular filename containing spaces is extracted literally and stages zero other files.
+        """
+        repo = self.tmp / "git_runbook_extract"
+        repo.mkdir()
+        _init_temp_git_repo(repo)
+        for rel in sorted(V.PROTECTED_PR7_PR8_PATHS):
+            p = repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("protected base content\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "clean origin/main base")
+        base_sha = _git(repo, "rev-parse", "HEAD")
+
+        # Build a separate local M8 source branch containing multiple ordinary files,
+        # a filename with spaces, a symlink, and a prohibited heldout file.
+        _git(repo, "checkout", "-b", "local-m8-source")
+        (repo / "scripts" / "m8_one.py").write_text("print('one')\n", encoding="utf-8")
+        (repo / "scripts" / "m8_two.py").write_text("print('two')\n", encoding="utf-8")
+        (repo / "scripts" / "m8_three.py").write_text("print('three')\n", encoding="utf-8")
+        (repo / "docs").mkdir(exist_ok=True)
+        (repo / "docs" / "release notes v1.md").write_text("# Release Notes v1\nClean content.\n", encoding="utf-8")
+        (repo / "scripts" / "m8_link.py").symlink_to("m8_one.py")
+        (repo / "mcp_harness" / "heldout").mkdir(parents=True)
+        (repo / "mcp_harness" / "heldout" / "sealed.yaml").write_text("NEVER READ\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "local m8 source commit")
+        pinned_m8_sha = _git(repo, "rev-parse", "HEAD")
+        sealed_oid = _git(repo, "rev-parse", f"{pinned_m8_sha}:mcp_harness/heldout/sealed.yaml")
+
+        # Switch to a fresh clean extraction branch strictly rooted at base_sha (Step 1).
+        _git(repo, "checkout", "-b", "clean-extraction", base_sha)
+
+        def _index_and_worktree_snapshot() -> tuple[str, str, dict[str, bytes]]:
+            idx = _git(repo, "ls-files", "--stage")
+            st = _git(repo, "status", "--porcelain")
+            wt = {
+                p.relative_to(repo).as_posix(): p.read_bytes()
+                for p in sorted(repo.rglob("*"))
+                if ".git" not in p.parts and p.is_file()
+            }
+            return idx, st, wt
+
+        clean_snapshot = _index_and_worktree_snapshot()
+
+        def _run_extract(manifest_text: str) -> tuple[int, dict]:
+            mf = self.tmp / "step3_manifest.txt"
+            mf.write_text(manifest_text, encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = V.main([
+                    "--repo", str(repo),
+                    "--extract-from", pinned_m8_sha,
+                    "--base", base_sha,
+                    "--require-ancestor", base_sha,
+                    "--manifest", str(mf),
+                    "--protect-pr7-pr8",
+                    "--json",
+                ])
+            return rc, json.loads(out.getvalue())
+
+        # 1. Directory entry in manifest -> MUST FAIL, index & worktree 100% untouched
+        rc_dir, rep_dir = _run_extract("scripts\n")
+        self.assertEqual(rc_dir, 1)
+        self.assertIn("manifest_path_not_in_source_tree", {v["rule"] for v in rep_dir["violations"]})
+        self.assertEqual(rep_dir["extracted_files"], [])
+        self.assertEqual(_index_and_worktree_snapshot(), clean_snapshot)
+
+        # 2. Glob / pathspec entry in manifest -> MUST FAIL, index & worktree 100% untouched
+        for glob_line in ("scripts/*.py\n", ":(glob)scripts/*.py\n"):
+            rc_glob, rep_glob = _run_extract(glob_line)
+            self.assertEqual(rc_glob, 1)
+            self.assertIn("manifest_path_not_in_source_tree", {v["rule"] for v in rep_glob["violations"]})
+            self.assertEqual(rep_glob["extracted_files"], [])
+            self.assertEqual(_index_and_worktree_snapshot(), clean_snapshot)
+
+        # 3. Valid file + invalid (prohibited / symlink / missing) -> atomic abort, zero files extracted!
+        read_oids: list[str] = []
+        real_read = V.read_git_blob_bytes
+
+        def spy_read(repo_path: Path, oid: str) -> bytes:
+            read_oids.append(oid)
+            return real_read(repo_path, oid)
+
+        with mock.patch.object(V, "read_git_blob_bytes", side_effect=spy_read):
+            for bad_entry, expected_rule in (
+                ("mcp_harness/heldout/sealed.yaml", "manifest_contains_prohibited_path:forbidden_heldout_path"),
+                ("scripts/m8_link.py", "disallowed_git_mode"),
+                ("scripts/does_not_exist.py", "manifest_path_not_in_source_tree"),
+            ):
+                rc_mix, rep_mix = _run_extract(f"scripts/m8_one.py\n{bad_entry}\n")
+                self.assertEqual(rc_mix, 1, f"Expected failure for {bad_entry}")
+                self.assertIn(expected_rule, {v["rule"] for v in rep_mix["violations"]})
+                self.assertEqual(rep_mix["extracted_files"], [])
+                self.assertEqual(_index_and_worktree_snapshot(), clean_snapshot)
+        self.assertNotIn(sealed_oid, read_oids, "Must never read prohibited blob during extraction validation")
+
+        # 4. Valid regular filename containing spaces -> extracts ONLY that exact file!
+        rc_ok, rep_ok = _run_extract("docs/release notes v1.md\n")
+        self.assertEqual(rc_ok, 0, msg=json.dumps(rep_ok, indent=2))
+        self.assertEqual(rep_ok["extracted_files"], ["docs/release notes v1.md"])
+        extracted_file = repo / "docs" / "release notes v1.md"
+        self.assertTrue(extracted_file.is_file())
+        self.assertEqual(extracted_file.read_text(encoding="utf-8"), "# Release Notes v1\nClean content.\n")
+        staged_names = [
+            p for p in _git(repo, "-c", "core.quotePath=false", "diff", "--cached", "--name-only", "-z").split("\0")
+            if p
+        ]
+        self.assertEqual(staged_names, ["docs/release notes v1.md"])
+        # Confirm none of the other M8 files were extracted into the worktree
+        self.assertFalse((repo / "scripts" / "m8_one.py").exists())
+        self.assertFalse((repo / "mcp_harness" / "heldout").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
