@@ -655,6 +655,14 @@ def rewrite_config(
         merged_text["torch_dtype"] = target_hf_dtype
         out["text_config"] = dict(sorted(merged_text.items()))
 
+        # Preserve a richer top-level eos_token_id list from the source (as the text-only
+        # path does); a list already in the base config is never downgraded to a scalar.
+        top_eos = source_config.get("eos_token_id")
+        if isinstance(top_eos, list) and top_eos:
+            out["eos_token_id"] = list(top_eos)
+        elif "eos_token_id" not in out and top_eos is not None:
+            out["eos_token_id"] = top_eos
+
         if "tie_word_embeddings" in merged_text:
             out["tie_word_embeddings"] = merged_text["tie_word_embeddings"]
 
