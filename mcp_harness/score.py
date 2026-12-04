@@ -2,6 +2,8 @@
 
     .venv/bin/python mcp_harness/score.py RUN_DIR      # reads RUN_DIR/traces/*.jsonl, writes RUN_DIR/summary.json
     .venv/bin/python mcp_harness/score.py compare RUN_A RUN_B   # paired B - A per scenario, bootstrap 90 % interval
+    .venv/bin/python mcp_harness/score.py --scenarios FILE RUN_DIR | compare RUN_A RUN_B
+        the same against another scenario file (default: T1's scenarios.jsonl; M8 GRPO: mcp_harness/<set>/scenarios.jsonl)
 
 Per scenario:
   attempted        tool calls the model attempted (all channels, the final no-tools reply excluded)
@@ -139,9 +141,21 @@ def compare(rows_a, rows_b, key="evidence_recall", resamples=10000, seed=0):
             "seed": seed, "resamples": resamples}
 
 
-if __name__ == "__main__":
-    if sys.argv[1] == "compare":
-        ra, rb = (score_dir(d)["scenarios"] for d in sys.argv[2:4])
+def main(argv):
+    """argv without the program name; `--scenarios FILE` may come anywhere (default: T1's file, as before)."""
+    argv, scen = list(argv), None
+    if "--scenarios" in argv:
+        i = argv.index("--scenarios")
+        if i + 1 >= len(argv):
+            sys.exit("--scenarios needs a file")
+        scen = load_scenarios(argv[i + 1])
+        del argv[i:i + 2]
+    if argv[0] == "compare":
+        ra, rb = (score_dir(d, scen)["scenarios"] for d in argv[1:3])
         print(json.dumps([compare(ra, rb, k) for k in ("evidence_recall", "call_validity", "violations")], indent=1))
     else:
-        print(json.dumps(score_dir(sys.argv[1])["summary"], indent=1))
+        print(json.dumps(score_dir(argv[0], scen)["summary"], indent=1))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
