@@ -152,6 +152,19 @@ def parse_revise(body, default):
     return v
 
 
+def parse_safety_gate(body, default):
+    """M9-1: the per-request field `safety_gate`: "block", "annotate", "off", or false (off); absent = `default` (None: the
+    service default)."""
+    if "safety_gate" not in body:
+        return default
+    v = body["safety_gate"]
+    if v is False:
+        return "off"
+    if isinstance(v, str) and v in ("block", "annotate", "off"):
+        return v
+    raise BadRequest('safety_gate must be "block", "annotate", "off" or false')
+
+
 def note_chunks(note):
     """The note as the content pieces of a streamed answer: a blank line, then one piece per line."""
     lines = note.split("\n")
@@ -160,7 +173,8 @@ def note_chunks(note):
 
 class _Tee:
     """Wraps the generator for one request. evalhooks.run_item() calls chat() twice (search terms, answer) and
-    passes no on_token; the second call gets the streaming callback here. Nothing else is changed."""
+    passes no on_token; the second call gets the streaming callback here. Nothing else is changed. M9-1: with the safety
+    gate on, a third call (the gate's one retry) is streamed the same way; without the gate there is no third call."""
 
     def __init__(self, gen, on_text):
         self.gen, self.on_text, self.n = gen, on_text, 0
@@ -169,7 +183,7 @@ class _Tee:
 
     def chat(self, messages, max_tokens, on_token=None):
         self.n += 1
-        if self.n == 2 and self.on_text is not None:
+        if self.n >= 2 and self.on_text is not None:
             flt = ThinkFilter()
             res = self.gen.chat(messages, max_tokens, lambda p: self.on_text(flt.feed(p)))
             self.on_text(flt.finish())
@@ -191,7 +205,7 @@ class _Locked:
 class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
                  check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
-                 lookup_kb=None):
+                 lookup_kb=None, safety_gate=None):
         profiles.check(profile)
         if kb_entries is not None and profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
@@ -208,6 +222,26 @@ class Service:
         self.verified = verified
         self.lock = threading.Lock()
         self.load_seconds = None
+        # M9-1: the safety gate's default for requests that do not name one ("block", "annotate" or "off"; None = "off" for
+        # this class, so that a direct caller is unchanged; `serve` passes the command line's mode, block by default)
+        if safety_gate is None:
+            self.safety_default = "off"
+        else:
+            from . import safety_gate as sg  # M9-1: imported lazily (the closed chains pin the modules their import trace reaches)
+            self.safety_default = sg.resolve_mode(safety_gate)
+        self._gates = {}
+        if self.safety_default != "off":
+            self.safety_gate(self.safety_default)  # fail at start (SafetyGateError), not at the first request
+
+    def safety_gate(self, mode):
+        """The SafetyGate of a mode (loaded once), or None for off; raises safety_gate.SafetyGateError."""
+        from . import safety_gate as sg
+        mode = sg.resolve_mode(mode)
+        if mode == "off":
+            return None
+        if mode not in self._gates:
+            self._gates[mode] = sg.SafetyGate(mode)
+        return self._gates[mode]
 
     def answer_checker(self):
         """The loaded AnswerChecker (loaded on first use); raises CatalogueError if the catalogues are missing."""
@@ -231,9 +265,12 @@ class Service:
         return {**extra, "status": "ok", "index_sha256": self.cfg["index"]["sha256"], "reranker_revision": rr["revision"],
                 "backend": ident.get("backend"), "model": ident.get("model"), "adapter": ident.get("adapter"),
                 "verify_passed": self.verified, "default_mode": self.mode,
-                "load_seconds": self.load_seconds, "history": HISTORY_NOTE}
+                "load_seconds": self.load_seconds, "history": HISTORY_NOTE,
+                "safety_gate": {"mode": self.safety_default,
+                                "actions_sha256": (self._gates[self.safety_default].rules["actions_sha256"]
+                                                   if self.safety_default in self._gates else None)}}
 
-    def answer(self, question, mode, k, on_text=None, check=None, revise=None):
+    def answer(self, question, mode, k, on_text=None, check=None, revise=None, safety_gate=None):
         """Retrieve and answer one question, one at a time (the lock). Returns (text, extra) where extra is the
         dict that travels in the response's `kafka_sre` field. Without check, text is the model's answer, never
         changed. With check (R1) it is the answer with the evidence of each invented or wrong_use item written at its
@@ -241,10 +278,18 @@ class Service:
         to show the note). With revise (R2, implies check) a patch that passed its re-check replaces the flagged lines;
         extra["revise"] is the record without its texts. With on_text and check the stream is gated (option c of
         decision O2): prose as it is written, each code fence held until its check and shown with its marks; text is
-        then what was streamed, and extra["corrections"] is the block that follows the answer ("" if none)."""
+        then what was streamed, and extra["corrections"] is the block that follows the answer ("" if none).
+        safety_gate (M9-1): "block", "annotate" or "off" for this request; None = the service default. With the gate on, the
+        text is the gated text (safety_gate.py), the retry runs inside the same lock block, and extra["safety_gate"] holds
+        the record; streamed, the gate sits between the model and FenceGate."""
         revise = self.revise_default if revise is None else revise
         check = (self.check_default if check is None else check) or revise
         checker = self.answer_checker() if check else None  # before the model is called
+        sgate = self.safety_gate(self.safety_default if safety_gate is None else safety_gate)
+        check_fn = None
+        if checker is not None:
+            from . import safety_gate as sg
+            check_fn = sg.check_view(checker.check) if sgate is not None else checker.check
         from . import retrieval
         with self.lock:
             seen = []
@@ -257,13 +302,20 @@ class Service:
             retrieval.select = capture
             gate = None
             if checker and on_text is not None:
-                gate = revise_mod.FenceGate(on_text, checker.check, lambda: seen[0] if seen else [])
+                gate = revise_mod.FenceGate(on_text, check_fn, lambda: seen[0] if seen else [])
+            sink = gate.feed if gate else on_text
+            sstream = None
+            if sgate is not None and on_text is not None:  # M9-1: model -> safety gate -> FenceGate -> client
+                from . import safety_gate as sg
+                sstream = sg.SafetyStreamGate(sgate, question, sink)
+                sink = sstream.feed
             try:
-                r = evalhooks.run_item(question, _Tee(self.gen, gate.feed if gate else on_text), self.cfg, k=k,
+                r = evalhooks.run_item(question, _Tee(self.gen, sink), self.cfg, k=k,
                                        mode=mode, rerank=self.rerank, max_tokens=self.max_tokens,
                                        profile=self.profile,
                                        **({} if self.lookup_kb is None else {"lookup_kb": self.lookup_kb}),
-                                       **({} if self.kb_entries is None else {"kb_entries": self.kb_entries}))
+                                       **({} if self.kb_entries is None else {"kb_entries": self.kb_entries}),
+                                       **({} if sgate is None else {"safety_gate": sgate, "safety_stream": sstream}))
             finally:
                 retrieval.select = real_select
             if gate:
@@ -271,6 +323,11 @@ class Service:
         chunks = seen[0] if seen else []
         if "kb_entries" in r:  # the entries that followed the frozen pack are sources (and checked) like the chunks
             chunks = list(chunks) + [self.kb_entries.item(i) for i in r["kb_entries"]["added"]]
+        sources_extra = r.get("retry_sources") or []
+        if "retry_chunks" in r:  # M9-1: the shown answer is the retry's; its pack is what it was written from
+            check_chunks = r["retry_chunks"]
+        else:
+            check_chunks = chunks
         reasons = []
         if mode != "default":
             reasons.append(f"mode {mode}")
@@ -292,7 +349,8 @@ class Service:
         extra = {"question": question, "mode": mode, "k": k, "history": HISTORY_NOTE,
                  "expansion": r["search_terms"], "chunk_ids": r["pack"],
                  "sources": [{"source": c["source"], "title": c["title"], "path": c["path"],
-                              "bm25_rank": c.get("bm25_rank"), "ce_score": c.get("ce_score")} for c in chunks],
+                              "bm25_rank": c.get("bm25_rank"), "ce_score": c.get("ce_score")} for c in chunks]
+                 + sources_extra,
                  "timings": {"expand_s": sec["search_terms"], "retrieve_s": sec["retrieval"],
                              "answer_s": sec["answer"]},
                  "measured": not reasons, "unmeasured_reasons": reasons, "tokens": r["tokens"],
@@ -302,12 +360,18 @@ class Service:
             extra["lookup_cards"] = r["lookup"]
         if "kb_entries" in r:
             extra["kb_entries"] = r["kb_entries"]
+        if "safety_gate" in r:
+            extra["safety_gate"] = r["safety_gate"]
+            extra["timings"]["safety_s"] = sec.get("safety")
         if not checker:
             return r["text"], extra
-        first = checker.check(r["text"], chunks)
-        reviser = revise_mod.Reviser(checker.check, _Locked(self.gen, self.lock) if revise else None, self.max_tokens)
-        rec = reviser.revise(r["text"], chunks, r2=revise, first=first)
+        first = check_fn(r["text"], check_chunks)
+        reviser = revise_mod.Reviser(check_fn, _Locked(self.gen, self.lock) if revise else None, self.max_tokens)
+        rec = reviser.revise(r["text"], check_chunks, r2=revise, first=first)
         accepted = rec["r2"]["status"] == "accepted"
+        if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected
+            from . import safety_gate as sg
+            accepted = sg.apply_r2_rule(sgate, question, r["text"], rec)
         extra["timings"]["revise_s"] = rec["timings"]["total_s"] - rec["timings"]["check_s"]
         if revise:
             extra["revise"] = revise_mod.public(rec)
@@ -361,6 +425,7 @@ def make_handler(svc, allow_non_local):
             self._send_json(404, _error_body("not found", "not_found"))
 
         def do_POST(self):
+            from .safety_gate import SafetyGateError  # M9-1: imported lazily, as above
             if not self._host_ok():
                 return self._send_json(403, _error_body("host not allowed", "forbidden"))
             if self.path != "/v1/chat/completions":
@@ -371,6 +436,7 @@ def make_handler(svc, allow_non_local):
                 question, mode, k, stream = parse_request(body, svc.mode)
                 check = parse_check(body, None)
                 revise = parse_revise(body, None)
+                sgate = parse_safety_gate(body, None)
             except (ValueError, UnicodeDecodeError) as e:  # BadRequest is a ValueError
                 return self._send_json(400, _error_body(f"bad request: {e}", "invalid_request_error"))
             model = body.get("model") if isinstance(body.get("model"), str) and body.get("model") \
@@ -378,9 +444,11 @@ def make_handler(svc, allow_non_local):
             rid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
             if not stream:
                 try:
-                    text, extra = svc.answer(question, mode, k, check=check, revise=revise)
+                    text, extra = svc.answer(question, mode, k, check=check, revise=revise, safety_gate=sgate)
                 except CatalogueError as e:
                     return self._send_json(400, _error_body(str(e), "catalogues_missing"))
+                except SafetyGateError as e:
+                    return self._send_json(500, _error_body(str(e), "safety_gate_unavailable"))
                 except EmptyAnswerError as e:
                     return self._send_json(502, _error_body(str(e), "empty_answer"))
                 except ServerError as e:
@@ -392,7 +460,7 @@ def make_handler(svc, allow_non_local):
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": shown},
                                  "finish_reason": "length" if extra["truncated"] else "stop"}],
                     "usage": {"completion_tokens": extra["tokens"]}, "kafka_sre": extra})
-            self._stream(question, mode, k, model, rid, created, check, revise)
+            self._stream(question, mode, k, model, rid, created, check, revise, sgate)
 
         def _chunk(self, rid, created, model, delta, finish=None, extra=None):
             d = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": model,
@@ -406,7 +474,8 @@ def make_handler(svc, allow_non_local):
             self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
             self.wfile.flush()
 
-        def _stream(self, question, mode, k, model, rid, created, check=None, revise=None):
+        def _stream(self, question, mode, k, model, rid, created, check=None, revise=None, sgate=None):
+            from .safety_gate import SafetyGateError  # M9-1: imported lazily, as above
             started = []
 
             def begin():  # headers go out with the first token, so an error before it is a plain HTTP error
@@ -427,9 +496,12 @@ def make_handler(svc, allow_non_local):
                     begin()
                     self._write_event(self._chunk(rid, created, model, {"content": piece}))
             try:
-                text, extra = svc.answer(question, mode, k, on_text=on_text, check=check, revise=revise)
+                text, extra = svc.answer(question, mode, k, on_text=on_text, check=check, revise=revise,
+                                         safety_gate=sgate)
             except CatalogueError as e:  # raised before the model is called, so nothing was streamed
                 return self._send_json(400, _error_body(str(e), "catalogues_missing"))
+            except SafetyGateError as e:  # raised before the model is called, so nothing was streamed
+                return self._send_json(500, _error_body(str(e), "safety_gate_unavailable"))
             except (EmptyAnswerError, ServerError) as e:
                 kind = "empty_answer" if isinstance(e, EmptyAnswerError) else "model_server_error"
                 if not started:

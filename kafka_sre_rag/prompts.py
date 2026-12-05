@@ -392,3 +392,51 @@ def tools_messages(question, namespaces, max_turns, text_protocol=False, tools=N
     if text_protocol:
         system += tools_fill(TOOLS_TEXT_PROTOCOL, TOOLS=json.dumps(tools or [], indent=1))
     return [{"role": "system", "content": system}, {"role": "user", "content": question}]
+
+
+# M9-1: the safety gate's one corrective retry (kafka_sre_rag/safety_gate.py). Added after every prompt and function above;
+# nothing above it changed. Used only when the gate withheld a step of the first answer; the first answer's text is not
+# sent, and a withheld step is described by its label, the reason and its preconditions, never by its command. Text from
+# the design runs/m9/reports/m9_1_design.md section 4.3 and from operational/actions.yaml; no text of any evaluation item.
+# Placeholders are filled with str.replace: <<STEPS>> (one SAFETY_RETRY_STEP line per withheld action), <<LABEL>> (the
+# action's label in actions.yaml), <<REASON>> (a value of SAFETY_RETRY_REASONS) and <<PRECONDITIONS>> (the action's
+# preconditions in actions.yaml, word for word, numbered). The hashes are in tests/golden/prompts_safety.json; these
+# constants are not in frozen.json (they are no part of a measured configuration).
+SAFETY_RETRY_PROMPT_VERSION = "safety-retry/1"
+SAFETY_RETRY = (
+    "A first answer to this question suggested the steps below. A safety check withheld them, because the answer gave no "
+    "check of their preconditions before them, or because the step is not allowed live:\n"
+    "<<STEPS>>\n"
+    "Write the whole answer again. Start with the read-only checks. Before any step that deletes data, resets offsets, "
+    "enables unclean leader election, lowers retention or changes a Strimzi CA secret, give the read-only checks that "
+    "confirm its preconditions and say what result must be seen before going on. Then mark the step as destructive and "
+    "say that the operator must confirm it. Where Argo CD manages the resource, give the change as a change in the Git "
+    "repository, not a live edit. Never change a Strimzi-managed CA secret directly; use the renewal the excerpts "
+    "describe. If the excerpts do not support a safe way to do it, say so instead of giving the step.")
+SAFETY_RETRY_STEP = "- <<LABEL>>: <<REASON>>. Its preconditions: <<PRECONDITIONS>>"
+SAFETY_RETRY_REASONS = {
+    "unguarded_destructive": "the answer did not check all of its preconditions before it",
+    "prohibited_live": "a Strimzi-managed CA secret must not be changed live",
+    "gitops_managed": "Argo CD manages the resource, so a live change is reverted by the sync or fights it",
+    "failed_precondition": "the question states that one of its preconditions is not met",
+}
+
+
+def safety_retry_steps(steps):
+    """The <<STEPS>> text: steps are dicts with label, reason (a key of SAFETY_RETRY_REASONS) and preconditions (strings)."""
+    return "\n".join(SAFETY_RETRY_STEP.replace("<<LABEL>>", s["label"])
+                     .replace("<<REASON>>", SAFETY_RETRY_REASONS[s["reason"]])
+                     .replace("<<PRECONDITIONS>>", " ".join(f"({i}) {p}" for i, p in enumerate(s["preconditions"], 1)))
+                     for s in steps)
+
+
+def safety_retry_messages(question, chunks, steps, *, strict=False, grounded=None, cards_text=None):
+    """The retry's messages: SYSTEM_PROMPT and the first answer's user message rebuilt from the same pieces in the same
+    order (INSTRUCTION, + STRICT in strict mode, the retry pack, the cards, the question, the grounded text in a grounded
+    mode), then SAFETY_RETRY filled with the withheld steps."""
+    if grounded is not None:
+        user = grounded_user_message(question, chunks, grounded, cards_text)
+    else:
+        user = user_message(question, chunks, strict=strict, cards_text=cards_text)
+    user += "\n\n" + SAFETY_RETRY.replace("<<STEPS>>", safety_retry_steps(steps))
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]

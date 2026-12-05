@@ -22,7 +22,7 @@ def _vendored_files() -> set[str]:
         if not p.is_file() or "__pycache__" in p.parts or p.suffix == ".pyc":
             continue
         rel = p.relative_to(VENDOR).as_posix()
-        if p.name in OWN:
+        if rel in OWN:  # the two root metadata files only, not same-named files in subfolders (PR #12 review)
             continue
         out.add(rel)
     return out

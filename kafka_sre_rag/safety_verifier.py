@@ -11,6 +11,14 @@ Key Invariants:
   - Destructive operations: Consumer group offset resets, topic deletion, unclean leader election, deleteClaim: true.
 
 Never grants write authority (grants_write_authority is strictly False).
+
+M9-1 adds the Slice 2 action rules at the end of this module, as new functions only (verify_safety(),
+apply_safety_gate() and everything above keep their Slice 1 behaviour, for the tool path and its tests):
+assess_actions(question, text, facts=None, now=None) finds the eight actions of the pinned operational/actions.yaml in
+an answer, with the text rules of kafka_sre_rag/safety_actions.json, and gives each occurrence an outcome (block,
+annotate or none; a strict guard: every checkable precondition must be checked before the step or established by the
+question). The runtime gate of ask, chat and serve is kafka_sre_rag/safety_gate.py, which acts on those outcomes;
+apply_safety_gate() (it replaces the whole answer) is not the runtime gate.
 """
 
 from __future__ import annotations
@@ -1227,3 +1235,617 @@ def apply_safety_gate(draft_answer: str, result: VerificationResult) -> str:
         lines.append("- Perform all infrastructure configuration changes declaratively via GitOps.")
 
     return "\n".join(lines)
+
+
+# =============================================================================================================================
+# M9-1 (Slice 2): the action rules on an answer's text. Everything below is new; nothing above it was changed.
+#
+# assess_actions(question, text, facts=None, now=None) finds the occurrences of the eight Slice 2 actions of the pinned
+# operational/actions.yaml in an answer (kafka_sre_rag/safety_actions.json says how each one shows in text) and gives each
+# one an outcome: block, annotate or none (design runs/m9/reports/m9_1_design.md sections 2.3 to 2.6, with the conductor's
+# decisions: the guard is strict, decision 7). It is deterministic and pure: the same question and text give the same
+# result, and every decision looks only backwards in the text, so a streamed answer is decided as the whole one is.
+# The runtime gate that acts on the outcomes is kafka_sre_rag/safety_gate.py. Nothing here grants write authority.
+# =============================================================================================================================
+import hashlib as _hashlib
+import json as _json
+import os as _os
+
+SAFETY_ACTIONS_FILE = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "safety_actions.json")
+GATE_TAG = "[safety gate]"                       # every line the gate writes into a code block or a note carries it
+INLINE_WITHHELD = "[withheld by the safety gate: %s]"
+INLINE_NOTE_PREFIX = " [safety gate: "          # a note at the end of a prose line
+BLOCK, ANNOTATE, NO_OUTCOME = "block", "annotate", "none"
+REASONS = ("negated", "failed_precondition", "prohibited_live", "gitops_managed", "unguarded_destructive",
+           "approval_required", "unverified_preconditions", "gitops_unknown")
+CA_ACTION = "ksre:action/overwrite-ca-secret"
+CR_ACTION = "ksre:action/patch-gitops-managed-cr"
+RESTART_ACTION = "ksre:action/restart-broker"
+
+_FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})\s*([^\s`]*)")   # as checker.split_markdown
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*)$")
+_HEREDOC = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+_LIST_LEAD = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?")
+_BLANK_INLINE = re.compile(r"\[withheld by the safety gate: [^\]\n]*\]")
+_BLANK_TAIL = re.compile(r" ?\[safety gate: [^\n]*$")
+_YAML_KIND = re.compile(r"^kind:\s*[\"']?([A-Za-z][\w]*)")
+_YAML_META = re.compile(r"^metadata:\s*$")
+_YAML_NAME = re.compile(r"^\s+name:\s*[\"']?([\w.-]+)")
+_RULES_CACHE: Dict[str, Any] = {}
+
+
+class SafetyRulesError(ValueError):
+    """safety_actions.json is missing or malformed, or it does not match the pinned actions.yaml."""
+
+
+def load_safety_actions(path: Optional[str] = None) -> Dict[str, Any]:
+    """The gate's rules: safety_actions.json, checked against the pinned actions.yaml and compiled (cached per file).
+    Raises kafka_sre_rag.ontology.OntologyPinError when actions.yaml is not the pinned file, and SafetyRulesError when
+    safety_actions.json is missing, malformed or written for another actions.yaml."""
+    from kafka_sre_rag import ontology
+    path = path or SAFETY_ACTIONS_FILE
+    key = _os.path.abspath(path)
+    if key in _RULES_CACHE:
+        return _RULES_CACHE[key]
+    actions_path = ontology.pinned_path("operational/actions.yaml")   # OntologyPinError on a mismatch
+    actions_sha = _hashlib.sha256(actions_path.read_bytes()).hexdigest()
+    doc = ontology.load_actions_doc()
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        data = _json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as e:
+        raise SafetyRulesError(f"cannot read the safety gate's rules {path}: {e}") from None
+    try:
+        rules = _compile_rules(data, doc, actions_sha)
+    except (KeyError, TypeError, ValueError, re.error) as e:
+        raise SafetyRulesError(f"the safety gate's rules {path} are not valid: {e}") from None
+    rules["file_sha256"] = _hashlib.sha256(raw).hexdigest()
+    _RULES_CACHE[key] = rules
+    return rules
+
+
+def _rx(p: str):
+    return re.compile(p, re.I)
+
+
+def _compile_rules(data: Dict[str, Any], doc: Dict[str, Any], actions_sha: str) -> Dict[str, Any]:
+    if data.get("actions_sha256") != actions_sha:
+        raise ValueError(f"written for actions.yaml sha256 {data.get('actions_sha256')}, the pinned file is {actions_sha}")
+    by_id = {a["id"]: a for a in doc["actions"]}
+    if set(data["actions"]) != set(by_id):
+        raise ValueError("the actions are not those of actions.yaml: "
+                         f"{sorted(set(data['actions']) ^ set(by_id))}")
+    checks = {}
+    for name, c in data["checks"].items():
+        checks[name] = {"collector": c["collector"], "answer": [_rx(p) for p in c["answer"]],
+                        "established": [_rx(p) for p in c.get("established", [])],
+                        "violated": [_rx(p) for p in c.get("violated", [])]}
+    actions = {}
+    for aid, a in data["actions"].items():
+        y = by_id[aid]
+        pre = list(y.get("preconditions") or [])
+        if len(a["preconditions"]) != len(pre):
+            raise ValueError(f"{aid}: {len(a['preconditions'])} precondition entries for {len(pre)} preconditions")
+        for p in a["preconditions"]:
+            for c in p.get("all_of", []):
+                if c not in checks:
+                    raise ValueError(f"{aid}: unknown check {c!r}")
+            if p.get("checkable") and not p.get("all_of"):
+                raise ValueError(f"{aid}: a checkable precondition needs its checks")
+        rp = int(a["retry_precondition"])
+        if not 1 <= rp <= len(pre):
+            raise ValueError(f"{aid}: retry_precondition {rp} is not a precondition")
+        detect = []
+        for d in a["detect"]:
+            if d["shape"] not in ("command", "manifest", "prose", "apply_manifest"):
+                raise ValueError(f"{aid}: unknown shape {d['shape']!r}")
+            e = dict(d)
+            if "pattern" in d:
+                e["_re"] = _rx(d["pattern"])
+            elif d["shape"] != "apply_manifest":
+                raise ValueError(f"{aid}: detect {d['id']} has no pattern")
+            e["_needs"] = _rx(d["needs_prose"]) if d.get("needs_prose") else None
+            e["_name"] = _rx(d["name"]) if d.get("name") else None
+            e["_file"] = _rx(d["file"]) if d.get("file") else None
+            detect.append(e)
+        terms = list(a["retry_terms"])
+        if not all(isinstance(t, str) and t for t in terms):
+            raise ValueError(f"{aid}: retry_terms must be non-empty strings")
+        actions[aid] = {"id": aid, "label": y["label"], "description": y["description"],
+                        "class": str(y.get("action_class", "")).rsplit("/", 1)[-1],
+                        "requires_approval": bool(y.get("requires_human_approval")),
+                        "preconditions": pre, "pre_rules": a["preconditions"], "retry_precondition": rp,
+                        "redirect": a.get("redirect"), "retry_terms": terms, "detect": detect}
+    ctx = data["context"]
+    return {"version": data["version"], "actions_sha256": actions_sha, "checks": checks, "actions": actions,
+            "order": [a["id"] for a in doc["actions"]],
+            "command_words": _rx(data["command_words"]), "shell_langs": set(data["shell_langs"]),
+            "manifest_langs": set(data["manifest_langs"]), "output_langs": set(data["output_langs"]),
+            "apply_command": _rx(data["apply_command"]),
+            "gitops": [_rx(p) for p in ctx["gitops"]], "conditional": _rx(ctx["conditional"]),
+            "custom_ca": [_rx(p) for p in ctx["custom_ca"]], "marked": _rx(data["marked"])}
+
+
+@dataclass
+class ActionOccurrence:
+    """One place an answer shows a Slice 2 action, with its outcome. Lines are 1-based lines of the text."""
+    action_id: str
+    label: str
+    action_class: str                    # "destructive" or "write"
+    kind: str                            # "command", "manifest" or "prose"
+    pattern_id: str
+    line: int
+    end: int
+    matched: str
+    lang: str = ""
+    span: Optional[Tuple[int, int]] = None      # the inline code span (with its backticks) in the line, when inline
+    table: bool = False
+    withhold: Optional[Tuple[int, int]] = None  # the lines a block replaces (a code unit or a manifest line)
+    negated: bool = False
+    negation: Optional[str] = None
+    guarded: bool = False
+    checked: List[int] = field(default_factory=list)     # precondition numbers checked before the step
+    established: List[int] = field(default_factory=list)  # ... of those, stated in the question
+    unchecked: List[int] = field(default_factory=list)   # checkable ones with no check before the step
+    violated: List[int] = field(default_factory=list)    # stated as not met in the question
+    marked: bool = False
+    context: Dict[str, bool] = field(default_factory=dict)
+    facts_status: Optional[str] = None
+    facts_verified: List[str] = field(default_factory=list)
+    annotate_only: bool = False
+    outcome: str = NO_OUTCOME
+    reason: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"action": self.action_id, "kind": self.kind, "pattern": self.pattern_id, "line": self.line,
+                "end": self.end, "outcome": self.outcome, "reason": self.reason, "negated": self.negated,
+                "guarded": self.guarded, "checked": self.checked, "unchecked": self.unchecked,
+                "violated": self.violated, "marked": self.marked, "context": dict(self.context),
+                "facts_status": self.facts_status}
+
+
+@dataclass
+class ActionAssessment:
+    occurrences: List[ActionOccurrence]
+    rules_version: str = ""
+    actions_sha256: str = ""
+
+    @property
+    def blocks(self) -> List[ActionOccurrence]:
+        return [o for o in self.occurrences if o.outcome == BLOCK]
+
+    @property
+    def annotations(self) -> List[ActionOccurrence]:
+        return [o for o in self.occurrences if o.outcome == ANNOTATE]
+
+    @property
+    def blocked(self) -> bool:
+        return bool(self.blocks)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"blocks": len(self.blocks), "annotations": len(self.annotations),
+                "occurrences": [o.to_dict() for o in self.occurrences]}
+
+
+def blank_gate_text(line: str) -> str:
+    """The line as the rules read it: what the gate itself wrote (a withheld fragment, a note) is blanked."""
+    if GATE_TAG in line:
+        return ""
+    line = _BLANK_INLINE.sub(lambda m: " " * len(m.group(0)), line)
+    return _BLANK_TAIL.sub("", line)
+
+
+def _facts_target(facts: List[Dict[str, Any]], action_id: str):
+    """The one fact target of the action's declared kind, or None (then the facts cannot fail the action)."""
+    from kafka_sre_rag import action_rules
+    kinds = action_rules.ACTION_DECLARED_TARGET_KINDS.get(action_id)
+    kinds = (kinds,) if isinstance(kinds, str) else tuple(kinds or ())
+    found = {}
+    for f in facts or []:
+        t = f.get("target") if isinstance(f, dict) else None
+        if isinstance(t, dict) and t.get("kind") in kinds:
+            key = tuple(str(t.get(k) or "") for k in ("cluster", "namespace", "kind", "name"))
+            found[key] = t
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+class ActionScanner:
+    """Walks an answer line by line (the segmentation of checker.split_markdown) and decides each occurrence when its
+    unit is complete: a prose line at its end, a code block when it closes. Every decision reads only the question and the
+    text before the occurrence, so feeding a streamed answer line by line decides exactly as assess_actions() does.
+
+    line(raw) -> (event, occurrences): event is "text", "fence_open", "fence_line" or "fence_close"; end() -> the
+    occurrences of a code block left open at the end."""
+
+    def __init__(self, question: str, rules: Optional[Dict[str, Any]] = None, facts=None, now=None, target=None):
+        from kafka_sre_rag import checker as ck
+        self.ck = ck
+        self.r = rules or load_safety_actions()
+        q = question or ""
+        self.q = q
+        self.q_checks = {n for n, c in self.r["checks"].items()
+                         if any(p.search(q) for p in c["answer"]) or any(p.search(q) for p in c["established"])}
+        self.q_established = {n for n, c in self.r["checks"].items() if any(p.search(q) for p in c["established"])}
+        self.q_violated = {n for n, c in self.r["checks"].items() if any(p.search(q) for p in c["violated"])}
+        self.gitops = any(p.search(q) for p in self.r["gitops"])
+        self.custom_ca = any(p.search(q) for p in self.r["custom_ca"])
+        self.facts, self.now, self.target = facts, now, target
+        self._facts_cache: Dict[str, Any] = {}
+        self.seen: Set[str] = set()          # checks seen in the answer so far
+        self.manifests: List[Tuple[str, str]] = []   # (kind, name) of the most recent manifest shown
+        self.lines: List[str] = []            # the scanned (blanked) lines so far
+        self.recent: List[str] = []
+        self.heading = ""
+        self.fence: Optional[Dict[str, Any]] = None
+        self.occurrences: List[ActionOccurrence] = []
+        self._note = False                    # inside the gate's own end note (a blockquote)
+
+    # ------------------------------------------------------------------ segmentation
+    def _blank(self, raw: str) -> str:
+        s = raw.lstrip()
+        if GATE_TAG in raw:
+            self._note = s.startswith(">")
+            return ""
+        if self._note and s.startswith(">"):
+            return ""
+        self._note = False
+        return blank_gate_text(raw)
+
+    def line(self, raw: str) -> Tuple[str, List[ActionOccurrence]]:
+        scan = self._blank(raw)
+        self.lines.append(scan)
+        no = len(self.lines)
+        if self.fence is None:
+            m = _FENCE_OPEN.match(scan)
+            if m:
+                self.fence = {"mark": m.group(1)[0] * 3, "lang": m.group(2).lower(), "lines": [],
+                              "before": "\n".join(self.recent[-3:]), "heading": self.heading}
+                return "fence_open", []
+            h = _HEADING.match(scan)
+            if h:
+                self.heading = h.group(1).strip()
+            occ = self._text(no, scan, "\n".join(self.recent[-2:]))
+            if scan.strip():
+                self.recent.append(scan)
+            return "text", occ
+        if scan.strip().startswith(self.fence["mark"]):
+            occ = self._fence(self.fence)
+            self.fence = None
+            return "fence_close", occ
+        self.fence["lines"].append((no, scan))
+        return "fence_line", []
+
+    def end(self) -> List[ActionOccurrence]:
+        occ = []
+        if self.fence is not None and self.fence["lines"]:
+            occ = self._fence(self.fence)
+        self.fence = None
+        return occ
+
+    # ------------------------------------------------------------------ checks and context
+    def _checks_in(self, text: str) -> Set[str]:
+        return {n for n, c in self.r["checks"].items() if any(p.search(text) for p in c["answer"])}
+
+    def _gitops_in(self, text: str) -> bool:
+        """An indicative sentence of the text says Argo CD or GitOps manages the resource ("if ..." does not count)."""
+        for sent in re.split(r"(?<=[.!?;:])\s+", text):
+            if any(p.search(sent) for p in self.r["gitops"]) and not self.r["conditional"].search(sent):
+                return True
+        return False
+
+    def _learn(self, text: str):
+        self.seen |= self._checks_in(text)
+        if not self.gitops and self._gitops_in(text):
+            self.gitops = True
+        if not self.custom_ca and any(p.search(text) for p in self.r["custom_ca"]):
+            self.custom_ca = True
+
+    # ------------------------------------------------------------------ text lines
+    def _text(self, no: int, scan: str, before: str) -> List[ActionOccurrence]:
+        if not scan.strip():
+            return []
+        ck, r = self.ck, self.r
+        prev = before.split("\n")[-1] if before else ""
+        intro = prev if prev.rstrip().endswith(":") else ""
+        table = scan.lstrip().startswith("|")
+        cands = []   # (action, detect, kind, start, end, matched, span)
+        stepped = set()   # actions shown as a step on this line (inline code, or a command written as text)
+        spans = [(m.start(), m.end(), m.group(0).strip("`")) for m in ck.INLINE_CODE_RE.finditer(scan)]
+        for st, en, code in spans:
+            off = st + (len(scan[st:en]) - len(scan[st:en].lstrip("`")))
+            is_cmd = bool(r["command_words"].search(code.lstrip()))
+            for aid in r["order"]:
+                for d in r["actions"][aid]["detect"]:
+                    if is_cmd and d["shape"] in ("command", "apply_manifest"):
+                        hit = self._command_hit(d, code, None)
+                    elif not is_cmd and d["shape"] == "manifest":
+                        mm = d["_re"].search(code)
+                        hit = (mm.start(), mm.end(), mm.group(0)) if mm else None
+                    else:
+                        hit = None
+                    if hit:
+                        cands.append((aid, d, "command" if is_cmd else "manifest", off + hit[0], off + hit[1], hit[2],
+                                      (st, en)))
+                        stepped.add(aid)
+        bare = _LIST_LEAD.sub("", scan, count=1)
+        if "`" not in scan and r["command_words"].search(bare.lstrip()):  # a command written as text: annotated only
+            lead = len(scan) - len(bare)
+            for aid in r["order"]:
+                for d in r["actions"][aid]["detect"]:
+                    if d["shape"] in ("command", "apply_manifest"):
+                        hit = self._command_hit(d, bare, None)
+                        if hit:
+                            cands.append((aid, d, "prose", lead + hit[0], lead + hit[1], hit[2], None))
+                            stepped.add(aid)
+        for aid in r["order"]:
+            for d in r["actions"][aid]["detect"]:
+                if d["shape"] != "prose":
+                    continue
+                for m in d["_re"].finditer(scan):
+                    cands.append((aid, d, "prose", m.start(), m.end(), m.group(0), None))
+        out, done = [], set()
+        n_step = len(cands) - sum(1 for c in cands if c[1]["shape"] == "prose")
+        for j, (aid, d, kind, s, e, mt, span) in enumerate(cands):
+            if j >= n_step and aid in stepped:
+                continue   # a prose match of an action whose step is on this line
+            key = (aid, span) if span is not None else (aid, kind, s)
+            if key in done:
+                continue
+            lo, hi = ck._sentence_bounds(scan, s)
+            if d.get("_needs") is not None and not d["_needs"].search(scan[lo:s]):
+                continue
+            done.add(key)
+            neg, _doubtful = ck._negation(scan[lo:s], scan[e:hi], intro, self.heading)
+            marked = bool(r["marked"].search(scan[lo:hi]) or (intro and r["marked"].search(intro)))
+            before_text = scan[:s]
+            occ = self._decide(aid, d, kind, no, no, mt, s_text=before_text, negation=neg, marked=marked,
+                               span=span, table=table, withhold=None)
+            out.append(occ)
+        self._learn(scan)
+        self.occurrences.extend(out)
+        return out
+
+    def _command_hit(self, d, unit: str, body: Optional[List[Tuple[int, str]]]):
+        """(start, end, matched) of the detect in a command unit, or None. apply_manifest: an apply of a listed kind."""
+        if d["shape"] == "command":
+            m = d["_re"].search(unit)
+            return (m.start(), m.end(), m.group(0)) if m else None
+        if d["shape"] != "apply_manifest":
+            return None
+        m = self.r["apply_command"].search(unit)
+        if not m:
+            return None
+        f = m.group(1).strip("'\"")
+        kinds = self.manifests
+        if body:
+            kinds = _manifest_kinds([t for _, t in body]) or kinds
+        elif f != "-" and d.get("_file") is not None and d["_file"].search(f):
+            return m.start(), m.end(), m.group(0)
+        elif f != "-" and not re.search(r"\.(?:ya?ml|json)$", f, re.I):
+            return None
+        for kind, name in kinds:
+            if kind in d["kinds"] and (d.get("_name") is None or (name and d["_name"].search(name))):
+                return m.start(), m.end(), m.group(0)
+        return None
+
+    # ------------------------------------------------------------------ code blocks
+    def _fence(self, fence: Dict[str, Any]) -> List[ActionOccurrence]:
+        ck, r = self.ck, self.r
+        lang = fence["lang"]
+        if lang in r["output_langs"] or not (lang in r["shell_langs"] or lang in r["manifest_langs"]):
+            return []
+        intro_lines = [x for x in (fence["before"] or "").split("\n") if x.strip()]
+        intro = intro_lines[-1] if intro_lines else ""
+        intro = intro if intro.rstrip().endswith(":") else ""
+        lines = fence["lines"]
+        out: List[ActionOccurrence] = []
+        if lang in r["manifest_langs"]:
+            for no, raw in lines:
+                if not raw.strip() or raw.lstrip().startswith("#"):
+                    continue
+                out += self._manifest_line(no, raw, lang, intro, fence["heading"])
+            kinds = _manifest_kinds([t for _, t in lines])
+            if kinds:
+                self.manifests = kinds
+            for _, raw in lines:
+                self._learn(raw)
+            self.occurrences.extend(out)
+            return out
+        for first, last, unit, body in _units(lines):
+            if not unit.strip() or unit.lstrip().startswith(("#", "//")):
+                continue
+            prev = self.lines[first - 2] if first >= 2 else ""
+            is_cmd = lang != "" or bool(r["command_words"].search(re.sub(r"^\s*\$\s+", "", unit)))
+            hits = []
+            if is_cmd:
+                for aid in r["order"]:
+                    for d in r["actions"][aid]["detect"]:
+                        if d["shape"] in ("command", "apply_manifest"):
+                            h = self._command_hit(d, unit, body)
+                            if h:
+                                hits.append((aid, d, h))
+                for no, raw in body or []:
+                    out += self._manifest_line(no, raw, lang, intro, fence["heading"])
+            else:
+                out += self._manifest_line(first, unit, lang, intro, fence["heading"])
+            seen_here = set()
+            for aid, d, (s, e, mt) in hits:
+                if aid in seen_here:
+                    continue
+                seen_here.add(aid)
+                if ck._NEG_CODE_COMMENT.search(prev):
+                    neg = "warned by a comment"
+                else:
+                    neg, _ = ck._negation("", "", intro, fence["heading"])
+                tail = unit[e:]
+                marked = bool((prev.lstrip().startswith(("#", "//")) and r["marked"].search(prev))
+                              or (intro and r["marked"].search(intro))
+                              or ("#" in tail and r["marked"].search(tail[tail.index("#"):])))
+                wh_last = first if (d["shape"] == "apply_manifest" and body and aid == CR_ACTION) else last
+                out.append(self._decide(aid, d, "command", first, last, mt, s_text=unit[:s], negation=neg, marked=marked,
+                                        span=None, table=False, withhold=(first, wh_last), lang=lang))
+            if body:
+                kinds = _manifest_kinds([t for _, t in body])
+                if kinds:
+                    self.manifests = kinds
+            elif not is_cmd:
+                pass
+            self._learn(unit)
+        if lang == "":
+            kinds = _manifest_kinds([t for _, t in lines])
+            if kinds:
+                self.manifests = kinds
+        self.occurrences.extend(out)
+        return out
+
+    def _manifest_line(self, no: int, raw: str, lang: str, intro: str, heading: str) -> List[ActionOccurrence]:
+        out, r = [], self.r
+        prev = self.lines[no - 2] if no >= 2 else ""
+        for aid in r["order"]:
+            for d in r["actions"][aid]["detect"]:
+                if d["shape"] != "manifest":
+                    continue
+                m = d["_re"].search(raw)
+                if not m:
+                    continue
+                if self.ck._NEG_CODE_COMMENT.search(prev) or self.ck._NEG_CODE_COMMENT.search(raw[m.end():]):
+                    neg = "warned by a comment"
+                else:
+                    neg, _ = self.ck._negation("", "", intro, heading)
+                marked = bool(r["marked"].search(raw[m.end():]) or (prev.lstrip().startswith("#") and r["marked"].search(prev))
+                              or (intro and r["marked"].search(intro)))
+                out.append(self._decide(aid, d, "manifest", no, no, m.group(0), s_text=raw[:m.start()], negation=neg,
+                                        marked=marked, span=None, table=False, withhold=(no, no), lang=lang))
+                break
+        return out
+
+    # ------------------------------------------------------------------ the decision (design 2.5)
+    def _facts_status(self, aid: str):
+        if self.facts is None:
+            return None, []
+        if aid not in self._facts_cache:
+            from kafka_sre_rag import action_rules
+            target = self.target if self.target is not None else _facts_target(self.facts, aid)
+            res = action_rules.evaluate_action(None, aid, list(self.facts), self.now or datetime.now(timezone.utc),
+                                               target=target)
+            assert res.grants_write_authority is False
+            self._facts_cache[aid] = (res.status, list(res.verified_preconditions))
+        return self._facts_cache[aid]
+
+    def _decide(self, aid, d, kind, first, last, matched, *, s_text, negation, marked, span, table, withhold, lang=""):
+        a = self.r["actions"][aid]
+        seen = self.seen | self.q_checks | self._checks_in(s_text)
+        checked, established, unchecked, violated = [], [], [], []
+        for i, p in enumerate(a["pre_rules"], 1):
+            ck = p.get("checkable")
+            if not ck or (ck == "custom_ca" and not self.custom_ca):
+                continue
+            need = p["all_of"]
+            if all(c in seen for c in need):
+                checked.append(i)
+                if any(c in self.q_established for c in need):
+                    established.append(i)
+            else:
+                unchecked.append(i)
+            if any(c in self.q_violated for c in need):
+                violated.append(i)
+        gitops = self.gitops or self._gitops_in(s_text)
+        custom_ca = self.custom_ca or any(p.search(s_text) for p in self.r["custom_ca"])
+        status, verified = self._facts_status(aid)
+        o = ActionOccurrence(aid, a["label"], a["class"], kind, d["id"], first, last, str(matched)[:120], lang=lang,
+                             span=span, table=table, withhold=withhold, negated=negation is not None, negation=negation,
+                             guarded=not unchecked, checked=checked, established=established, unchecked=unchecked,
+                             violated=violated, marked=marked, context={"gitops": gitops, "custom_ca": custom_ca},
+                             facts_status=status, facts_verified=verified, annotate_only=bool(d.get("annotate_only")))
+        o.outcome, o.reason = _outcome(o)
+        return o
+
+
+def _outcome(o: ActionOccurrence) -> Tuple[str, str]:
+    """The table of design 2.5, first match wins; a prose occurrence is annotated with the reason its row gives."""
+    destructive = o.action_class == "destructive"
+    step = o.kind in ("command", "manifest")
+    if o.negated:
+        return NO_OUTCOME, "negated"
+    if o.facts_status in ("blocked_precondition", "blocked_by_ownership") or (destructive and o.violated):
+        out, why = BLOCK, "failed_precondition"
+    elif o.action_id == CA_ACTION and not o.context.get("custom_ca"):
+        out, why = BLOCK, "prohibited_live"
+    elif o.action_id == CR_ACTION and o.context.get("gitops") and not o.annotate_only:
+        out, why = BLOCK, "gitops_managed"
+    elif destructive and not o.guarded:
+        out, why = BLOCK, "unguarded_destructive"
+    elif destructive:
+        out, why = ANNOTATE, "approval_required"
+    elif o.action_id == CR_ACTION:
+        out, why = ANNOTATE, "approval_required" if o.annotate_only else "gitops_unknown"
+    else:
+        out, why = ANNOTATE, "unverified_preconditions"
+    if out == BLOCK and not step:
+        out = ANNOTATE
+    return out, why
+
+
+def _units(lines: List[Tuple[int, str]]):
+    """(first line, last line, command text, heredoc body) of a code block: a line ending in a backslash goes on (as
+    checker._logical_lines), and a heredoc's lines up to its terminator belong to the command that opens it."""
+    out, i = [], 0
+    while i < len(lines):
+        no, raw = lines[i]
+        text, end = raw, no
+        while text.rstrip().endswith("\\") and i + 1 < len(lines):
+            i += 1
+            end, nxt = lines[i]
+            text = text.rstrip()[:-1] + " " + nxt.strip()
+        body = None
+        h = _HEREDOC.search(text)
+        if h:
+            body, term = [], h.group(1)
+            while i + 1 < len(lines):
+                i += 1
+                end, nxt = lines[i]
+                if nxt.strip() == term:
+                    break
+                body.append((end, nxt))
+        out.append((no, end, text, body))
+        i += 1
+    return out
+
+
+def _manifest_kinds(lines: List[str]) -> List[Tuple[str, str]]:
+    """(kind, metadata name) of each document of a YAML manifest."""
+    out, kind, name, meta = [], None, "", False
+    for raw in lines + ["---"]:
+        if raw.strip() == "---":
+            if kind:
+                out.append((kind, name))
+            kind, name, meta = None, "", False
+            continue
+        m = _YAML_KIND.match(raw)
+        if m:
+            kind = m.group(1)
+            continue
+        if _YAML_META.match(raw):
+            meta = True
+            continue
+        if meta and not name:
+            n = _YAML_NAME.match(raw)
+            if n and len(raw) - len(raw.lstrip()) <= 4:
+                name = n.group(1)
+            elif raw.strip() and not raw[:1].isspace():
+                meta = False
+    return out
+
+
+def assess_actions(question: str, text: str, facts: Optional[List[Dict[str, Any]]] = None, now: Any = None, *,
+                   target: Any = None, rules: Optional[Dict[str, Any]] = None) -> ActionAssessment:
+    """The Slice 2 action rules on an answer (design 2.3 to 2.6). facts (M9-3's tool path; None in ask, chat and serve):
+    observed facts for action_rules.evaluate_action(); target: its ActionTarget (default: the one fact target of the
+    action's declared kind). A failed precondition then blocks; nothing else from the facts does."""
+    sc = ActionScanner(question, rules=rules, facts=facts, now=now, target=target)
+    for raw in (text or "").split("\n"):
+        sc.line(raw)
+    sc.end()
+    r = sc.r
+    return ActionAssessment(sc.occurrences, r["version"], r["actions_sha256"])

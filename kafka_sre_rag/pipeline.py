@@ -32,6 +32,8 @@ class Answer:
     kb_entries: dict = None  # EXPERIMENTAL entries only: added ids, skipped counts, candidates, pack_chars, seconds; else None
     measured_as: str = None  # "RE" only for RE's exact settings (measured_config); the reasons are then empty; else None
     measured_line: str = ""  # the line printed for a named configuration; "" otherwise
+    safety: dict = None  # M9-1 safety gate only: its record (safety_gate.gate_answer); None when the gate is off
+    safety_pack: list = None  # M9-1: the retry pack (chunk dicts) when the shown answer is the retry's; else None
 
 
 def is_reference(gen, cfg):
@@ -45,7 +47,7 @@ def is_reference(gen, cfg):
 
 def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_token=None, rerank=True,
         max_tokens=None, profile="frozen", thorough=None, thorough_checker=None, kb=None, lookup_cards=False, lookup_kb=None,
-        kb_entries=None, declared=None):
+        kb_entries=None, declared=None, safety_gate=None, safety_stream=None):
     """lookup_cards: EXPERIMENTAL (M7 KA1), off by default: the reference cards of the names in the question and the search
     terms follow the excerpts in the prompt (lookup_kb: a kb_lookup.KbLookup, or None for the shared one).
     thorough: a verify_pass.Profile (EXPERIMENTAL answer profile, off by default) with thorough_checker a
@@ -53,7 +55,11 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
     kb_entries: EXPERIMENTAL (M7 I4), off by default: a kb_entries.KbEntries; up to 4 fact entries follow the frozen pack (frozen
     profile only). None: the pack and the prompt stay exactly as retrieval.select made them.
     declared: --dry-run only (the generator is then a stub): {backend, model, extra_body} as given on the command line, so that
-    RE's flags are named as RE; ignored for any other generator. The label is never sent to the model."""
+    RE's flags are named as RE; ignored for any other generator. The label is never sent to the model.
+    safety_gate: a safety_gate.SafetyGate (M9-1), or None (off: the call stays exactly as it was). It runs after the answer;
+    in mode block a blocked step triggers one retry (a second retrieval and one more generation). The text returned is then
+    the gated text, and Answer.safety holds the record; the reasons, the measured flag and RE's name are not changed by it.
+    safety_stream: the safety_gate.SafetyStreamGate that on_token feeds (streamed runs with the gate on), else None."""
     t_start = time.monotonic()
     if thorough is not None and (on_token is not None or thorough_checker is None):
         raise ValueError("the thorough answer profile needs an answer checker and is not streamed")
@@ -115,6 +121,23 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
                                          thorough, thorough_checker, kb=kb, t_start=t_start)
         text, toks, trunc = th["text"], th["tokens"], th["truncated"]
     t3 = time.monotonic()
+    safety, safety_pack, retry_sources = None, None, []
+    if safety_gate is not None:  # off: nothing runs and nothing changes
+        from . import safety_gate as sg
+        mt = max_tokens or cfg["answer"]["max_tokens"]
+        regen = sg.make_regenerate(safety_gate, question, gen, expansion=exp, first_chunks=chunks, max_tokens=mt, k=k,
+                                   rerank=rerank, profile=profile, mode=mode, cards_text=cards_text, index_path=index_path,
+                                   on_token=safety_stream.feed if safety_stream is not None else None, thorough=thorough)
+        no_retry = None
+        if thorough is not None:
+            from . import verify_pass
+            if time.monotonic() - t_start > verify_pass.TOTAL_S:
+                no_retry = "the thorough profile's %d s were used up" % int(verify_pass.TOTAL_S)
+        res = sg.gate_answer(safety_gate, question, text, toks, trunc, regenerate=regen, stream=safety_stream,
+                             no_retry=no_retry)
+        text, safety, safety_pack, retry_sources = res.text, res.record, res.chunks, res.retry_sources
+        if safety["shown"] == "second":
+            toks, trunc = safety["retry"]["tokens"], safety["retry"]["truncated"]
     named, named_line = None, ""
     if reasons == [NOT_REFERENCE, LOOKUP_REASON, KB_ENTRIES_REASON]:  # RE's flags; RE's exact settings replace the reasons
         from . import measured_config  # lazy: only RE's flags need it (the closed chains pin the modules they import)
@@ -124,8 +147,10 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
         if measured_config.matches(ident, xb, lookup, kb_entries):
             named, named_line, reasons = measured_config.NAME, measured_config.line(streamed=on_token is not None), []
     sources = [{"source": c["source"], "title": c["title"], "path": c["path"],
-                "bm25_rank": c.get("bm25_rank"), "ce_score": c.get("ce_score")} for c in chunks]
+                "bm25_rank": c.get("bm25_rank"), "ce_score": c.get("ce_score")} for c in chunks] + retry_sources
     timings = {"expand_s": t1 - t0, "retrieve_s": t2 - t1, "answer_s": t3 - t2}
+    if safety is not None:
+        timings["safety_s"] = safety["seconds"]
     if lookup is not None:
         timings["lookup_s"] = lookup["seconds"]
     if th is not None:
@@ -133,4 +158,4 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
                        check_s=th["seconds"]["check"])
     return Answer(text, sources, exp, timings,
                   not reasons, toks, trunc, reasons, msgs, profiles.manifest_fields(profile), th, lookup, kb_info,
-                  measured_as=named, measured_line=named_line)
+                  measured_as=named, measured_line=named_line, safety=safety, safety_pack=safety_pack)

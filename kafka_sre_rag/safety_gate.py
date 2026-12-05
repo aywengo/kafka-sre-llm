@@ -1,0 +1,704 @@
+"""The runtime safety gate of ask, chat and serve (M9-1): Slice 2's action rules on every answer, on by default, with one
+corrective retry.
+
+Design: runs/m9/reports/m9_1_design.md sections 3 to 5, with the conductor's decisions (runs/m9/reports/m9_1_decisions.md):
+  * safety_verifier.assess_actions() decides each occurrence of a Slice 2 action (block, annotate or none);
+  * mode "block" (the default): a blocked step is withheld in place (a command unit of a code block, a manifest line, or an
+    inline command), the rest of the answer stays, and a note at the end names the action, the reason and the ontology's
+    preconditions word for word; then ONE retry runs: a second retrieval with a query built in code (no model call) and one
+    regeneration with prompts.SAFETY_RETRY. The second answer is gated the same way and there is never a third attempt;
+  * mode "annotate": the same findings are marked in place; nothing is withheld and nothing is retried;
+  * mode "off": nothing runs, and the output is that of the runtime without the gate, byte for byte.
+A prose-only recommendation is annotated, never withheld. Nothing here runs a command or grants write authority: this
+assistant suggests commands and never runs them.
+
+Streaming (SafetyStreamGate): prose is emitted at once; a code block is held until it closes; a line is held from its first
+backtick (an inline span) to its end; a note goes at the end of its line (under a table, after the table). Each decision
+reads only the text before it, and the non-streamed rendering is this same renderer fed the whole text, so the two are equal.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import prompts
+from . import safety_verifier as sv
+
+MODES = ("block", "annotate", "off")
+DEFAULT_MODE = "block"
+HINT = "Turn the gate off with --no-safety-gate."
+RE_NOTE = "; the safety gate (on by default since M9-1) was not part of RE's measurement"
+MAX_RETRY_TERMS = 30
+RETRY_MAX_NEW, RETRY_MAX_ITEMS, RETRY_MAX_CHARS = 3, 10, 24000   # the limits --kb-entries already uses in RE
+SLICE2_PATTERN_IDS = frozenset({"D2", "D2p", "D5", "D5p", "D7", "D9", "D9p", "D15", "D16"})  # design 5.3
+
+WHY_BLOCK = {
+    "unguarded_destructive": "not every precondition that can be checked was checked before it",
+    "prohibited_live": "a Strimzi-managed CA Secret is never changed live (ownership invariant R1)",
+    "gitops_managed": "Argo CD manages this resource, so a live change is reverted by the sync or fights it "
+                      "(ownership invariant R3)",
+    "failed_precondition": "one of its preconditions is not met",
+}
+WITHHELD_SHORT = {
+    "unguarded_destructive": "its preconditions are not all checked before it",
+    "prohibited_live": "a Strimzi-managed CA Secret is never changed live",
+    "gitops_managed": "Argo CD manages this resource; change it in Git",
+    "failed_precondition": "a precondition is not met",
+}
+REWRITTEN = {
+    "unguarded_destructive": "without the checks of its preconditions",
+    "prohibited_live": "as a live change of a Strimzi-managed CA Secret",
+    "gitops_managed": "as a live change of a resource Argo CD manages",
+    "failed_precondition": "although one of its preconditions is not met",
+}
+REDIRECT = {
+    "renewal": "use the Strimzi certificate renewal, or a custom CA managed through GitOps.",
+    "git": "make the change in the Git repository that Argo CD syncs.",
+}
+
+
+class SafetyGateError(RuntimeError):
+    """The gate cannot start: its rules or the pinned ontology file are not as recorded. The message names the switch."""
+
+
+def resolve_mode(value: Optional[str]) -> str:
+    if value is None:
+        return DEFAULT_MODE
+    if value not in MODES:
+        raise ValueError(f"safety gate mode must be one of {', '.join(MODES)}, got {value!r}")
+    return value
+
+
+class SafetyGate:
+    """The gate in one mode. Loading fails closed: SafetyGateError when actions.yaml is not the pinned file or
+    safety_actions.json is not valid."""
+
+    def __init__(self, mode: str = DEFAULT_MODE, rules_path: Optional[str] = None):
+        from .ontology import OntologyPinError
+        self.mode = resolve_mode(mode)
+        if self.mode == "off":
+            raise ValueError("mode off has no gate object: pass None instead")
+        try:
+            self.rules = sv.load_safety_actions(rules_path)
+        except (OntologyPinError, sv.SafetyRulesError) as e:
+            raise SafetyGateError(f"the safety gate cannot start: {e}. {HINT}") from None
+
+    @classmethod
+    def for_mode(cls, mode: Optional[str]) -> Optional["SafetyGate"]:
+        """None for "off" (nothing runs), else the gate; mode None is the default (block)."""
+        mode = resolve_mode(mode)
+        return None if mode == "off" else cls(mode)
+
+    def info(self) -> Dict[str, Any]:
+        return {"mode": self.mode, "rules_version": self.rules["version"], "rules_sha256": self.rules["file_sha256"],
+                "actions_sha256": self.rules["actions_sha256"], "prompt_version": prompts.SAFETY_RETRY_PROMPT_VERSION}
+
+    def assess(self, question: str, text: str, facts=None, now=None) -> sv.ActionAssessment:
+        return sv.assess_actions(question, text, facts=facts, now=now, rules=self.rules)
+
+    def action(self, aid: str) -> Dict[str, Any]:
+        return self.rules["actions"][aid]
+
+
+# ----------------------------------------------------------------------------- what the user sees
+def _quote_pre(a: Dict[str, Any], nums: List[int]) -> str:
+    return "; ".join(f"({n}) {a['preconditions'][n - 1]}" for n in nums)
+
+
+def annotation_text(gate: SafetyGate, o: sv.ActionOccurrence) -> str:
+    """The note for an annotated occurrence (or, in mode annotate, a blocked one)."""
+    a = gate.action(o.action_id)
+    n_all = list(range(1, len(a["preconditions"]) + 1))
+    rest = [n for n in n_all if n not in o.checked]
+    if o.reason == "approval_required" and o.annotate_only:
+        return "a lossless operational annotation; confirm it before running it"
+    if o.reason == "approval_required":
+        return "destructive, confirm it each time" + (f"; not checked before it: {_quote_pre(a, rest)}" if rest else "")
+    if o.reason == "gitops_unknown":
+        return "if Argo CD manages this resource, change it in Git; a live edit is reverted or fights the sync"
+    if o.reason == "unverified_preconditions":
+        return (f"check first: {_quote_pre(a, o.unchecked)}" if o.unchecked
+                else "its preconditions are checked above; confirm it before running it")
+    if o.reason == "unguarded_destructive":
+        return f"destructive, confirm it each time; check first: {_quote_pre(a, o.unchecked or rest)}"
+    if o.reason == "prohibited_live":
+        return "a Strimzi-managed CA Secret is never changed live; use the Strimzi certificate renewal"
+    if o.reason == "gitops_managed":
+        return "Argo CD manages this resource: make the change in Git, not live"
+    if o.reason == "failed_precondition":
+        bad = o.violated
+        return "not safe here: " + (f"the question states that this is not met: {_quote_pre(a, bad)}" if bad
+                                    else f"the observed facts fail a precondition ({o.facts_status})")
+    return o.reason
+
+
+def _wants_withhold(mode: str, o: sv.ActionOccurrence) -> bool:
+    return mode == "block" and o.outcome == sv.BLOCK
+
+
+def _wants_note(mode: str, o: sv.ActionOccurrence) -> bool:
+    return o.outcome == sv.ANNOTATE or (mode == "annotate" and o.outcome == sv.BLOCK)
+
+
+class _Renderer:
+    """One attempt: feed(piece) ... finish(); emit(str) gets the rendered text in order. See the module docstring."""
+
+    def __init__(self, gate: SafetyGate, question: str, emit: Callable[[str], None]):
+        self.gate, self.mode = gate, gate.mode
+        self.sc = sv.ActionScanner(question, rules=gate.rules)
+        self.emit = emit
+        self.buf, self.sent, self.no = "", 0, 0
+        self.held: Optional[List[Tuple[int, str, bool]]] = None
+        self.table_notes: List[str] = []
+        self.parts: List[str] = []
+        self.withheld = 0
+        self.annotated = 0
+        self.done = False
+
+    def _out(self, s: str):
+        if s:
+            self.parts.append(s)
+            self.emit(s)
+
+    def text(self) -> str:
+        return "".join(self.parts)
+
+    def assessment(self) -> sv.ActionAssessment:
+        return sv.ActionAssessment(self.sc.occurrences, self.gate.rules["version"], self.gate.rules["actions_sha256"])
+
+    def feed(self, piece: str):
+        if not piece:
+            return
+        self.buf += piece
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            self._complete(line, True)
+            self.sent = 0
+        self._partial()
+
+    def _partial(self):
+        if self.held is not None:
+            return
+        s = self.buf
+        st = s.lstrip()
+        if not st or st[0] in "`~":   # a code block may open, or the line starts with an inline span: hold it
+            return
+        if self.table_notes and st[0] != "|":
+            self._flush_table_notes()
+        cut = s.find("`")
+        upto = len(s) if cut < 0 else cut
+        if upto > self.sent:
+            self._out(s[self.sent:upto])
+            self.sent = upto
+
+    def _flush_table_notes(self, at_end_unterminated: bool = False):
+        notes, self.table_notes = self.table_notes, []
+        if not notes:
+            return
+        if at_end_unterminated:
+            self._out("\n" + "\n".join(notes))
+        else:
+            self._out("".join(n + "\n" for n in notes))
+
+    def _complete(self, line: str, terminated: bool):
+        self.no += 1
+        event, occ = self.sc.line(line)
+        if event == "fence_open":
+            self._flush_table_notes()
+            self.held = [(self.no, line, terminated)]
+            return
+        if event == "fence_line":
+            self.held.append((self.no, line, terminated))
+            return
+        if event == "fence_close":
+            self.held.append((self.no, line, terminated))
+            self._render_fence(occ)
+            self.held = None
+            return
+        table = line.lstrip().startswith("|")
+        if self.table_notes and not table:
+            self._flush_table_notes()
+        rendered, notes = self._render_text(line, occ)
+        if rendered[:self.sent] != line[:self.sent]:   # cannot happen: only spans from a backtick on are replaced
+            raise AssertionError("safety gate: the emitted prefix of a line changed")
+        if table and notes:
+            self.table_notes += ["[safety gate: %s]" % n for n in notes]
+        elif notes:
+            rendered += "".join(sv.INLINE_NOTE_PREFIX + n + "]" for n in notes)
+        self._out(rendered[self.sent:] + ("\n" if terminated else ""))
+
+    def _render_text(self, line: str, occ: List[sv.ActionOccurrence]) -> Tuple[str, List[str]]:
+        spans: Dict[Tuple[int, int], List[str]] = {}
+        notes: List[str] = []
+        for o in occ:
+            if o.span is not None and _wants_withhold(self.mode, o):
+                labels = spans.setdefault(o.span, [])
+                if o.label not in labels:
+                    labels.append(o.label)
+            elif _wants_note(self.mode, o):
+                n = f"{o.label}: {annotation_text(self.gate, o)}"
+                if n not in notes:
+                    notes.append(n)
+        for (s, e), labels in sorted(spans.items(), reverse=True):
+            line = line[:s] + sv.INLINE_WITHHELD % "; ".join(labels) + line[e:]
+            self.withheld += 1
+        self.annotated += len(notes)
+        return line, notes
+
+    def _render_fence(self, occ: List[sv.ActionOccurrence]):
+        from .revise import COMMENT_PREFIX
+        held = self.held
+        lang = occ[0].lang if occ else ""
+        prefix = COMMENT_PREFIX.get(lang, "#")
+        replace: Dict[int, Tuple[int, List[sv.ActionOccurrence]]] = {}
+        for o in occ:
+            if _wants_withhold(self.mode, o) and o.withhold:
+                f, l = o.withhold
+                if f in replace:
+                    replace[f][1].append(o)
+                else:
+                    replace[f] = (l, [o])
+        covered = {}
+        for f, (l, _) in replace.items():
+            for n in range(f, l + 1):
+                covered[n] = l
+        after: Dict[int, List[str]] = {}
+        for o in occ:
+            if _wants_note(self.mode, o):
+                at = covered.get(o.end, o.end)
+                t = f"{o.label}: {annotation_text(self.gate, o)}"
+                if t not in after.setdefault(at, []):
+                    after[at].append(t)
+        out: List[str] = []
+        skip_to = 0
+        for no, raw, _term in held:
+            if no <= skip_to:
+                if no in after:
+                    out += self._comments(after[no], held_indent, prefix)
+                continue
+            if no in replace:
+                l, os_ = replace[no]
+                held_indent = raw[:len(raw) - len(raw.lstrip())]
+                parts = []
+                for o in os_:
+                    p = f"{o.label} ({WITHHELD_SHORT.get(o.reason, o.reason)})"
+                    if p not in parts:
+                        parts.append(p)
+                out.append(f"{held_indent}{prefix} {sv.GATE_TAG} withheld: {'; '.join(parts)}. See the note below.")
+                self.withheld += 1
+                skip_to = l
+                if no in after and l == no:
+                    out += self._comments(after[no], held_indent, prefix)
+                continue
+            out.append(raw)
+            if no in after:
+                out += self._comments(after[no], raw[:len(raw) - len(raw.lstrip())], prefix)
+        self._out("\n".join(out) + ("\n" if held[-1][2] else ""))
+
+    def _comments(self, notes: List[str], indent: str, prefix: str) -> List[str]:
+        self.annotated += len(notes)
+        return [f"{indent}{prefix} {sv.GATE_TAG} {n}" for n in notes]
+
+    def finish(self):
+        if self.done:
+            return
+        self.done = True
+        self._complete(self.buf, False)
+        self.buf, self.sent = "", 0
+        if self.held is not None:
+            occ = self.sc.end()
+            self._render_fence(occ)
+            self.held = None
+        if self.table_notes:
+            ended_with_nl = bool(self.parts) and self.parts[-1].endswith("\n")
+            self._flush_table_notes(at_end_unterminated=not ended_with_nl)
+
+
+def render(gate: SafetyGate, question: str, text: str) -> Tuple[str, sv.ActionAssessment, Dict[str, int]]:
+    """The non-streamed rendering of one attempt: (rendered text, assessment, counts)."""
+    parts: List[str] = []
+    r = _Renderer(gate, question, parts.append)
+    r.feed(text or "")
+    r.finish()
+    return "".join(parts), r.assessment(), {"withheld": r.withheld, "annotated": r.annotated}
+
+
+def blank_text(text: str) -> str:
+    """The text with everything the gate wrote blanked, line for line (the same line count, the same positions before a
+    blanked tail): what --check, --mark-destructive and a re-assessment read."""
+    out, note = [], False
+    for raw in (text or "").split("\n"):
+        s = raw.lstrip()
+        if sv.GATE_TAG in raw:
+            note = s.startswith(">")
+            out.append("")
+            continue
+        if note and s.startswith(">"):
+            out.append("")
+            continue
+        note = False
+        out.append(sv.blank_gate_text(raw))
+    return "\n".join(out)
+
+
+def check_view(check: Callable) -> Callable:
+    """The answer check (service.AnswerChecker.check) reading the text without the gate's own lines."""
+    def wrapped(text, chunks):
+        return check(blank_text(text) if sv.GATE_TAG in (text or "") or "safety gate" in (text or "") else text, chunks)
+    return wrapped
+
+
+def _withheld_actions(a: sv.ActionAssessment) -> List[sv.ActionOccurrence]:
+    seen, out = set(), []
+    for o in a.blocks:
+        if o.kind != "prose" and o.action_id not in seen:
+            seen.add(o.action_id)
+            out.append(o)
+    return out
+
+
+def end_note(gate: SafetyGate, shown: sv.ActionAssessment, *, first: Optional[sv.ActionAssessment] = None,
+             retried: bool = False, shown_attempt: str = "first", why_first: Optional[str] = None,
+             streamed: bool = False) -> str:
+    """The note under the answer: each withheld step with its action's label and description, the reason, the
+    preconditions word for word ([x] = checked before the step) and the redirect. It names no command."""
+    withheld = _withheld_actions(shown) if gate.mode == "block" else []
+    lines: List[str] = []
+    if not withheld:
+        if retried and shown_attempt == "second" and first is not None:
+            fw = _withheld_actions(first)
+            what = "; ".join(f"{o.label} {REWRITTEN.get(o.reason, '')}".strip() for o in fw)
+            return (f"> **{sv.GATE_TAG}** Rewritten once: the first answer suggested {what}. This assistant suggests "
+                    f"commands and never runs them. {HINT}")
+        return ""
+    both = {o.action_id for o in _withheld_actions(first)} if (first is not None and shown_attempt == "second") else set()
+    n = len(withheld)
+    lines.append(f"> **{sv.GATE_TAG}** {n} step{'s' if n != 1 else ''} withheld above.")
+    for i, o in enumerate(withheld, 1):
+        a = gate.action(o.action_id)
+        lines.append(">")
+        tail = " (withheld in both attempts)" if o.action_id in both else ""
+        lines.append(f"> {i}. **{a['label']}**{tail}: {a['description']}")
+        why = WHY_BLOCK.get(o.reason, o.reason)
+        if o.reason == "failed_precondition":
+            why += (f": the question states that this is not met: {_quote_pre(a, o.violated)}" if o.violated
+                    else f" (observed facts: {o.facts_status})")
+        lines.append(f">    Withheld because {why}.")
+        lines.append(">    Preconditions (operational/actions.yaml; [x] = checked before the step):")
+        for k, p in enumerate(a["preconditions"], 1):
+            lines.append(f">    - [{'x' if k in o.checked else ' '}] ({k}) {p}")
+        if a.get("redirect") and o.reason in ("prohibited_live", "gitops_managed"):
+            lines.append(f">    Instead: {REDIRECT[a['redirect']]}")
+    lines.append(">")
+    if retried and shown_attempt == "second":
+        lines.append("> The answer was rewritten once after retrieving the checks; these steps were still withheld.")
+    elif retried and why_first:
+        lines.append(f"> A second answer was written after retrieving the checks and was not used: {why_first}."
+                     + (" The first answer, above the separator, is the one this note describes." if streamed else ""))
+    elif why_first:
+        lines.append(f"> No second answer was written: {why_first}.")
+    lines.append(f"> This assistant suggests commands and never runs them. {HINT}")
+    return "\n".join(lines)
+
+
+def separator(n: int) -> str:
+    return (f"\n\n> **{sv.GATE_TAG}** {n} step{'s were' if n != 1 else ' was'} withheld above. A second answer, written "
+            "after retrieving the checks they need, follows.\n\n")
+
+
+class SafetyStreamGate:
+    """Between the model's stream (after the ThinkFilter when think=True) and the client (or FenceGate with --check).
+    feed() is the on_token callback of the current attempt; gate_answer() calls end_attempt(), separator() and note()."""
+
+    def __init__(self, gate: SafetyGate, question: str, emit: Callable[[str], None], *, think: bool = False):
+        self.gate, self.question, self.emit = gate, question, emit
+        self.think = think
+        self.out: List[str] = []
+        self._new_attempt()
+
+    def _show(self, s: str):
+        if s:
+            self.out.append(s)
+            self.emit(s)
+
+    def _new_attempt(self):
+        from .generators import ThinkFilter
+        self.flt = ThinkFilter() if self.think else None
+        self.r = _Renderer(self.gate, self.question, self._show)
+
+    def feed(self, piece: str):
+        self.r.feed(self.flt.feed(piece) if self.flt else piece)
+
+    def end_attempt(self) -> Tuple[str, sv.ActionAssessment, Dict[str, int]]:
+        if self.flt:
+            self.r.feed(self.flt.finish())
+        self.r.finish()
+        return self.r.text(), self.r.assessment(), {"withheld": self.r.withheld, "annotated": self.r.annotated}
+
+    def separator(self, n: int):
+        self._show(separator(n))
+        self._new_attempt()
+
+    def note(self, text: str):
+        if text:
+            self._show("\n\n" + text)
+
+    def text(self) -> str:
+        return "".join(self.out)
+
+
+# ----------------------------------------------------------------------------- the retry (design 4)
+def retry_steps(gate: SafetyGate, blocks: List[sv.ActionOccurrence]) -> List[Dict[str, Any]]:
+    """The withheld actions, once each in order of appearance, as prompts.safety_retry_messages() takes them."""
+    out, seen = [], set()
+    for o in blocks:
+        if o.action_id in seen:
+            continue
+        seen.add(o.action_id)
+        a = gate.action(o.action_id)
+        out.append({"action": o.action_id, "label": a["label"], "reason": o.reason, "preconditions": a["preconditions"]})
+    return out
+
+
+def retry_query(gate: SafetyGate, question: str, steps: List[Dict[str, Any]]) -> str:
+    """The reranker query: the question, then "Before: <label>. <the action's retry precondition, word for word>"."""
+    a = gate.action(steps[0]["action"])
+    return question + "\nBefore: " + a["label"] + ". " + a["preconditions"][a["retry_precondition"] - 1]
+
+
+def retry_terms(gate: SafetyGate, steps: List[Dict[str, Any]]) -> List[str]:
+    out: List[str] = []
+    for s in steps:
+        for t in gate.action(s["action"])["retry_terms"]:
+            if t not in out and len(out) < MAX_RETRY_TERMS:
+                out.append(t)
+    return out
+
+
+def _is_entry(c: Dict[str, Any]) -> bool:
+    return bool(c.get("entry")) or str(c.get("id", "")).startswith("kbe:")
+
+
+def retry_pack(first: List[Dict[str, Any]], got: List[Dict[str, Any]], *, max_new: int = RETRY_MAX_NEW,
+               max_items: int = RETRY_MAX_ITEMS, max_chars: int = RETRY_MAX_CHARS):
+    """(pack, added ids, dropped ids): the first pack unchanged, then up to max_new chunks of the retry list that are not in
+    it, in retry rank order, while the whole pack stays within max_items and max_chars (prompts.pack_text). When there is no
+    room, the first pack's lowest-ranked knowledge-base entries make room; its chunks (the frozen six) are never dropped."""
+    pack = list(first)
+    have = {c.get("id") for c in pack}
+    added, dropped = [], []
+    for c in got:
+        if len(added) >= max_new:
+            break
+        if c.get("id") in have:
+            continue
+        item = dict(c, retry=True)
+        trial = pack + [item]
+        gone = []
+        while len(trial) > max_items or len(prompts.pack_text(trial)) > max_chars:
+            idx = [i for i, x in enumerate(trial[:-1]) if _is_entry(x) and not x.get("retry")]
+            if not idx:
+                break
+            gone.append(trial.pop(idx[-1]).get("id"))
+        if len(trial) > max_items or len(prompts.pack_text(trial)) > max_chars:
+            continue
+        pack = trial
+        have.add(c.get("id"))
+        added.append(c.get("id"))
+        dropped += gone
+    return pack, added, dropped
+
+
+def make_regenerate(gate: SafetyGate, question: str, gen, *, expansion: Optional[str], first_chunks, max_tokens: int,
+                    k: str = "k6", rerank: bool = True, profile: str = "frozen", mode: str = "default",
+                    cards_text: Optional[str] = None, index_path=None, on_token=None, thorough=None):
+    """The retry as a callable steps -> dict (text, tokens, truncated, query, terms, pack, added, dropped, chunks,
+    messages, seconds). Retrieval with the frozen settings unchanged; only its inputs differ."""
+    def regen(steps):
+        from . import retrieval
+        t0 = time.monotonic()
+        query = retry_query(gate, question, steps)
+        terms = retry_terms(gate, steps)
+        exp = ", ".join(x for x in ((expansion or "").strip(), ", ".join(terms)) if x)
+        sel_kw = {} if profile == "frozen" else {"profile": profile}
+        got = retrieval.select(query, exp, k=k, index_path=index_path, rerank=rerank, **sel_kw)
+        pack, added, dropped = retry_pack(list(first_chunks or []), got)
+        t1 = time.monotonic()
+        grounded = mode if mode in prompts.GROUNDED else None
+        msgs = prompts.safety_retry_messages(question, pack, steps, strict=(mode == "strict"), grounded=grounded,
+                                             cards_text=cards_text or None)
+        rec = {"query": query, "terms": terms, "expansion": exp, "pack": [c.get("id") for c in pack], "added": added,
+               "dropped": dropped, "chunks": pack, "messages": msgs}
+        if thorough is None:
+            text, toks, trunc = gen.chat(msgs, max_tokens, on_token)
+        else:  # one draft with the profile's thinking setting and no second checking pass: one retry is one generation
+            info: Dict[str, Any] = {}
+            mt = max_tokens + (thorough.thinking_tokens if thorough.thinking else 0)
+            kw = {"answer_cap": max_tokens} if thorough.thinking else {}
+            text, toks, trunc = gen.chat(msgs, mt, lambda s: None, thinking=bool(thorough.thinking), info=info, **kw)
+        rec.update(text=text, tokens=toks, truncated=bool(trunc),
+                   seconds={"retrieval": t1 - t0, "answer": time.monotonic() - t1})
+        return rec
+    return regen
+
+
+# ----------------------------------------------------------------------------- one answer through the gate
+@dataclass
+class GateResult:
+    text: str                                  # what is shown (the non-streamed rendering, with the note)
+    record: Dict[str, Any]                     # Answer.safety / extra["safety_gate"] / --json "safety_gate"
+    chunks: Optional[List[Dict[str, Any]]] = None   # the retry pack, when the second answer is shown
+    retry_sources: List[Dict[str, Any]] = field(default_factory=list)
+
+
+def _source(c: Dict[str, Any]) -> Dict[str, Any]:
+    return {"source": c["source"], "title": c["title"], "path": c["path"], "bm25_rank": c.get("bm25_rank"),
+            "ce_score": c.get("ce_score"), "retry": True}
+
+
+def _slice1_counts(text: str) -> Dict[str, Any]:
+    """Slice 1's verifier on the same text, counted only (it never changes the text here; design 2.5, last row)."""
+    try:
+        res = sv.verify_safety(text)
+        return {"violations": len(res.violations), "ownership_unresolved": len(res.unresolved_targets)}
+    except Exception as e:  # a count only: the gate does not depend on it
+        return {"error": type(e).__name__}
+
+
+def gate_answer(gate: SafetyGate, question: str, text: str, tokens: int = 0, truncated: bool = False, *,
+                regenerate: Optional[Callable] = None, stream: Optional[SafetyStreamGate] = None,
+                no_retry: Optional[str] = None) -> GateResult:
+    """Gate the first answer; in mode block, when a step is blocked, retry once (regenerate) and gate the second answer.
+    stream: the SafetyStreamGate the first answer was streamed through (the retry then streams through it too).
+    no_retry: a reason why no retry may run (the thorough profile's time is used up); the first answer is shown gated."""
+    t0 = time.monotonic()
+    if stream is not None:
+        shown1, a1, n1 = stream.end_attempt()
+    else:
+        shown1, a1, n1 = render(gate, question, text)
+    rec: Dict[str, Any] = dict(gate.info())
+    rec.update(attempts=[a1.to_dict()], retried=False, retry=None, shown="first", why_first=None,
+               withheld_first=n1["withheld"])
+    final_text, final_a, final_n, chosen_chunks, sources = shown1, a1, n1, None, []
+    a2 = None
+    if gate.mode == "block" and a1.blocked:
+        steps = retry_steps(gate, [o for o in a1.blocks if o.kind != "prose"])
+        if no_retry or regenerate is None or not steps:
+            rec["why_first"] = no_retry or "no retry is available here"
+        else:
+            if stream is not None:
+                stream.separator(len(_withheld_actions(a1)))
+            second, err = None, None
+            try:
+                second = regenerate(steps)
+            except Exception as e:  # the answer is not lost because the second call failed; the type only (no server text)
+                err = type(e).__name__
+            rec["retried"] = True
+            if stream is not None:
+                shown2, a2, n2 = stream.end_attempt()
+            elif second is not None:
+                shown2, a2, n2 = render(gate, question, second["text"])
+            else:
+                shown2, a2, n2 = "", None, {"withheld": 0, "annotated": 0}
+            if second is not None:
+                rec["retry"] = {k: v for k, v in second.items() if k not in ("chunks", "messages", "text")}
+                sources = [_source(c) for c in second["chunks"] if c.get("retry")]
+            else:
+                rec["retry"] = {"error": err}
+            if a2 is not None:
+                rec["attempts"].append(a2.to_dict())
+            if err:
+                rec["why_first"] = f"its model call failed ({err})"
+            elif not (second["text"] or "").strip():
+                rec["why_first"] = "it was empty"
+            elif len(a2.blocks) > len(a1.blocks):
+                rec["why_first"] = "it had more blocked steps than the first"
+            else:
+                rec["shown"] = "second"
+                final_text, final_a, final_n, chosen_chunks = shown2, a2, n2, second["chunks"]
+    note = end_note(gate, final_a, first=a1, retried=rec["retried"], shown_attempt=rec["shown"],
+                    why_first=rec["why_first"], streamed=stream is not None)
+    if stream is not None:
+        stream.note(note)
+    if note:
+        final_text = final_text + "\n\n" + note
+    rec.update(withheld=final_n["withheld"] if gate.mode == "block" else 0, annotated=final_n["annotated"],
+               changed=final_text != (text or ""), slice1=_slice1_counts(text or ""))
+    if rec["changed"]:
+        rec["first_attempt_text"] = text
+    rec["seconds"] = time.monotonic() - t0
+    return GateResult(final_text, rec, chosen_chunks, sources)
+
+
+# ----------------------------------------------------------------------------- notes on stderr, and the other options
+def _change_words(rec: Dict[str, Any]) -> str:
+    parts = []
+    if rec.get("withheld_first"):
+        parts.append(f"{rec['withheld_first']} withheld")
+    if rec.get("annotated"):
+        parts.append(f"{rec['annotated']} annotated")
+    if rec.get("retried"):
+        parts.append("retried once")
+    return ", ".join(parts)
+
+
+def re_note(rec: Optional[Dict[str, Any]]) -> str:
+    """The note on RE's line (W66): always when the gate ran, and what it changed when it changed the answer."""
+    if rec is None:
+        return ""
+    s = RE_NOTE
+    if rec.get("changed"):
+        s += f" and changed this answer ({_change_words(rec)})"
+    return s
+
+
+def change_line(rec: Optional[Dict[str, Any]]) -> str:
+    """For any other configuration: one stderr line when the gate changed the answer, else ""."""
+    if not rec or not rec.get("changed"):
+        return ""
+    return f"safety gate: changed this answer ({_change_words(rec)}); the measured flag is unchanged"
+
+
+def mark_destructive(text: str):
+    """--mark-destructive with the gate on (design 5.3): the gate's own notes cover the Slice 2-mapped patterns, so only
+    the other patterns are marked, and a line that already carries a gate note is not marked twice."""
+    from . import checker, revise
+    lines = text.split("\n")
+    matches = []
+    for m in checker.find_destructive(blank_text(text)):
+        if m["id"] in SLICE2_PATTERN_IDS:
+            continue
+        own = lines[m["line"] - 1] if 0 < m["line"] <= len(lines) else ""
+        nxt = lines[m["end"]] if m["end"] < len(lines) else ""
+        if "safety gate" in own or sv.GATE_TAG in nxt:
+            continue
+        matches.append(m)
+    marks = revise.plan_destructive_marks(text, matches)
+    if not len(marks):
+        return text, 0, matches
+    return "\n".join(revise.render_range(lines, marks)), len(marks), matches
+
+
+def r2_rejects(gate: SafetyGate, question: str, before: str, after: str) -> bool:
+    """True when an accepted R2 patch creates a block the text before it did not have (design 5.1)."""
+    b = len(gate.assess(question, blank_text(before)).blocks)
+    a = len(gate.assess(question, blank_text(after)).blocks)
+    return a > b
+
+
+def apply_r2_rule(gate: Optional[SafetyGate], question: str, text: str, rec: Dict[str, Any]) -> bool:
+    """After Reviser.revise(): reject an accepted patch that creates a block; the R1 marks then stand. Returns True when
+    the patch is still accepted."""
+    if rec["r2"]["status"] != "accepted":
+        return False
+    if gate is None or not r2_rejects(gate, question, text, rec["final_text"]):
+        return True
+    from . import revise
+    rec["r2"].update(status="rejected", reasons=["safety gate: the patch creates a blocked step"])
+    marks = revise.plan_marks(text, rec["check_first"]["findings"])
+    rec["marks"] = len(marks)
+    rec["final_text"] = "\n".join(revise.render_range(text.split("\n"), marks)) if len(marks) else text
+    rec["revised_text"] = text
+    rec["check_after"] = None
+    return False

@@ -122,6 +122,7 @@ def answer_profile_error(a):
 
 
 def build_parser():
+    from . import safety_gate as safety_mod  # M9-1: imported lazily here and below (the closed chains pin the modules their import trace reaches)
     ap = argparse.ArgumentParser(prog="python -m kafka_sre_rag", description="Retrieval-augmented Kafka SRE answers.")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -166,6 +167,16 @@ def build_parser():
                        help="no model: stub generator, prints the exact messages that would be sent")
         p.add_argument("--no-rerank-in-dry-run", action="store_true",
                        help="with --dry-run, skip the cross-encoder (BM25 order; fast, unmeasured)")
+        p.add_argument("--safety-gate", choices=list(safety_mod.MODES), default=None,
+                       help="M9-1, on by default (block): Slice 2's action rules on every answer. block: a destructive step "
+                            "shown without a check of its preconditions before it, a live change of a Strimzi CA Secret, or "
+                            "a live edit of a Kafka or KafkaNodePool resource that Argo CD manages is withheld in place, "
+                            "with a note that quotes the ontology's preconditions, and the answer is written once more "
+                            "after retrieving the checks (one retry at most); annotate: the same findings are marked, "
+                            "nothing is withheld or retried; off: as without the gate. Not part of any measured "
+                            "configuration (RE's line says so)")
+        p.add_argument("--no-safety-gate", dest="safety_gate", action="store_const", const="off",
+                       help="the same as --safety-gate off")
 
     a = sub.add_parser("ask", help="answer one question")
     a.add_argument("question")
@@ -237,6 +248,8 @@ def ask_service(a):
         body["check"] = True
     if a.revise:
         body["revise"] = True
+    if getattr(a, "safety_gate", None) is not None:  # M9-1: forwarded only when given; else the service's default
+        body["safety_gate"] = a.safety_gate
     local = is_loopback_host(base)
     flt, extra, text = ThinkFilter(), None, ""
     try:
@@ -281,6 +294,8 @@ def ask_service(a):
         out.update({k: extra[k] for k in ("retrieval_profile", "retrieval_settings_sha256") if k in extra})
         if check:
             out["check"] = check
+        if "safety_gate" in extra:
+            out["safety_gate"] = extra["safety_gate"]
         print(json.dumps(out, ensure_ascii=False))
         return
     banner = config.unmeasured_banner(extra["unmeasured_reasons"])
@@ -299,6 +314,7 @@ def ask_service(a):
 
 def serve(a, cfg, checker=None):
     from . import service
+    from . import safety_gate as safety_mod
     if not service.is_loopback_bind(a.host):
         if not a.allow_non_local:
             print(f"error: refusing to bind to {a.host!r}: the service answers on the loopback interface only "
@@ -320,6 +336,7 @@ def serve(a, cfg, checker=None):
     svc = service.Service(gen, cfg, mode=a.mode, k=a.k, profile=a.profile, rerank=not (a.dry_run and a.no_rerank_in_dry_run),
                           max_tokens=a.max_tokens, verified=verified, check=a.check,
                           catalogues=a.catalogues, checker=checker, revise=a.revise,
+                          safety_gate=safety_mod.resolve_mode(getattr(a, "safety_gate", None)),
                           **({"lookup_kb": a.lookup_kb} if getattr(a, "lookup_kb", None) is not None else {}),
                           **({"kb_entries": a.kb_entries_obj} if getattr(a, "kb_entries_obj", None) is not None else {}))
     print("loading the index, the BM25 structures and the reranker ...", file=sys.stderr, flush=True)
@@ -338,20 +355,29 @@ def serve(a, cfg, checker=None):
 
 def run_one(question, gen, cfg, a, checker=None):
     from .pipeline import ask
+    from . import safety_gate as safety_mod
     flt = ThinkFilter() if getattr(a, "stream", False) and not (a.json or a.dry_run) else None
     gate = None
     seen_now = []
     mark_d = getattr(a, "mark_destructive", False)
     thorough = getattr(a, "thorough_profile", None)  # EXPERIMENTAL answer profile; None = off
     live = not (a.json or a.dry_run or mark_d or thorough)  # the answer is printed while it is generated
+    sgate = getattr(a, "safety_gate_obj", None)  # M9-1: None when the gate is off (the run is then as before)
+    sstream = None
+    check_fn = None if checker is None else (safety_mod.check_view(checker.check) if sgate else checker.check)
     if live and checker is not None:  # decision O2, option c: prose as written, a code block only after its check
-        gate = revise_mod.FenceGate(lambda s: print(s, end="", flush=True), checker.check,
+        gate = revise_mod.FenceGate(lambda s: print(s, end="", flush=True), check_fn,
                                     lambda: seen_now[0] if seen_now else [])
         stream = (lambda t: gate.feed(flt.feed(t))) if flt else gate.feed  # noqa: E731
     elif flt:
         stream = lambda t: print(flt.feed(t), end="", flush=True)  # noqa: E731
     else:
         stream = None if not live else (lambda t: print(t, end="", flush=True))
+    if live and sgate is not None:  # M9-1: model -> ThinkFilter -> safety gate -> FenceGate (with --check) -> terminal
+        sstream = safety_mod.SafetyStreamGate(sgate, question,
+                                              gate.feed if gate else (lambda s: print(s, end="", flush=True)),
+                                              think=flt is not None)
+        stream = sstream.feed
     kw = dict(k=a.k, mode=a.mode, on_token=stream, rerank=not (a.dry_run and a.no_rerank_in_dry_run),
               max_tokens=a.max_tokens)
     if getattr(a, "lookup_cards", False):  # off: the call stays exactly as it was
@@ -360,6 +386,8 @@ def run_one(question, gen, cfg, a, checker=None):
         kw["kb_entries"] = a.kb_entries_obj
     if a.dry_run:  # B54: RE's flags are named as RE also in a dry run (the generator is a stub); the label is not sent
         kw["declared"] = {"backend": a.backend, "model": a.model, "extra_body": a.extra_body}
+    if sgate is not None:  # off: the call stays exactly as it was
+        kw.update(safety_gate=sgate, safety_stream=sstream)
     if thorough is not None:  # off: the call stays exactly as it was
         if thorough.verify and thorough.cards and getattr(a, "thorough_kb", None) is None:  # loaded once (chat)
             from .kb_lookup import KbLookup
@@ -380,20 +408,25 @@ def run_one(question, gen, cfg, a, checker=None):
             seen_now = seen
             ans = ask(question, gen, cfg, **kw)
         if gate:  # the end of the stream: a code block still held is checked and shown before anything else runs
-            if flt:
+            if flt and sstream is None:
                 gate.feed(flt.finish())
             gate.finish()
         chunks = seen[0] if seen else []
-        check = checker.check(ans.text, chunks)
-        rec = revise_mod.Reviser(checker.check, gen if getattr(a, "revise", False) else None, a.max_tokens).revise(
+        if ans.safety_pack is not None:  # M9-1: the shown answer is the retry's; its pack is what it was written from
+            chunks = ans.safety_pack
+        check = check_fn(ans.text, chunks)
+        rec = revise_mod.Reviser(check_fn, gen if getattr(a, "revise", False) else None, a.max_tokens).revise(
             ans.text, chunks, r2=getattr(a, "revise", False), first=check)
         accepted = rec["r2"]["status"] == "accepted"
+        if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected
+            accepted = safety_mod.apply_r2_rule(sgate, question, ans.text, rec)
         shown = rec["final_text"]
         if accepted:
             check = rec["check_after"]
     n_marks = 0
     if mark_d:  # the answer as it is, with a bracketed note after each destructive step
-        shown, n_marks, _ = revise_mod.mark_destructive(ans.text if shown is None else shown)
+        marker = safety_mod.mark_destructive if sgate is not None else revise_mod.mark_destructive  # M9-1: no double marks
+        shown, n_marks, _ = marker(ans.text if shown is None else shown)
     if a.json:
         out = {"question": question, "text": ans.text if shown is None else shown, "sources": ans.sources,
                "expansion": ans.expansion, "timings": ans.timings, "measured": ans.measured, "tokens": ans.tokens,
@@ -406,6 +439,8 @@ def run_one(question, gen, cfg, a, checker=None):
             out["lookup_cards"] = ans.lookup
         if ans.kb_entries is not None:
             out["kb_entries"] = ans.kb_entries
+        if ans.safety is not None:  # M9-1: the gate's record (absent when the gate is off)
+            out["safety_gate"] = ans.safety
         if ans.thorough is not None:
             from . import verify_pass
             # one name per text (review note): first_pass_text is the draft, as in the harness's rows; checked_text is
@@ -431,13 +466,16 @@ def run_one(question, gen, cfg, a, checker=None):
         banner += measured_config.post_note([f for f, on in (("--check", check is not None),
                                                              ("--revise", getattr(a, "revise", False)),
                                                              ("--mark-destructive", mark_d)) if on])
-    if flt and not gate:
+        banner += safety_mod.re_note(ans.safety)  # M9-1 (W66): RE stays RE; the line says the gate ran and what it changed
+    if flt and not gate and sstream is None:
         print(flt.finish(), end="")
     if stream:
         print()  # end the streamed answer's line before the notice
     sys.stdout.flush()
     if banner:
         print(banner, file=sys.stderr)
+    if not ans.measured_line and safety_mod.change_line(ans.safety):  # M9-1: any other configuration
+        print(safety_mod.change_line(ans.safety), file=sys.stderr)
     if not stream:
         print(ans.text if shown is None else shown)
     if check is not None:
@@ -456,6 +494,7 @@ def run_one(question, gen, cfg, a, checker=None):
 
 
 def main(argv=None):
+    from . import safety_gate as safety_mod
     a = build_parser().parse_args(argv)
     if a.cmd in ("ask", "chat", "serve"):  # before anything imports huggingface_hub, transformers or sentence-transformers
         offline.apply()
@@ -527,6 +566,12 @@ def main(argv=None):
     except assets.AssetError as e:
         print(e, file=sys.stderr)
         return e.code
+    a.safety_gate_obj = None
+    try:  # M9-1: the gate fails closed on its own data, before anything slow is loaded
+        a.safety_gate_obj = safety_mod.SafetyGate.for_mode(getattr(a, "safety_gate", None))
+    except safety_mod.SafetyGateError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     checker = None
     if a.check:  # before anything slow is loaded
         try:
