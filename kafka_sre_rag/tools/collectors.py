@@ -1,11 +1,14 @@
 """Capability-scoped read-only diagnostic collectors (M9-3).
 
-Implements the 4 capability-scoped read-only collectors defined in
-operational/collectors.yaml (kafka-sre-ontology 0.2.0 Slice 1):
+Implements 5 of the 9 capability-scoped read-only collectors defined in
+operational/collectors.yaml (kafka-sre-ontology 0.2.0 Slice 2). The 4 newer ones are
+registered in the catalogue but not implemented here: collect() refuses them with a
+ValueError and never runs a command for them. Implemented:
   - ksre:collector/inspect-broker-health
   - ksre:collector/inspect-storage-status
   - ksre:collector/inspect-tls-cert-metadata
   - ksre:collector/inspect-argocd-sync-drift
+  - ksre:collector/inspect-resource-ownership
 
 Strict schema-by-construction invariants:
   1. Requires explicit cluster, namespace, and context.

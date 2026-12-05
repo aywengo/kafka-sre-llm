@@ -1,8 +1,10 @@
-"""Kafka SRE Ontology integration (0.2.0 Slice 1 snapshot).
+"""Kafka SRE Ontology integration (0.2.0 Slice 2 snapshot).
 
-Vendored from aywengo/kafka-sre-ontology at commit 7d74fcbc35a61397cba10c7c72dc2053804df436.
-Provides pinned read-only schemas and operational specifications for ownership,
-mutation invariants, and capability-scoped read-only collectors with zero runtime network calls.
+Vendored from aywengo/kafka-sre-ontology at commit a21afac5cf4261274500fb6f5e83b0b5f7709aea
+(see PROVENANCE.json for the per-file hashes). Provides pinned read-only schemas and
+operational specifications for ownership, actions, causal graph and capability-scoped
+read-only collectors with zero runtime network calls. Only the data and schemas are vendored;
+upstream ksre/actions.py and ksre/causal.py are not (they import ksre.schemas and jsonschema).
 """
 
 from __future__ import annotations
@@ -15,9 +17,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-SOURCE_COMMIT = "e18cc05d036aef86e72fdd1dfce26a38f30b08cc"
+SOURCE_COMMIT = "a21afac5cf4261274500fb6f5e83b0b5f7709aea"
 VERSION = "0.2.0"
-SLICE = "Slice 1"
+SLICE = "Slice 2"
 
 _HERE = Path(__file__).resolve().parent
 
