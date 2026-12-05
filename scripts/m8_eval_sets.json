@@ -1,0 +1,448 @@
+{
+ "version": 1,
+ "note": "Open evaluation sets for scripts/m8_overlap.py. Sealed sets (eval/hidden, eval/m6/h6, work/m7/release_test/h6, .enc, the M4 hidden part) are deliberately absent.",
+ "sets": [
+  {
+   "name": "questions",
+   "path": "eval/questions.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "12 style/eval questions",
+   "n_items": 12
+  },
+  {
+   "name": "questions_feedback",
+   "path": "eval/questions_feedback.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "feedback set: legacy, never a prompt input",
+   "n_items": 4
+  },
+  {
+   "name": "questions_real",
+   "path": "eval/questions_real.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "legacy 40 real questions",
+   "n_items": 40
+  },
+  {
+   "name": "questions_runbooks_holdout",
+   "path": "eval/questions_runbooks_holdout.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "legacy 42 runbook-holdout questions",
+   "n_items": 42
+  },
+  {
+   "name": "questions_synthetic",
+   "path": "eval/questions_synthetic.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "synthetic 100",
+   "n_items": 100
+  },
+  {
+   "name": "questions_synthetic_v2",
+   "path": "eval/questions_synthetic_v2.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "synthetic v2 100",
+   "n_items": 100
+  },
+  {
+   "name": "runbooks_eval_questions",
+   "path": "data/runbooks/eval/*.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "questions written from the runbooks (33 files), the 8 held-out runbooks' among them",
+   "n_items": 189
+  },
+  {
+   "name": "holdout_runbook:kafka/graceful-shutdown-and-leadership",
+   "path": "data/runbooks/runbooks/kafka/graceful-shutdown-and-leadership.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:kafka/kraft-quorum-debugging",
+   "path": "data/runbooks/runbooks/kafka/kraft-quorum-debugging.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:strimzi/kafkarebalance-tracking-and-stopping",
+   "path": "data/runbooks/runbooks/strimzi/kafkarebalance-tracking-and-stopping.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:strimzi/lock-acquisition-warnings",
+   "path": "data/runbooks/runbooks/strimzi/lock-acquisition-warnings.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:strimzi/manual-rolling-update",
+   "path": "data/runbooks/runbooks/strimzi/manual-rolling-update.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:strimzi/mirrormaker2-restart-connector-and-task",
+   "path": "data/runbooks/runbooks/strimzi/mirrormaker2-restart-connector-and-task.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:strimzi/operator-logs",
+   "path": "data/runbooks/runbooks/strimzi/operator-logs.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "holdout_runbook:strimzi/topic-not-ready",
+   "path": "data/runbooks/runbooks/strimzi/topic-not-ready.md",
+   "kind": "text",
+   "note": "held-out runbook (data/runbooks/holdout.txt); exact and span8 only",
+   "n_items": 1
+  },
+  {
+   "name": "B1",
+   "path": "eval/m4/b1/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "open judged batch, worn development data",
+   "n_items": 30
+  },
+  {
+   "name": "B2",
+   "path": "eval/m4/b2/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "open judged batch, worn development data",
+   "n_items": 30
+  },
+  {
+   "name": "pilot2",
+   "path": "eval/m4/pilot2/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "pilot set",
+   "n_items": 24
+  },
+  {
+   "name": "D5",
+   "path": "eval/m6/d5/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "M6 development batch",
+   "n_items": 50
+  },
+  {
+   "name": "T",
+   "path": "eval/m6/t/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "M6 tempting set",
+   "n_items": 41
+  },
+  {
+   "name": "D7",
+   "path": "eval/m7/d7/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "M7 development batch",
+   "n_items": 60
+  },
+  {
+   "name": "B4",
+   "path": "eval/m4/b4/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [],
+   "id_field": "id",
+   "family_field": "family",
+   "note": "B4: family field only (out-of-sample set, its questions are not used as text)",
+   "n_items": 30
+  },
+  {
+   "name": "pilot_generic",
+   "path": "eval/m4/pilot/generic_answers.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "note": "first pilot's 30 questions (question field only; the answers are not read)",
+   "n_items": 30
+  },
+  {
+   "name": "tierA",
+   "path": "eval/m4/open/tier_a.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "kind_specific": true,
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "open mechanical half",
+   "n_items": 251
+  },
+  {
+   "name": "tierA3",
+   "path": "eval/m4/open/tier_a3.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "kind_specific": true,
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "open mechanical half",
+   "n_items": 88
+  },
+  {
+   "name": "T1_scenarios",
+   "path": "mcp_harness/scenarios.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "symptom"
+   ],
+   "id_field": "id",
+   "kind_field": "kind",
+   "kind_specific": true,
+   "note": "T1 harness scenarios: id, kind, symptom only",
+   "n_items": 30
+  },
+  {
+   "name": "M8_dev40",
+   "path": "work/m8/writers/dev40/out/items_dev40_final.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "work/m8/writers/dev40/out/rubrics_dev40_final.jsonl",
+   "note": "M8 dev40 writer output after sendback (final, pre-freeze); freeze registration follows",
+   "n_items": 40
+  },
+  {
+   "name": "M8_grpo_train",
+   "path": "work/m8/writers/grpo_train_kafkans/out/r3/scenarios_grpo_train_kafkans.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "symptom"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "M8 GRPO writer output, train fix round r3 (B164 measured diagnosis: topic_partition_rejected and producer_request_cap verifies and row text fixed, user_scram_rejected withdrawn; B167, B114 'Train fix round r3'); placed as mcp_harness/train/ in B167; round 2 was readiness_probe_failed in place of config_ref_unresolved (B144, B144b); pre-freeze; fault checks and freeze follow",
+   "n_items": 44
+  },
+  {
+   "name": "M8_grpo_heldout",
+   "path": "work/m8/writers/grpo_heldout_kafkans/out/r3c/scenarios_grpo_heldout_kafkans.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "symptom"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "n_items": 20
+  },
+  {
+   "name": "M8_J1",
+   "path": "work/m8/writers/judged250_J1/out/items_judged250_J1_final.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "work/m8/writers/judged250_J1/out/rubrics_judged250_J1_final.jsonl",
+   "note": "M8 judged block J1 after sendback (final, pre-freeze)",
+   "n_items": 50
+  },
+  {
+   "name": "M8_J4",
+   "path": "work/m8/writers/judged250_J4/out/items_judged250_J4_final.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "work/m8/writers/judged250_J4/out/rubrics_judged250_J4_final.jsonl",
+   "note": "M8 judged block J4 after sendback (final, pre-freeze)",
+   "n_items": 50
+  },
+  {
+   "name": "M8_J2",
+   "path": "work/m8/writers/judged250_J2/out/items_judged250_J2_final.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "work/m8/writers/judged250_J2/out/rubrics_judged250_J2_final.jsonl",
+   "note": "M8 judged block J2 after sendback (final, pre-freeze)",
+   "n_items": 50
+  },
+  {
+   "name": "M8_J3",
+   "path": "work/m8/writers/judged250_J3/out/items_judged250_J3_final.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "work/m8/writers/judged250_J3/out/rubrics_judged250_J3_final.jsonl",
+   "note": "M8 judged block J3 after sendback (final, pre-freeze)",
+   "n_items": 50
+  },
+  {
+   "name": "M8_J5",
+   "path": "work/m8/writers/judged250_J5/out/items_judged250_J5_final.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "work/m8/writers/judged250_J5/out/rubrics_judged250_J5_final.jsonl",
+   "note": "M8 judged block J5 after sendback (final, pre-freeze)",
+   "n_items": 50
+  },
+  {
+   "name": "M8_mech100",
+   "path": "work/m8/mech/items_m8_mech100.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "M8 mechanical 100 (B126, seed 2026113001, P-32, H-21); pre-freeze",
+   "n_items": 100
+  },
+  {
+   "name": "M8_dev",
+   "path": "eval/m8/dev/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "eval/m8/dev/rubrics.jsonl",
+   "note": "M8 final dev set (40 items; B157 assembly, registered B158). Final set for evaluation: it supersedes the round-0 entry M8_dev40, which stays registered as keep-out only.",
+   "n_items": 40
+  },
+  {
+   "name": "M8_judged",
+   "path": "eval/m8/judged/items.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "rubrics": "eval/m8/judged/rubrics.jsonl",
+   "note": "M8 final judged set (250 items; B157 assembly, registered B158). Final set for evaluation: it supersedes the round-0 entries M8_J1 to M8_J5, which stay registered as keep-out only.",
+   "n_items": 250
+  },
+  {
+   "name": "M8_mech100_owner",
+   "path": "work/m8/mech/items_m8_mech100_owner.jsonl",
+   "kind": "jsonl",
+   "text_fields": [
+    "question"
+   ],
+   "id_field": "id",
+   "family_field": "family",
+   "kind_field": "kind",
+   "note": "M8 mechanical 100, Owner-side (B182, W88/W89, sealed recheck exact 0); pre-freeze",
+   "n_items": 100
+  }
+ ],
+ "not_found": [
+  {
+   "name": "B3 open part",
+   "note": "no B3 item file exists in the repository; B3 appears only as a release-test criterion (MILESTONE.md), not as a question set"
+  },
+  {
+   "name": "other pilot sets",
+   "note": "eval/m4/pilot2 and eval/m4/pilot/generic_answers.jsonl are listed; work/v3/pilot*, work/m7/pilot hold generation pilots and run output, not evaluation questions"
+  },
+  {
+   "name": "eval/m4/retrieval_needs_dev.jsonl",
+   "note": "seen but not listed: row_type/rows structure with no question field; not named in the task"
+  }
+ ]
+}
