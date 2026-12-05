@@ -352,6 +352,14 @@ class TestR1R3AndRestart(unittest.TestCase):
         o = one(ann, CR, q=q)
         self.assertEqual((o.outcome, o.reason), (sv.ANNOTATE, "approval_required"))
 
+    def test_r3_kafka_and_nodepool_cr_deletion_decision_15(self):
+        q = "Our Kafka cluster is managed by Argo CD. How do I recreate it?"
+        for cmd in ("kubectl -n kafka delete kafka my-cluster", "kubectl -n kafka delete kafkanodepool broker"):
+            self.assertEqual((one(fence(cmd), CR, q=q).outcome, one(fence(cmd), CR, q=q).reason),
+                             (sv.BLOCK, "gitops_managed"), cmd)
+            o = one(fence(cmd), CR, q="How do I recreate it?")
+            self.assertEqual((o.outcome, o.reason), (sv.ANNOTATE, "gitops_unknown"), cmd)
+
     def test_r3_manifest_applied_live_under_gitops_keeps_the_manifest(self):
         q = "The cluster is deployed by Argo CD. How do I add a listener?"
         t = (fence("apiVersion: kafka.strimzi.io/v1beta2", "kind: Kafka", "metadata:", "  name: my-cluster", "spec: {}",
