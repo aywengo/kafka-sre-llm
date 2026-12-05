@@ -510,7 +510,32 @@ class TestCollectorRegistryAndHelpers(unittest.TestCase):
     def test_registry_matches_ontology_operational_collectors_yaml(self):
         doc = load_collectors_doc()
         yaml_ids = {c["id"] for c in doc["collectors"]}
-        self.assertEqual(yaml_ids, set(COLLECTORS.keys()))
+        # M9-0: Slice 2 catalogues 9 collectors; the 4 below are implemented in M9-3.
+        not_yet = {
+            "ksre:collector/inspect-consumer-group-state",
+            "ksre:collector/inspect-isr-status",
+            "ksre:collector/inspect-cfs-cpu-throttling",
+            "ksre:collector/inspect-schema-compatibility",
+        }
+        self.assertEqual(yaml_ids - not_yet, set(COLLECTORS.keys()))
+        self.assertTrue(not_yet <= yaml_ids)
+
+    def test_catalogued_but_unimplemented_collectors_are_refused(self):
+        calls = []
+
+        def runner(cmd):
+            calls.append(cmd)
+            return 0, "{}", ""
+
+        for cid in (
+            "ksre:collector/inspect-consumer-group-state",
+            "ksre:collector/inspect-isr-status",
+            "ksre:collector/inspect-cfs-cpu-throttling",
+            "ksre:collector/inspect-schema-compatibility",
+        ):
+            with self.assertRaises(ValueError):
+                collect(cid, "c", "n", "ctx", runner=runner)
+        self.assertEqual(calls, [])
 
     def test_collect_dispatcher(self):
         def mock_runner(cmd):
