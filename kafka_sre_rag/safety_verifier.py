@@ -1287,9 +1287,8 @@ def load_safety_actions(path: Optional[str] = None) -> Dict[str, Any]:
     key = _os.path.abspath(path)
     if key in _RULES_CACHE:
         return _RULES_CACHE[key]
-    actions_path = ontology.pinned_path("operational/actions.yaml")   # OntologyPinError on a mismatch
-    actions_sha = _hashlib.sha256(actions_path.read_bytes()).hexdigest()
-    doc = ontology.load_actions_doc()
+    doc = ontology.load_actions_doc()   # OntologyPinError when actions.yaml is not the pinned file
+    actions_sha = _hashlib.sha256((ontology._HERE / "operational" / "actions.yaml").read_bytes()).hexdigest()
     try:
         with open(path, "rb") as fh:
             raw = fh.read()

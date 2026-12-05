@@ -700,7 +700,7 @@ class TestCli(CliBase):
 
     def test_pin_error_exits_2_with_the_hint_and_off_runs(self):
         with mock.patch.dict(sv._RULES_CACHE, clear=True), \
-                mock.patch.object(ontology, "pinned_path", side_effect=ontology.OntologyPinError("pin mismatch")):
+                mock.patch.object(ontology, "load_actions_doc", side_effect=ontology.OntologyPinError("pin mismatch")):
             rc, out, err, _ = self.main(["ask", "--dry-run", "--no-rerank-in-dry-run", Q])
             self.assertEqual(rc, 2)
             self.assertIn("--no-safety-gate", err)

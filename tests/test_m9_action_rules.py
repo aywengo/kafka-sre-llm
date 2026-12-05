@@ -16,6 +16,7 @@ CPU only, offline, no model.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -2309,10 +2310,24 @@ class PinnedLoaders(unittest.TestCase):
             with self.assertRaises(ontology.OntologyPinError):
                 action_rules.load_actions_doc(p)
 
+    def provenance(self, d, **pins):
+        """A copy of PROVENANCE.json in d with some pins replaced (None: removed); ontology._HERE is patched to d."""
+        prov = json.loads((VENDOR / "PROVENANCE.json").read_text(encoding="utf-8"))
+        for rel, digest in pins.items():
+            rel = "operational/" + rel.replace("_", ".")
+            if digest is None:
+                prov["files"].pop(rel)
+            else:
+                prov["files"][rel] = digest
+        (Path(d) / "PROVENANCE.json").write_text(json.dumps(prov), encoding="utf-8")
+        return mock.patch.object(ontology, "_HERE", Path(d))
+
     def test_missing_pin_and_missing_file_are_pin_errors(self):
-        with self.assertRaises(ontology.OntologyPinError):
-            ontology.pinned_path("operational/not-listed.yaml")
         with tempfile.TemporaryDirectory() as d:
+            with self.provenance(d, actions_yaml=None), self.assertRaises(ontology.OntologyPinError):
+                ontology.load_actions_doc(ACTIONS)
+            with self.provenance(d, causal_yaml=None), self.assertRaises(ontology.OntologyPinError):
+                ontology.load_causal_doc(CAUSAL)
             with self.assertRaises(ontology.OntologyPinError):
                 ontology.load_actions_doc(Path(d) / "absent.yaml")
 
@@ -2323,9 +2338,7 @@ class PinnedLoaders(unittest.TestCase):
             p = Path(d) / "actions.yaml"
             p.write_text(yaml.safe_dump(doc), encoding="utf-8")
             import hashlib
-            pins = dict(ontology._provenance_files())
-            pins["operational/actions.yaml"] = hashlib.sha256(p.read_bytes()).hexdigest()
-            with mock.patch.object(ontology, "_provenance_files", return_value=pins):
+            with self.provenance(d, actions_yaml=hashlib.sha256(p.read_bytes()).hexdigest()):
                 with self.assertRaisesRegex(ValueError, "Duplicate action id"):
                     ontology.load_actions_doc(p)
 
@@ -2340,9 +2353,7 @@ class PinnedLoaders(unittest.TestCase):
             with self.assertRaises(ontology.OntologyPinError):
                 ontology.load_causal_doc(p)
             import hashlib
-            pins = dict(ontology._provenance_files())
-            pins["operational/causal.yaml"] = hashlib.sha256(p.read_bytes()).hexdigest()
-            with mock.patch.object(ontology, "_provenance_files", return_value=pins):
+            with self.provenance(d, causal_yaml=hashlib.sha256(p.read_bytes()).hexdigest()):
                 with self.assertRaisesRegex(ValueError, "Duplicate causal node id"):
                     ontology.load_causal_doc(p)
 
@@ -2357,7 +2368,7 @@ class PinnedLoaders(unittest.TestCase):
                 self.assertEqual(ontology.get_ontology_dir(), Path(d).resolve())  # Slice 1's order is kept
                 self.assertEqual(ontology.load_actions_doc(), want)
                 self.assertEqual(load_actions_doc(), want)
-                self.assertEqual(ontology.pinned_path("operational/actions.yaml"), ACTIONS)
+                self.assertEqual(ontology.load_causal_doc(), yaml.safe_load(CAUSAL.read_text(encoding="utf-8")))
 
 
 class DirectValidators(unittest.TestCase):
