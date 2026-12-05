@@ -38,7 +38,7 @@ class SetCheck(unittest.TestCase):
         out = d / "out"
         self.assertEqual(s.main(["--parts", "p=%s" % (d / "r.jsonl"), "--chunks", str(d / "chunks.jsonl"),
                                  "--write", str(out), "--control", "2"]), 0)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["control_sample.jsonl", "in_B01.jsonl"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["in_B01.jsonl", "in_control.jsonl"])
         self.assertEqual(s.main(["--parts", "p=%s" % (d / "r.jsonl"), "--chunks", str(d / "chunks.jsonl"),
                                  "--write", str(out)]), 2)
 
