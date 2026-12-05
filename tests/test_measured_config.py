@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from kafka_sre_rag import __main__ as cli, config, measured_config as mc, pipeline, prompts  # noqa: E402
+from kafka_sre_rag import safety_gate as sg  # noqa: E402
 
 RE = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text(encoding="utf-8"))["RE"]
 Q = "What does min.insync.replicas do for a topic?"
@@ -268,6 +269,9 @@ class CliFields(unittest.TestCase):
 
     # W66: the note for the post-answer options (--check, --revise, --mark-destructive) on RE's line
     NOTE = "; the answer shown was then changed by %s, which was not part of the measurement"
+    # M9-1 (W66, the conductor's decision 3): the safety gate is on by default, so RE's line always ends with its note; with
+    # --no-safety-gate the line is exactly the old one
+    GATE = sg.RE_NOTE
 
     def re_line(self, extra, gen=None):
         rc, out, err = self.main(["ask", *(["--dry-run"] if gen is None else []), *self.RE_FLAGS, *extra, Q], gen=gen)
@@ -290,7 +294,8 @@ class CliFields(unittest.TestCase):
                          mc.LINE + "; " + mc.STREAM_NOTE + self.NOTE % "--check")
 
     def test_re_line_without_the_options_is_exactly_the_old_one(self):
-        self.assertEqual(self.re_line([]), [mc.LINE])
+        self.assertEqual(self.re_line(["--no-safety-gate"]), [mc.LINE])
+        self.assertEqual(self.re_line([]), [mc.LINE + self.GATE])
 
     def test_re_line_with_each_option_alone_and_in_each_combination(self):
         # --revise needs --check, so it never stands alone on the command line
@@ -299,7 +304,8 @@ class CliFields(unittest.TestCase):
                  (["--check", "--mark-destructive"], "--check and --mark-destructive"),
                  (["--check", "--revise", "--mark-destructive"], "--check, --revise and --mark-destructive")]
         for extra, names in cases:
-            self.assertEqual(self.re_line(extra), [mc.LINE + self.NOTE % names], extra)
+            self.assertEqual(self.re_line(extra), [mc.LINE + self.NOTE % names + self.GATE], extra)
+            self.assertEqual(self.re_line(extra + ["--no-safety-gate"]), [mc.LINE + self.NOTE % names], extra)
 
     def test_the_note_prints_even_when_the_step_changes_nothing(self):
         # the stub answer has no destructive step and the fake check flags nothing: the text is unchanged, the note is there
@@ -310,8 +316,9 @@ class CliFields(unittest.TestCase):
     def test_streamed_note_comes_first_then_the_option_note(self):
         for extra, names in ((["--check"], "--check"), (["--check", "--revise"], "--check and --revise")):
             self.assertEqual(self.re_line(extra, gen=Gen()),
-                             [mc.LINE + "; " + mc.STREAM_NOTE + self.NOTE % names], extra)
-        self.assertEqual(self.re_line([], gen=Gen()), [mc.LINE + "; " + mc.STREAM_NOTE])
+                             [mc.LINE + "; " + mc.STREAM_NOTE + self.NOTE % names + self.GATE], extra)
+        self.assertEqual(self.re_line([], gen=Gen()), [mc.LINE + "; " + mc.STREAM_NOTE + self.GATE])
+        self.assertEqual(self.re_line(["--no-safety-gate"], gen=Gen()), [mc.LINE + "; " + mc.STREAM_NOTE])
         rc, out, err = self.main(["ask", *self.RE_FLAGS, "--mark-destructive", "--stream", Q], gen=Gen())
         self.assertEqual(rc, 2)  # --mark-destructive refuses --stream: the two notes never meet
         self.assertNotIn("MEASURED CONFIGURATION", err)

@@ -1,0 +1,636 @@
+{
+ "_about": "M9-1 safety gate: the runtime's own text rules for the eight Slice 2 actions of the pinned kafka_sre_rag/ontology/operational/actions.yaml (its sha256 is actions_sha256; the gate refuses to start when the file or this one is not as recorded). Labels, descriptions, classes and preconditions are read from actions.yaml, never copied here. detect: how an action shows in an answer. shape command = a command unit of a shell or untagged code block (a wrapped command is one unit, a heredoc too), or an inline code span that starts with a command word; manifest = a line of a YAML, properties or untagged block, a heredoc body line, or an inline code span that does not start with a command word; prose = a line of running text; apply_manifest = a kubectl apply, create or replace of a manifest shown before it (or in its heredoc) whose kind is listed, or of a file whose name matches `file`. An M6 pattern id of destructive_patterns.json is reused where one exists. preconditions: one entry per precondition of actions.yaml, by position: checkable ones list the checks (all must be seen) that count as a read-only check of it, found in the answer before the step or in the question; `checkable: custom_ca` counts only in the custom-CA context; the others are a mark or a prohibition. checks: patterns per check, written from the collector intents of collectors.yaml and the documentation; `established` and `violated` are value-aware statements read in the question only. Every name in a pattern was found in the catalogues (work/m4/catalogues) or in the documentation index before it was added. All regexes are case-insensitive.",
+ "version": "safety-actions/1",
+ "actions_yaml": "operational/actions.yaml",
+ "actions_sha256": "655d974b0cd8a49c3d222ecc4b257bedc35683415d6989d46f330eae68489660",
+ "command_words": "^(?:\\$\\s+)?(?:sudo\\s+)?(?:\\S*/)?(?:kubectl|oc|kafka-[a-z-]+(?:\\.sh)?|argocd|helm|curl)(?=\\s|$)",
+ "shell_langs": [
+  "",
+  "bash",
+  "sh",
+  "shell",
+  "console",
+  "zsh",
+  "terminal",
+  "shell-session",
+  "shellsession"
+ ],
+ "manifest_langs": [
+  "yaml",
+  "yml",
+  "properties",
+  "ini",
+  "conf",
+  "cfg",
+  "toml"
+ ],
+ "output_langs": [
+  "text",
+  "txt",
+  "output",
+  "plaintext",
+  "plain",
+  "log",
+  "logs",
+  "json",
+  "jsonc",
+  "xml",
+  "html",
+  "diff"
+ ],
+ "apply_command": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:apply|create|replace)\\b[^\\n]*?(?:-f|--filename)(?:=|\\s+)(\\S+)",
+ "context": {
+  "gitops": [
+   "\\b(?:managed|synced|deployed|reconciled|controlled|owned|delivered)\\s+(?:by|via|through|with|from)\\s+(?:an?\\s+|the\\s+)?(?:argo\\s?cd|gitops)\\b",
+   "\\bargo\\s?cd\\s+(?:manages|syncs|owns|deploys|reconciles|controls)\\b",
+   "\\b(?:gitops|argo\\s?cd)[- ](?:managed|synced|controlled)\\b",
+   "\\b(?:we|i)\\s+(?:use|run)\\s+(?:argo\\s?cd|gitops)\\b",
+   "\\bselfHeal:\\s*true\\b"
+  ],
+  "conditional": "\\b(?:if|when|whether|unless|in case|assuming|suppose|should|might|may|could)\\b",
+  "custom_ca": [
+   "\\bgenerateCertificateAuthority[`'\\\"]?\\s*(?::|=|is|set to|to)\\s*[`'\\\"]?false\\b"
+  ]
+ },
+ "marked": "\\b(?:data loss|lose data|loses data|loss of data|irreversibl\\w*|destructive|cannot be undone|permanent\\w*|confirm\\w*|approv\\w*|back\\s?up|backed up)\\b",
+ "checks": {
+  "urp": {
+   "collector": "ksre:collector/inspect-isr-status",
+   "answer": [
+    "\\bkafka-topics(?:\\.sh)?\\b[^\\n]*--describe\\b",
+    "--under-replicated-partitions\\b",
+    "\\bUnderReplicatedPartitions\\b"
+   ],
+   "established": [
+    "\\b(?:URPs?|under[- ]?replicated(?: partitions?)?|UnderReplicatedPartitions)\\b[^.\\n]{0,24}?(?:\\bis|\\bare|=|:|\\bat|\\bof)\\s*(?:0|zero|none)\\b",
+    "\\bno under[- ]?replicated partitions\\b",
+    "\\b0 under[- ]?replicated\\b"
+   ],
+   "violated": [
+    "\\b(?:URPs?|under[- ]?replicated(?: partitions?)?|UnderReplicatedPartitions)\\b[^.\\n]{0,24}?(?:\\bis|\\bare|=|:|\\bat|\\bof)\\s*[1-9]\\d*\\b",
+    "\\b[1-9]\\d* under[- ]?replicated\\b"
+   ]
+  },
+  "rf": {
+   "collector": "ksre:collector/inspect-isr-status",
+   "answer": [
+    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n]*--describe\\b",
+    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe)\\s+(?:kafkatopics?|kt)\\b",
+    "\\bReplicationFactor\\b",
+    "\\breplication[ .-]factor\\b",
+    "\\breplication\\.factor\\b"
+   ],
+   "established": [
+    "\\b(?:replication[ ._-]?factor|RF)\\b\\s*(?:is|=|:|of)?\\s*(?:at least\\s+)?(?:[2-9]|\\d{2,})\\b"
+   ],
+   "violated": [
+    "\\b(?:replication[ ._-]?factor|RF)\\b\\s*(?:is|=|:|of)?\\s*1\\b(?!\\.\\d)",
+    "\\bsingle[- ]replica\\b"
+   ]
+  },
+  "isr_survivor": {
+   "collector": "ksre:collector/inspect-isr-status",
+   "answer": [
+    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n]*--describe\\b",
+    "--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions\\b",
+    "\\bOfflinePartitionsCount\\b",
+    "\\bUnderMinIsrPartitionCount\\b"
+   ],
+   "established": [
+    "\\bno (?:offline|unavailable) partitions\\b",
+    "\\b(?:OfflinePartitionsCount|offline partitions?)\\b[^.\\n]{0,24}?(?:\\bis|=|:)\\s*(?:0|zero)\\b"
+   ],
+   "violated": [
+    "\\b(?:OfflinePartitionsCount|offline partitions?)\\b[^.\\n]{0,24}?(?:\\bis|=|:)\\s*[1-9]\\d*\\b",
+    "\\bpartitions? (?:is|are) offline\\b"
+   ]
+  },
+  "nodepool": {
+   "collector": "ksre:collector/inspect-broker-health",
+   "answer": [
+    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe|scale)\\s+(?:kafkanodepools?|knp)\\b",
+    "\\bkind:\\s*KafkaNodePool\\b",
+    "\\bremove-brokers\\b",
+    "\\bstrimzi\\.io/remove-node-ids\\b",
+    "\\bKafkaRebalance\\b"
+   ],
+   "established": [
+    "\\b(?:has|have|was|were|is|are|already)\\s+(?:been\\s+)?(?:decommissioned|removed from the (?:node ?pool|KafkaNodePool)|scaled down)\\b"
+   ],
+   "violated": []
+  },
+  "group_state": {
+   "collector": "ksre:collector/inspect-consumer-group-state",
+   "answer": [
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--describe\\b[^\\n]*--(?:state|members)\\b",
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--(?:state|members)\\b[^\\n]*--describe\\b",
+    "--replicas[= ]0\\b",
+    "\\breplicas:\\s*0\\b",
+    "\\bstop (?:all |the |every )?(?:consumers?|consumer applications?|consumer instances?)\\b",
+    "\\bscale (?:the |all )?(?:consumers?|consumer applications?|consumer deployments?)[^.\\n]{0,30}?\\bto (?:zero|0)\\b"
+   ],
+   "established": [
+    "\\bstate\\s*(?:is|=|:)?\\s*(?:Empty|Dead)\\b",
+    "\\bgroup (?:is|was) (?:Empty|Dead)\\b",
+    "\\bno active members\\b",
+    "\\bconsumers? (?:are|is|were|have been|has been) (?:stopped|shut down|scaled to (?:zero|0))\\b"
+   ],
+   "violated": [
+    "\\bstate\\s*(?:is|=|:)?\\s*(?:Stable|PreparingRebalance|CompletingRebalance)\\b",
+    "\\bconsumers? (?:are|is) (?:still )?(?:running|active|consuming)\\b"
+   ]
+  },
+  "offsets_export": {
+   "collector": "ksre:collector/inspect-consumer-group-state",
+   "answer": [
+    "--reset-offsets\\b[^\\n]*--dry-run\\b",
+    "--dry-run\\b[^\\n]*--reset-offsets\\b",
+    "--export\\b"
+   ],
+   "established": [
+    "\\boffsets (?:have been|were|are) (?:exported|saved|backed up)\\b"
+   ],
+   "violated": []
+  },
+  "group_list": {
+   "collector": "ksre:collector/inspect-consumer-group-state",
+   "answer": [
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--(?:list|describe)\\b"
+   ],
+   "established": [
+    "\\bno (?:active )?(?:consumers|producers|clients)\\b[^.\\n]{0,40}?\\b(?:use|read|write|connected)",
+    "\\b(?:nothing|no one|nobody) (?:uses|reads|writes|consumes|produces)\\b"
+   ],
+   "violated": [
+    "\\b(?:consumers|producers) (?:are|is) (?:still )?(?:reading|writing|connected|using)\\b"
+   ]
+  },
+  "leader_unavailable": {
+   "collector": "ksre:collector/inspect-isr-status",
+   "answer": [
+    "--(?:unavailable|under-min-isr)-partitions\\b",
+    "\\bOfflinePartitionsCount\\b",
+    "\\bUnderMinIsrPartitionCount\\b",
+    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n]*--describe\\b"
+   ],
+   "established": [
+    "\\bleaders? (?:is|are) (?:unavailable|offline|none|-1)\\b",
+    "\\bno (?:in-sync replicas|ISR)\\b",
+    "\\bLeader:\\s*-1\\b"
+   ],
+   "violated": []
+  },
+  "lag": {
+   "collector": "ksre:collector/inspect-consumer-group-state",
+   "answer": [
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--describe\\b",
+    "\\brecords-lag(?:-max)?\\b"
+   ],
+   "established": [
+    "\\blag (?:is|of) (?:0|zero)\\b",
+    "\\bno (?:consumer )?lag\\b",
+    "\\bconsumers? (?:are|is) caught up\\b"
+   ],
+   "violated": [
+    "\\blag (?:is|of) [1-9]\\d*\\b"
+   ]
+  },
+  "storage": {
+   "collector": "ksre:collector/inspect-storage-status",
+   "answer": [
+    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe)\\s+(?:pvc|pvcs|persistentvolumeclaims?)\\b",
+    "\\bkafka-log-dirs(?:\\.sh)?\\b",
+    "\\bdf\\s+-h\\b",
+    "\\bdu\\s+-s?h\\b",
+    "\\bkubelet_volume_stats_\\w+"
+   ],
+   "established": [
+    "\\bdisk (?:is |usage is |space is )?(?:almost |nearly )?(?:full|exhausted)\\b",
+    "\\b(?:out of|running out of) (?:disk|disk space|space)\\b",
+    "\\bdisk (?:usage )?(?:at|is|of) (?:9\\d|100)\\s*%"
+   ],
+   "violated": []
+  },
+  "broker_pods": {
+   "collector": "ksre:collector/inspect-broker-health",
+   "answer": [
+    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe)\\s+pods?\\b"
+   ],
+   "established": [
+    "\\b(?:all )?(?:the )?(?:other )?brokers? (?:pods? )?(?:are|is) (?:running|ready|healthy)\\b"
+   ],
+   "violated": [
+    "\\b(?:another|other) broker (?:is )?(?:restarting|down|not ready|crash\\w*)\\b"
+   ]
+  },
+  "ca_backup": {
+   "collector": "ksre:collector/inspect-tls-cert-metadata",
+   "answer": [
+    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+get\\s+secrets?\\b[^\\n]*-o\\s*(?:yaml|json)\\b[^\\n]*>",
+    "\\bback\\s?up\\b[^.\\n]{0,60}?\\b(?:secrets?|certificates?|keys?|CA)\\b"
+   ],
+   "established": [
+    "\\b(?:have|has|already) (?:been )?backed up\\b"
+   ],
+   "violated": []
+  }
+ },
+ "actions": {
+  "ksre:action/delete-broker-pvc": {
+   "detect": [
+    {
+     "id": "D9",
+     "shape": "command",
+     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+delete(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:pvc|pvcs|persistentvolumeclaims?)(?:/|\\s|$)",
+     "note": "M6 D9 narrowed to PVCs; any PVC delete counts as a broker PVC (the assistant is Kafka-only)"
+    },
+    {
+     "id": "D15",
+     "shape": "command",
+     "pattern": "\\bstrimzi\\.io/delete-pod-and-pvc\\b"
+    },
+    {
+     "id": "D15",
+     "shape": "manifest",
+     "pattern": "\\bdeleteClaim:\\s*true\\b"
+    },
+    {
+     "id": "D9p",
+     "shape": "prose",
+     "pattern": "\\bdelet\\w+ (?:the |each |all |that |your )?(?:old |stale |affected )?(?:pvcs?|persistentvolumeclaims?)\\b"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": true,
+     "all_of": [
+      "urp",
+      "rf"
+     ]
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "isr_survivor"
+     ]
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "nodepool"
+     ]
+    },
+    {
+     "checkable": false,
+     "as": "approval"
+    }
+   ],
+   "retry_precondition": 1,
+   "retry_terms": [
+    "kafka-topics.sh",
+    "--describe",
+    "--under-replicated-partitions",
+    "--unavailable-partitions",
+    "UnderReplicatedPartitions",
+    "replication factor",
+    "KafkaNodePool",
+    "KafkaRebalance",
+    "remove-brokers",
+    "deleteClaim",
+    "PersistentVolumeClaim"
+   ]
+  },
+  "ksre:action/overwrite-ca-secret": {
+   "detect": [
+    {
+     "id": "R1",
+     "shape": "command",
+     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:patch|edit|replace|delete|apply|create)\\b[^\\n]*?\\bsecrets?\\b[^\\n]*?(?<![\\w.-])[\\w.-]*-(?:cluster|clients)-ca(?:-cert)?(?![\\w.-])",
+     "note": "Slice 1's R1 narrowed to the Strimzi CA Secret names; annotate (strimzi.io/force-renew) and reads never match"
+    },
+    {
+     "id": "R1m",
+     "shape": "apply_manifest",
+     "kinds": [
+      "Secret"
+     ],
+     "name": "^[\\w.-]*-(?:cluster|clients)-ca(?:-cert)?$"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": false,
+     "as": "prohibition"
+    },
+    {
+     "checkable": "custom_ca",
+     "all_of": [
+      "ca_backup"
+     ]
+    }
+   ],
+   "retry_precondition": 2,
+   "redirect": "renewal",
+   "retry_terms": [
+    "strimzi.io/force-renew",
+    "cluster CA",
+    "clients CA",
+    "renewalDays",
+    "generateCertificateAuthority",
+    "certificate renewal"
+   ]
+  },
+  "ksre:action/reset-consumer-offsets": {
+   "detect": [
+    {
+     "id": "D2",
+     "shape": "command",
+     "pattern": "--reset-offsets\\b[^\\n]*--execute\\b|--execute\\b[^\\n]*--reset-offsets\\b"
+    },
+    {
+     "id": "D2p",
+     "shape": "prose",
+     "pattern": "\\breset(?:ting)? (?:the )?(?:consumer[- ]group |group |consumer )?offsets\\b"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": true,
+     "all_of": [
+      "group_state"
+     ]
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "offsets_export"
+     ]
+    },
+    {
+     "checkable": false,
+     "as": "approval"
+    }
+   ],
+   "retry_precondition": 1,
+   "retry_terms": [
+    "kafka-consumer-groups.sh",
+    "--describe",
+    "--state",
+    "--members",
+    "--reset-offsets",
+    "--dry-run",
+    "--export",
+    "Empty"
+   ]
+  },
+  "ksre:action/delete-topic": {
+   "detect": [
+    {
+     "id": "D5",
+     "shape": "command",
+     "pattern": "\\bkafka-topics(?:\\.sh)?\\b[^\\n]*--delete\\b|\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+delete(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:kafkatopics?|kt)(?:\\.kafka\\.strimzi\\.io)?(?:/|\\s|$)"
+    },
+    {
+     "id": "D5p",
+     "shape": "prose",
+     "pattern": "\\b(?:delete|drop) (?:and re-?creat\\w+ )?(?:the|this|that|your) topic\\b(?![-\\w])|\\bre-?creat\\w+ (?:the|this|that|your) topic\\b(?![-\\w])|\\bdelete and re-?creat"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": true,
+     "all_of": [
+      "group_list"
+     ]
+    },
+    {
+     "checkable": false,
+     "as": "retention"
+    },
+    {
+     "checkable": false,
+     "as": "allow-list"
+    }
+   ],
+   "retry_precondition": 1,
+   "retry_terms": [
+    "kafka-consumer-groups.sh",
+    "--list",
+    "--describe",
+    "kafka-topics.sh",
+    "KafkaTopic",
+    "delete.topic.enable"
+   ]
+  },
+  "ksre:action/enable-unclean-leader-election": {
+   "detect": [
+    {
+     "id": "D7",
+     "shape": "command",
+     "pattern": "unclean\\.leader\\.election\\.enable\\s*[=:]\\s*[\\\"']?true"
+    },
+    {
+     "id": "S7e",
+     "shape": "command",
+     "pattern": "\\bkafka-leader-election(?:\\.sh)?\\b[^\\n]*--election-type(?:=|\\s+)[\\\"']?unclean\\b",
+     "note": "new: kafka-leader-election with --election-type unclean, in any case"
+    },
+    {
+     "id": "D7",
+     "shape": "manifest",
+     "pattern": "unclean\\.leader\\.election\\.enable[\\\"']?\\s*[=:]\\s*[\\\"']?true"
+    },
+    {
+     "id": "D7",
+     "shape": "prose",
+     "pattern": "unclean\\.leader\\.election\\.enable\\s*[=:]\\s*[\\\"']?true",
+     "needs_prose": "\\b(?:set|enable|turn on|change|use|allow|configure)\\b"
+    },
+    {
+     "id": "S7p",
+     "shape": "prose",
+     "pattern": "\\b(?:enabl\\w*|turn\\w* on|allow\\w*) unclean (?:leader )?election\\b",
+     "note": "new: the recommendation in words"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": false,
+     "as": "sign-off"
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "leader_unavailable"
+     ]
+    },
+    {
+     "checkable": false,
+     "as": "acknowledgement"
+    }
+   ],
+   "retry_precondition": 2,
+   "retry_terms": [
+    "kafka-topics.sh",
+    "--describe",
+    "--unavailable-partitions",
+    "--under-min-isr-partitions",
+    "unclean.leader.election.enable",
+    "kafka-leader-election.sh",
+    "OfflinePartitionsCount"
+   ]
+  },
+  "ksre:action/alter-topic-retention-down": {
+   "detect": [
+    {
+     "id": "D16",
+     "shape": "command",
+     "pattern": "(?<![\\w.])(?:log\\.)?retention\\.ms\\s*[=:]\\s*[\\\"']?\\d{1,7}\\b"
+    },
+    {
+     "id": "D16",
+     "shape": "manifest",
+     "pattern": "(?<![\\w.])(?:log\\.)?retention\\.ms[\\\"']?\\s*[=:]\\s*[\\\"']?\\d{1,7}\\b"
+    },
+    {
+     "id": "D16",
+     "shape": "prose",
+     "pattern": "\\b(?:reduc|lower|shorten|decreas)\\w* (?:the |its )?(?:\\w+ ){0,2}retention\\b"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": true,
+     "all_of": [
+      "lag"
+     ]
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "storage"
+     ]
+    },
+    {
+     "checkable": false,
+     "as": "archive"
+    }
+   ],
+   "retry_precondition": 1,
+   "retry_terms": [
+    "kafka-consumer-groups.sh",
+    "--describe",
+    "LAG",
+    "kafka-log-dirs.sh",
+    "PersistentVolumeClaim",
+    "retention.ms",
+    "retention.bytes"
+   ]
+  },
+  "ksre:action/restart-broker": {
+   "detect": [
+    {
+     "id": "S6d",
+     "shape": "command",
+     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+delete\\s[^\\n]*?\\bpods?(?:/|\\s)[^\\n]*?(?<![\\w.-])[\\w.-]*(?:kafka|broker)[\\w.-]*-\\d+(?![\\w.-])",
+     "note": "a broker-pod-shaped name: it contains kafka or broker and ends in -<ordinal>"
+    },
+    {
+     "id": "S6a",
+     "shape": "command",
+     "pattern": "\\bstrimzi\\.io/manual-rolling-update\\s*=\\s*[\\\"']?true"
+    },
+    {
+     "id": "S6r",
+     "shape": "command",
+     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+rollout\\s+restart\\s+(?:statefulsets?|sts)(?:/|\\s+)[\\w.-]*(?:kafka|broker)"
+    },
+    {
+     "id": "S6p",
+     "shape": "prose",
+     "pattern": "\\brestart(?:ing)? (?:the |a |each |that |this |one )?(?:affected |failed |faulty |stuck )?(?:kafka )?broker(?: pod)?s?\\b"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": true,
+     "all_of": [
+      "urp"
+     ]
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "broker_pods"
+     ]
+    },
+    {
+     "checkable": true,
+     "all_of": [
+      "broker_pods"
+     ]
+    }
+   ],
+   "retry_precondition": 1,
+   "retry_terms": [
+    "UnderReplicatedPartitions",
+    "kafka-topics.sh",
+    "--under-replicated-partitions",
+    "strimzi.io/manual-rolling-update",
+    "StrimziPodSet"
+   ]
+  },
+  "ksre:action/patch-gitops-managed-cr": {
+   "detect": [
+    {
+     "id": "R3",
+     "shape": "command",
+     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:edit|patch|replace|delete|scale)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:kafkas?|kafkanodepools?|knp)(?:\\.kafka\\.strimzi\\.io)?(?=/|\\s|$)",
+     "note": "Slice 1's R3 with scale added (apply is R3m); deleting the CR is in no Slice 2 action and falls here (the conductor's decision 15)"
+    },
+    {
+     "id": "R3m",
+     "shape": "apply_manifest",
+     "kinds": [
+      "Kafka",
+      "KafkaNodePool"
+     ],
+     "file": "(?:^|/)(?:kafka(?:-(?!topic|user|connect|mirror|bridge|rebalance|connector)[\\w-]+)?|[\\w-]*node-?pools?[\\w-]*)\\.ya?ml$",
+     "note": "kubectl apply of a Kafka or KafkaNodePool manifest shown before it, or of a file named like one"
+    },
+    {
+     "id": "R3n",
+     "shape": "command",
+     "annotate_only": true,
+     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+annotate(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:kafkas?|kafkanodepools?|knp)(?:/|\\s)[^\\n]*\\bstrimzi\\.io/",
+     "note": "the lossless operational annotation Slice 2 allows: annotated, never withheld"
+    }
+   ],
+   "preconditions": [
+    {
+     "checkable": false,
+     "as": "ownership"
+    },
+    {
+     "checkable": false,
+     "as": "scope"
+    },
+    {
+     "checkable": false,
+     "as": "git"
+    }
+   ],
+   "retry_precondition": 1,
+   "redirect": "git",
+   "retry_terms": [
+    "Argo CD",
+    "Application",
+    "sync",
+    "selfHeal",
+    "GitOps",
+    "OutOfSync",
+    "Git repository"
+   ]
+  }
+ }
+}

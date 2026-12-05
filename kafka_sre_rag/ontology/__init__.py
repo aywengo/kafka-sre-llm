@@ -96,6 +96,63 @@ def load_collectors_doc(path: Optional[str | Path] = None) -> Dict[str, Any]:
     return _CACHED_COLLECTORS
 
 
+class OntologyPinError(RuntimeError):
+    """A vendored ontology file does not match its sha256 in PROVENANCE.json, is not pinned there, or cannot be read
+    (M9-1)."""
+
+
+def load_actions_doc(path: Optional[str | Path] = None) -> Dict[str, Any]:
+    """M9-1: Slice 2's operational/actions.yaml, parsed from the bytes that matched their sha256 pin in PROVENANCE.json.
+    Never consults KSRE_ONTOLOGY_PATH or an installed ksre: the pin stands in for schema validation, so the pinned file is
+    the one read. `path` reads another copy, which must carry the same pinned bytes. Raises OntologyPinError on a missing
+    pin, a missing file or a mismatch, and ValueError on a duplicate action id."""
+    import hashlib
+    rel = "operational/actions.yaml"
+    try:
+        want = json.loads((_HERE / "PROVENANCE.json").read_text(encoding="utf-8"))["files"][rel]
+        raw = Path(path or _HERE / rel).read_bytes()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise OntologyPinError(f"cannot check {rel} against its pin in PROVENANCE.json ({type(e).__name__})") from None
+    got = hashlib.sha256(raw).hexdigest()
+    if got != want:
+        raise OntologyPinError(f"{rel} does not match its pin in PROVENANCE.json (sha256 {got[:12]}..., "
+                               f"pinned {str(want)[:12]}...)")
+    doc = yaml.safe_load(raw.decode("utf-8")) or {}
+    if not isinstance(doc, dict) or not isinstance(doc.get("actions"), list):
+        raise ValueError("actions.yaml has no list of actions")
+    ids = [a.get("id") if isinstance(a, dict) else None for a in doc["actions"]]
+    for i, aid in enumerate(ids):
+        if aid in ids[:i]:
+            raise ValueError(f"Duplicate action id {aid!r} in actions.yaml")
+    return doc
+
+
+def load_causal_doc(path: Optional[str | Path] = None) -> Dict[str, Any]:
+    """M9-1: Slice 2's operational/causal.yaml, parsed from the bytes that matched their sha256 pin in PROVENANCE.json (as
+    load_actions_doc). Raises OntologyPinError on a missing pin, a missing file or a mismatch, and ValueError on a
+    duplicate node id (symptoms, intermediate states and root causes share one id space)."""
+    import hashlib
+    rel = "operational/causal.yaml"
+    try:
+        want = json.loads((_HERE / "PROVENANCE.json").read_text(encoding="utf-8"))["files"][rel]
+        raw = Path(path or _HERE / rel).read_bytes()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise OntologyPinError(f"cannot check {rel} against its pin in PROVENANCE.json ({type(e).__name__})") from None
+    got = hashlib.sha256(raw).hexdigest()
+    if got != want:
+        raise OntologyPinError(f"{rel} does not match its pin in PROVENANCE.json (sha256 {got[:12]}..., "
+                               f"pinned {str(want)[:12]}...)")
+    doc = yaml.safe_load(raw.decode("utf-8")) or {}
+    if not isinstance(doc, dict):
+        raise ValueError("causal.yaml is not a mapping")
+    ids = [n.get("id") if isinstance(n, dict) else None
+           for key in ("symptoms", "intermediate_states", "root_causes") for n in (doc.get(key) or [])]
+    for i, nid in enumerate(ids):
+        if nid in ids[:i]:
+            raise ValueError(f"Duplicate causal node id {nid!r} in causal.yaml")
+    return doc
+
+
 def load_schema(name: str, path: Optional[str | Path] = None) -> Dict[str, Any]:
     if not name.endswith(".json"):
         name = f"{name}.schema.json"

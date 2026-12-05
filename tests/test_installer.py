@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1052,7 +1053,15 @@ class GeneratorB(Base):
         self.assertEqual(d["packages"], 67)
         self.assertEqual(d["pip_flags"], core.PIP_FLAGS)
         pins = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["RE"]["runtime_files_sha256"]
-        self.assertEqual(gen.verify_runtime(m, ROOT, pins), [])              # the 11 pinned files are as shipped
+        # M9-1 changed three of the runtime files on main after v4.1.0 (the safety gate): the manifest is checked against
+        # the files of the commit it records, and the working tree differs from it in exactly those three files
+        shipped = Path(self.tmp) / "shipped"
+        for rel in m["runtime"]["files"]:
+            write(shipped / rel, subprocess.run(["git", "-C", str(ROOT), "show", f"{m['runtime']['commit']}:{rel}"],
+                                                capture_output=True, check=True).stdout)
+        self.assertEqual(gen.verify_runtime(m, shipped, pins), [])           # the 11 pinned files are as shipped
+        self.assertEqual(sorted(x.split(":")[0] for x in gen.verify_runtime(m, ROOT, pins)),
+                         ["kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"])
         self.assertEqual(sorted(m["runtime"]["differs_from_re_pin"]),
                          ["kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"])
         self.assertRegex(m["runtime"]["commit"], r"^[0-9a-f]{40}$")
