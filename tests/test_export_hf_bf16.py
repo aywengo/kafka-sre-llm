@@ -1025,5 +1025,34 @@ class TestExportHfBf16StrictConformanceAndArchitecture(unittest.TestCase):
         self.assertIn("already exists", err.getvalue())
 
 
+class TestRewriteConfigMultimodalEos(unittest.TestCase):
+    """Top-level eos_token_id handling of rewrite_config in multimodal mode (synthetic dicts)."""
+
+    @staticmethod
+    def _base(eos):
+        cfg = {"model_type": "gemma4", "text_config": {"model_type": "gemma4_text", "eos_token_id": 1}}
+        if eos is not None:
+            cfg["eos_token_id"] = eos
+        return cfg
+
+    def test_source_list_kept_over_base_list(self) -> None:
+        src = {"model_type": "gemma4_text", "eos_token_id": [1, 106, 50], "text_config": {"eos_token_id": 1}}
+        out = E.rewrite_config(src, "multimodal", self._base([1, 106]))
+        self.assertEqual(out["eos_token_id"], [1, 106, 50])
+        self.assertEqual(out["text_config"]["eos_token_id"], 1)
+
+    def test_base_list_not_downgraded_to_scalar(self) -> None:
+        src = {"model_type": "gemma4_text", "eos_token_id": 1, "text_config": {"eos_token_id": 1}}
+        out = E.rewrite_config(src, "multimodal", self._base([1, 106]))
+        self.assertEqual(out["eos_token_id"], [1, 106])
+
+    def test_no_source_list_keeps_base_value(self) -> None:
+        src = {"model_type": "gemma4_text", "text_config": {"eos_token_id": 1}}
+        out = E.rewrite_config(src, "multimodal", self._base([1, 106]))
+        self.assertEqual(out["eos_token_id"], [1, 106])
+        out = E.rewrite_config(src, "multimodal", self._base(None))
+        self.assertNotIn("eos_token_id", out)
+
+
 if __name__ == "__main__":
     unittest.main()
