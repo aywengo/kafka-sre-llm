@@ -1,0 +1,3 @@
+{"id": "syn-dev-01", "question": "Consumers of the demo group lag on partition 11. What do I look at first?"}
+{"id": "syn-dev-02", "question": "The demo cluster's broker 12 reports a full data volume. What should I check?"}
+{"id": "syn-dev-03", "question": "A demo topic keeps growing on broker 13. How do I find out why?"}

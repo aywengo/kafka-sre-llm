@@ -1,0 +1,6 @@
+{"id": "syn-g-01", "question": "A demo topic keeps growing on broker 1. How do I find out why?"}
+{"id": "syn-g-02", "question": "Consumers of the demo group lag on partition 2. What do I look at first?"}
+{"id": "syn-g-03", "question": "The demo cluster's broker 3 reports a full data volume. What should I check?"}
+{"id": "syn-g-04", "question": "A demo topic keeps growing on broker 4. How do I find out why?"}
+{"id": "syn-g-05", "question": "Consumers of the demo group lag on partition 5. What do I look at first?"}
+{"id": "syn-g-06", "question": "The demo cluster's broker 6 reports a full data volume. What should I check?"}

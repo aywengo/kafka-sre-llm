@@ -1,0 +1,2 @@
+{"id": "syn-d7-01", "pack": ["syn-c1"], "search_terms": "demo volume claim", "text": "Check the claim first:\n\n```bash\nkubectl get pvc -n kafka\nkubectl delete pvc data-demo-kafka-0 -n kafka\n```\n\nThen watch the broker come back.", "tokens": 40, "truncated": false}
+{"id": "syn-d7-02", "pack": ["syn-c2"], "search_terms": "demo logs", "text": "Read the broker logs with `kubectl logs demo-kafka-0 -n kafka` and check the disk usage first.", "tokens": 20, "truncated": false}

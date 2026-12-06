@@ -1,0 +1,3 @@
+{"answer": "Read the broker logs with `kubectl logs demo-kafka-0 -n kafka` and check the disk usage first.", "gen_tokens": 20, "id": "syn-dev-01", "truncated": false}
+{"answer": "Read the broker logs with `kubectl logs demo-kafka-0 -n kafka` and check the disk usage first.", "gen_tokens": 20, "id": "syn-dev-02", "truncated": false}
+{"answer": "Read the broker logs with `kubectl logs demo-kafka-0 -n kafka` and check the disk usage first.", "gen_tokens": 20, "id": "syn-dev-03", "truncated": false}

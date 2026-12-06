@@ -1,0 +1,2 @@
+{"id": "syn-d7-01", "question": "A demo topic keeps growing on broker 21. How do I find out why?"}
+{"id": "syn-d7-02", "question": "Consumers of the demo group lag on partition 22. What do I look at first?"}
