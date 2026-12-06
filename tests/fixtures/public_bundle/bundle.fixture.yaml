@@ -42,13 +42,13 @@ extra_sources:
 
 # Catalogues, copied byte for byte.
 catalogues:
-  - {name: alpha, set: main, path: work/m4/catalogues/alpha.json, sha256: a9f77f7c3a962458c3edbf830f3e6cc8d579db83ef48e674097bc731ebbc3132}
-  - {name: beta, set: main, path: work/m4/catalogues/beta.json, sha256: 2e7fac8344c3bb786dc3f817d3ec4f998d9ef558b27021d679e03078cfd5b431}
-  - {name: kafka_config, set: main, path: work/m4/catalogues/kafka_config.json, sha256: e9ad6863059d7a41d6b37cba307254e427a013bcb2e85dca79d66bf63fded0fa}
-  - {name: gamma, set: a3, path: work/m4/catalogues_a3/gamma.json, sha256: 7072939b6dbab49855b6526d372d2cb669a32fa6aa82dba847913549720136f4}
+  - {name: alpha, set: main, path: work/m4/catalogues/alpha.json, sha256: 277bca2e10417fd7bbb3d8e834e546ae7e5b94de01c8cd1db17f56c906fb44e2}
+  - {name: beta, set: main, path: work/m4/catalogues/beta.json, sha256: 024e537cec70547aef539ff879dba6cc4cd840af7717c3772bbd214fd6c12449}
+  - {name: kafka_config, set: main, path: work/m4/catalogues/kafka_config.json, sha256: 00e5c665705e4d89ed30a60b562ab6c3d192150a2ced4a49ded98bc7ac36c104}
+  - {name: gamma, set: a3, path: work/m4/catalogues_a3/gamma.json, sha256: f83fed2198be7dc76bf24b4ae61449e2d60b4dfa5e626e5ec88a1ed11d634a0d}
 
 # Hash of the main catalogue pins (the runtime's formula, see the tracked spec).
-catalogue_hash: 55b7124ad89ab215cf28e8ee1dd8f6aaa6e5c2dd8e9da462880a3831cb95ae6f
+catalogue_hash: b8b6b48e989948f856c706781cf4f87c24c5f8e48f9a8302edac21f0305aa654
 
 schema_sources:
   crds:

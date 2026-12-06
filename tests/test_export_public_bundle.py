@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -304,8 +305,13 @@ class BundleContentTests(TempCase):
     def test_notice_lists_upstream_projects(self):
         notice = (self.out / "NOTICE").read_text(encoding="utf-8")
         self.assertIn("Apache-2.0", notice)
-        for comp in ("kafka 4.3.2", "strimzi 1.3.1", "argocd v3.6.1", "kubernetes v1.37.2"):
-            self.assertIn(comp, notice)
+        for text in ("- apache-kafka-tools: https://github.com/apache/kafka.git, ref 4.3.2, commit 0a6c96d3",
+                     "- strimzi-install: https://github.com/strimzi/strimzi-kafka-operator.git, ref 1.3.1, commit 555c3e0f",
+                     "- argocd-crds: https://github.com/argoproj/argo-cd.git, ref v3.6.1, commit 94037c4d",
+                     "- kubernetes-api: https://github.com/kubernetes/kubernetes.git, ref v1.37.2, commit c50e5395"):
+            self.assertIn(text, notice)
+        self.assertNotIn("Those projects are licensed under", notice)
+        self.assertIn("All content sources are licensed under the Apache License", notice)
 
 
 class RefusalTests(TempCase):
@@ -345,7 +351,7 @@ class RefusalTests(TempCase):
         os.symlink(outside, link)
         self.env.replace_in(self.env.spec, sha((FIXTURE / "data_root" / "catalogues_a3/gamma.json").read_bytes()),
                             sha(outside.read_bytes()))
-        self.assertIn("outside the data root", self.refuse())
+        self.assertIn("symlink component", self.refuse())
 
     def test_commit_differs_from_source_list(self):
         self.env.replace_in(self.env.spec, f"commit: {STRIMZI_COMMIT}", "commit: " + "a" * 40)
@@ -588,6 +594,48 @@ class RealSpecTests(unittest.TestCase):
             self.assertEqual(c["path"], f"raw_catalogue/{src}/{c['source_path']}")
         k = self.spec["schema_sources"]["kubernetes"]
         self.assertEqual(k["path"], f"raw_catalogue/{self.spec['upstream']['kubernetes']['source']}/{k['source_path']}")
+
+    def test_the_attribution_agrees_with_the_tracked_definitions_and_the_root_notice(self):
+        fact_sources = E.load_sources(REPO / "sources.yaml")
+        pins = json.loads((REPO / "kafka_sre_rag" / "frozen.json").read_text(encoding="utf-8"))["index"]["source_commits"]
+        self.assertEqual(set(self.spec["attributions"]), {"kubernetes"})
+        a = self.spec["attributions"]["kubernetes"]
+        self.assertEqual(a["licence"], fact_sources["kubernetes"]["license"])
+        self.assertEqual(a["licence"], "CC-BY-4.0")
+        self.assertEqual(a["repo"], fact_sources["kubernetes"]["repo"])
+        self.assertEqual(a["commit"], pins["kubernetes"])
+        self.assertEqual(fact_sources["kubernetes"]["ref"], pins["kubernetes"])
+        # the facts of item 6 of the tracked root NOTICE
+        root = " ".join((REPO / "NOTICE").read_text(encoding="utf-8").split())
+        for text in (a["title"], a["author"], a["repo"][:-len(".git")], a["commit"], a["licence_name"],
+                     a["licence_url"], a["copyright"], a["disclaimer"], a["source_note"].split(";")[0],
+                     "published at https://kubernetes.io/docs/"):
+            self.assertIn(text, root)
+        self.assertIn("are not endorsed by The Kubernetes Authors or The Linux Foundation", root)
+        self.assertIn("are not endorsed by The Kubernetes Authors or The Linux Foundation", a["non_endorsement"])
+        self.assertIn("catalogues/kubernetes.json", a["changes"])
+        self.assertIn("catalogues/semantic_rules.json", a["changes"])
+
+    def test_the_declared_source_equals_the_tracked_fetch_script(self):
+        self.assertEqual(set(self.spec["declared_sources"]), {"apache-kafka-api"})
+        d = self.spec["declared_sources"]["apache-kafka-api"]
+        text = (REPO / "scripts" / "fetch_maven_jars.py").read_text(encoding="utf-8")
+
+        def const(name):
+            return re.search(rf'^{name} = "([^"]+)"$', text, re.M).group(1)
+
+        self.assertEqual(const("CLONE_NAME"), "apache-kafka-api")
+        self.assertEqual((d["repo"], d["ref"], d["commit"], d["licence"]),
+                         (const("REPO"), const("REF"), const("COMMIT"), const("LICENCE")))
+        self.assertIn('KAFKA_SRC = "raw_catalogue/apache-kafka-api"',
+                      (REPO / "scripts" / "build_catalogues_a3.py").read_text(encoding="utf-8"))
+        # same repository and commit as the tracked entry of the catalogue source list
+        tools = self.sources["apache-kafka-tools"]
+        self.assertEqual((d["repo"], d["ref"], d["commit"], d["licence"]),
+                         (tools["repo"], tools["ref"], tools["commit"], tools["license"]))
+        # no tracked list defines it: the exporter refuses a declaration that shadows one
+        self.assertNotIn("apache-kafka-api", self.sources)
+        self.assertNotIn("apache-kafka-api", E.load_sources(REPO / "sources.yaml"))
 
     def test_version_and_unique_names(self):
         self.assertTrue(E.is_semver(self.spec["bundle_version"]))
@@ -1221,11 +1269,69 @@ class ReferenceRecordTests(unittest.TestCase):
             self.assertEqual((art["sha256"], art["role"]), (item["sha256"], "upstream_notice"))
 
     def test_the_notice_rebuilds_from_tracked_files_only(self):
-        sources = E.load_sources(REPO / "catalogue_sources.yaml")
+        # the spec (attributions, notices, facts) and the record's content_sources and frame count
         n = self.rec["facts"]["frames"]
-        text = E.render_notice(E.base_notice_sections(self.spec, sources) + E.fact_notice_sections(self.spec, n))
+        text = E.render_notice(E.base_notice_sections(self.spec, self.rec["content_sources"])
+                               + E.fact_notice_sections(self.spec, n))
         self.assertEqual(sha(text), self.arts["NOTICE"]["sha256"])
         self.assertEqual(len(text), self.arts["NOTICE"]["bytes"])
+        notice = text.decode("utf-8")
+        self.assertNotIn("Those projects are licensed under", notice)
+        self.assertIn("mixed-licence work", notice)
+        self.assertIn("Attribution: kubernetes", notice)
+        self.assertIn("The Kubernetes Authors", notice)
+        self.assertIn("catalogues/kubernetes.json and catalogues/semantic_rules.json taken from the source", " ".join(notice.split()))
+
+    def tracked_definition(self, name):
+        ctx = types.SimpleNamespace(
+            catalogue_sources=E.load_sources(REPO / "catalogue_sources.yaml"),
+            fact_sources=E.load_sources(REPO / "sources.yaml"),
+            pins=E.load_pins(REPO / "kafka_sre_rag" / "frozen.json"))
+        return E.resolve_source(name, self.spec, ctx)
+
+    def test_content_sources_equal_the_tracked_definitions(self):
+        content = self.rec["content_sources"]
+        self.assertEqual(sorted(content), ["apache-kafka", "apache-kafka-api", "apache-kafka-config", "apache-kafka-tools",
+                                           "argo-cd", "argocd-crds", "kafka-config-pages", "kubernetes",
+                                           "kubernetes-api", "strimzi", "strimzi-install"])
+        attributions = self.spec["attributions"]
+        for name, item in content.items():
+            definition = self.tracked_definition(name)
+            self.assertEqual({k: v for k, v in item.items() if k != "artifacts"}, definition, name)
+            self.assertTrue(item["licence"] == "Apache-2.0" or name in attributions, name)
+            self.assertEqual(item["artifacts"], sorted(set(item["artifacts"])), name)
+            for path in item["artifacts"]:
+                self.assertIn(path, self.arts, (name, path))
+                self.assertNotIn(self.arts[path]["role"], E.OWN_ROLES, (name, path))
+        # the one source that is not Apache-2.0 reaches exactly two catalogues
+        self.assertEqual([n for n, i in content.items() if i["licence"] != "Apache-2.0"], ["kubernetes"])
+        self.assertEqual(content["kubernetes"]["artifacts"],
+                         ["catalogues/kubernetes.json", "catalogues/semantic_rules.json"])
+        self.assertEqual(content["kubernetes"]["licence"], "CC-BY-4.0")
+        self.assertEqual(content["apache-kafka-api"]["artifacts"], ["catalogues/semantic_rules.json"])
+        # slices, notice and frames name the source of their own input
+        self.assertEqual([p for p in content["strimzi-install"]["artifacts"] if p.startswith("schemas/")],
+                         sorted(p for p in self.arts if p.startswith("schemas/strimzi/")))
+        self.assertEqual([p for p in content["argocd-crds"]["artifacts"] if p.startswith("schemas/")],
+                         sorted(p for p in self.arts if p.startswith("schemas/argocd/")))
+        self.assertIn("schemas/kubernetes/openapi-slice.json", content["kubernetes-api"]["artifacts"])
+        self.assertIn("notices/apache-kafka/NOTICE", content["apache-kafka"]["artifacts"])
+        self.assertIn("facts/fact_frames.kafka.jsonl", content["apache-kafka"]["artifacts"])
+        self.assertIn("facts/fact_frames.strimzi.jsonl", content["strimzi"]["artifacts"])
+
+    def test_every_artifact_has_the_licences_that_content_sources_gives(self):
+        drawn = E.artifact_licences(self.rec["content_sources"])
+        for path, art in self.arts.items():
+            if art["role"] in E.OWN_ROLES:
+                self.assertEqual(art["licences"], ["Apache-2.0"], path)
+                self.assertNotIn(path, drawn)
+            else:
+                self.assertEqual(art["licences"], drawn[path], path)
+        self.assertEqual(self.arts["catalogues/kubernetes.json"]["licences"], ["Apache-2.0", "CC-BY-4.0"])
+        self.assertEqual(self.arts["catalogues/semantic_rules.json"]["licences"], ["Apache-2.0", "CC-BY-4.0"])
+        self.assertEqual(sorted(p for p, a in self.arts.items() if "CC-BY-4.0" in a["licences"]),
+                         ["catalogues/kubernetes.json", "catalogues/semantic_rules.json"])
+        self.assertEqual(self.arts["notices/apache-kafka/NOTICE"]["licences"], ["Apache-2.0"])
 
     def test_frame_sources_equal_the_tracked_source_list_and_frozen_pins(self):
         fact_sources = E.load_sources(REPO / "sources.yaml")
@@ -1294,10 +1400,19 @@ class IdentityTests(TempCase):
         self.assertIn("manifest_sha256 differs from the pin", stdout)
         self.assertIn("FAIL", stdout)
 
+    def test_the_pin_is_accepted_in_upper_case(self):
+        rc, stdout, _ = run_main(["--verify", str(self.out), "--manifest-sha256", self.msha.upper()])
+        self.assertEqual(rc, 0, stdout)
+        self.assertIn("PASS", stdout)
+        wrong = ("A" * 63) + "B"
+        rc, stdout, _ = run_main(["--verify", str(self.out), "--manifest-sha256", wrong])
+        self.assertEqual(rc, 1)
+        self.assertIn("manifest_sha256 differs from the pin", stdout)
+
     def test_malformed_pin_and_pin_without_verify_are_usage_errors(self):
         rc, _, err = run_main(["--verify", str(self.out), "--manifest-sha256", "abc"])
         self.assertEqual(rc, 2)
-        self.assertIn("64 lowercase hex", err)
+        self.assertIn("64 hex", err)
         rc, _, err = run_main(self.env.args(self.new_out(), "--manifest-sha256", self.msha))
         self.assertEqual(rc, 2)
         self.assertIn("--manifest-sha256", err)
@@ -1731,6 +1846,16 @@ class FailureHandlingTests(TempCase):
         self.assertIn("No space left on device", err)
         self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.endswith(".part") or p.name == "x.tar"], [])
 
+    def test_a_failed_archive_leaves_a_complete_valid_bundle_directory(self):
+        out = self.new_out()
+        with mock.patch.object(E.tarfile, "open", side_effect=OSError(28, "No space left on device")):
+            rc, _, _ = run_main(self.env.args(out, "--archive", str(self.tmp / "x.tar")))
+        self.assertEqual(rc, 2)
+        self.assertEqual(E.verify_bundle(out)[0], [])
+        rc, _, err = run_main(self.env.args(out))  # a rerun into the same --out is refused
+        self.assertEqual(rc, 2)
+        self.assertIn("not empty", err)
+
     def test_a_pre_existing_temporary_name_is_refused_and_kept(self):
         part = self.tmp / ".x.tar.part"
         part.write_bytes(b"mine")
@@ -1807,6 +1932,436 @@ class VerifyTreeTests(TempCase):
         os.mkfifo(self.out / "pipe")
         self.assertIn("not a regular file: pipe", self.failing())
 
+
+
+# ---------------------------------------------------------------------------------------
+# content sources, licences, attributions
+
+
+ATTRIBUTION = """
+attributions:
+  kubernetes:
+    licence: CC-BY-4.0
+    licence_name: Creative Commons Attribution 4.0 International (CC BY 4.0)
+    licence_url: https://creativecommons.org/licenses/by/4.0/
+    title: Fixture documentation
+    author: The Fixture Authors
+    repo: https://github.com/kubernetes/website.git
+    commit: 18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8
+    source_note: fixture pin
+    copyright: The Fixture Authors
+    changes: identifiers were extracted into catalogues/gamma.json.
+    non_endorsement: This bundle is not endorsed by The Fixture Authors.
+    disclaimer: The fixture documentation is provided without warranties.
+"""
+GAMMA_ORIGIN = '"origin": "raw/strimzi/documentation/modules/x.adoc"'
+K8S_REF = ', "also": "raw/kubernetes/content/en/docs/tasks/x.md"'
+P_NOTICE_ART = "notices/apache-kafka/NOTICE"
+
+
+class ContentSourceTests(TempCase):
+    """G1: content sources, licences, attributions."""
+
+    def gamma_edit(self, new_origin_text: str) -> None:
+        self.env.change_input(P_GAMMA, GAMMA_ORIGIN, new_origin_text)
+
+    def add_k8s_ref(self) -> None:
+        self.gamma_edit(GAMMA_ORIGIN + K8S_REF)
+
+    def add_attribution(self, text: str = ATTRIBUTION) -> None:
+        with open(self.env.spec, "a", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def refuse(self) -> str:
+        out = self.new_out()
+        rc, stdout, err = run_main(self.env.args(out))
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(stdout, "")
+        self.assertFalse(out.exists())
+        return err
+
+    def test_the_fixture_bundle_lists_its_sources_and_licences(self):
+        m = self.manifest(self.export())
+        cs = m["content_sources"]
+        self.assertEqual(sorted(cs), ["apache-kafka", "apache-kafka-tools", "argocd-crds", "kafka-config-pages",
+                                      "kubernetes-api", "strimzi", "strimzi-install"])
+        self.assertEqual(cs["apache-kafka-tools"], {
+            "repo": "https://github.com/apache/kafka.git", "ref": "4.3.2",
+            "commit": "0a6c96d3b61167f1141df2032f25f10fd6e118fe", "licence": "Apache-2.0",
+            "artifacts": ["catalogues/alpha.json"]})
+        # a name of sources.yaml: the commit comes from the frozen pins
+        self.assertEqual(cs["apache-kafka"]["commit"], "0a6c96d3b61167f1141df2032f25f10fd6e118fe")
+        self.assertEqual(cs["apache-kafka"]["artifacts"], ["facts/fact_frames.kafka.jsonl", P_NOTICE_ART])
+        self.assertEqual(cs["strimzi-install"]["artifacts"],
+                         ["catalogues/beta.json", "schemas/strimzi/kafkas.kafka.strimzi.io.json"])
+        self.assertEqual(cs["strimzi"]["artifacts"], ["catalogues/gamma.json", "facts/fact_frames.strimzi.jsonl"])
+        self.assertEqual(cs["kubernetes-api"]["artifacts"], ["schemas/kubernetes/openapi-slice.json"])
+        for a in m["artifacts"]:
+            self.assertEqual(a["licences"], ["Apache-2.0"], a["path"])
+        self.assertEqual(E.verify_bundle(self.tmp / "out1")[0], [])
+
+    def test_a_cc_by_catalogue_with_an_attribution_exports_and_the_notice_names_it(self):
+        self.add_k8s_ref()
+        self.add_attribution()
+        out = self.export()
+        m = self.manifest(out)
+        k = m["content_sources"]["kubernetes"]
+        self.assertEqual(k, {"repo": "https://github.com/kubernetes/website.git",
+                             "ref": "18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8",
+                             "commit": "18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8", "licence": "CC-BY-4.0",
+                             "artifacts": ["catalogues/gamma.json"]})
+        arts = {a["path"]: a for a in m["artifacts"]}
+        # two licences on one artifact, sorted; the others keep one
+        self.assertEqual(arts["catalogues/gamma.json"]["licences"], ["Apache-2.0", "CC-BY-4.0"])
+        self.assertEqual(arts["catalogues/alpha.json"]["licences"], ["Apache-2.0"])
+        for own in ("LICENSE", "NOTICE", "facts/fact-frame.schema.json", "facts/kb_index.json"):
+            self.assertEqual(arts[own]["licences"], ["Apache-2.0"], own)
+        self.assertEqual(m["content_sources"]["strimzi"]["artifacts"],
+                         ["catalogues/gamma.json", "facts/fact_frames.strimzi.jsonl"])
+        notice = (out / "NOTICE").read_text(encoding="utf-8")
+        flat = " ".join(notice.split())
+        for text in ("This bundle is a mixed-licence work", "for everything except the parts of catalogues/gamma.json "
+                     "taken from the source kubernetes", "Attribution: kubernetes", "Title of the work: Fixture documentation",
+                     "Author: The Fixture Authors", "commit 18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8 (fixture pin)",
+                     "Licence: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+                     "Changes were made: identifiers were extracted into catalogues/gamma.json.",
+                     "This bundle is not endorsed by The Fixture Authors.",
+                     "The fixture documentation is provided without warranties.",
+                     "- kubernetes: https://github.com/kubernetes/website.git"):
+            self.assertIn(text, flat)
+        self.assertNotIn("All content sources are licensed under the Apache License", notice)
+        self.assertEqual(E.verify_bundle(out)[0], [])
+
+    def test_the_same_catalogue_without_an_attribution_is_refused(self):
+        self.add_k8s_ref()
+        err = self.refuse()
+        self.assertIn("kubernetes", err)
+        self.assertIn("CC-BY-4.0", err)
+        self.assertIn("no attribution", err)
+
+    def test_an_attribution_that_no_artifact_draws_on_is_refused(self):
+        self.add_attribution()
+        self.assertIn("no artifact draws on", self.refuse())
+
+    def test_an_attribution_that_differs_from_the_tracked_definition_is_refused(self):
+        for old, new, needle in (
+                ("    licence: CC-BY-4.0\n", "    licence: CC-BY-3.0\n", "licence"),
+                ("    repo: https://github.com/kubernetes/website.git\n",
+                 "    repo: https://github.com/kubernetes/other.git\n", "repo"),
+                ("    commit: 18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8\n", "    commit: " + "a" * 40 + "\n", "commit")):
+            with self.subTest(field=needle):
+                self.setUp()
+                self.add_k8s_ref()
+                self.add_attribution(ATTRIBUTION.replace(old, new))
+                self.assertIn(f"attributions.kubernetes: {needle}", self.refuse())
+
+    def test_the_attribution_must_have_all_its_fields(self):
+        self.add_k8s_ref()
+        self.add_attribution(ATTRIBUTION.replace("    disclaimer: The fixture documentation is provided without warranties.\n", ""))
+        self.assertIn("attributions.kubernetes", self.refuse())
+
+    def test_an_unknown_source_name_in_a_sources_block_is_refused(self):
+        self.gamma_edit(GAMMA_ORIGIN + ', "sources": {"no-such-source": {"license": "Apache-2.0"}}')
+        self.assertIn("'no-such-source'", self.refuse())
+
+    def test_an_unknown_source_name_in_a_path_reference_is_refused(self):
+        for ref in ("raw/no-such-source/a.md", "raw_catalogue/no-such-source/a.md"):
+            with self.subTest(ref=ref):
+                self.setUp()
+                self.gamma_edit(GAMMA_ORIGIN + f', "also": "{ref}"')
+                self.assertIn("'no-such-source'", self.refuse())
+
+    def test_a_path_reference_must_start_at_a_path_boundary(self):
+        # "withdraw/x/" and "myraw_catalogue/x/" are not path references
+        self.gamma_edit(GAMMA_ORIGIN + ', "also": "withdraw/x/y and myraw_catalogue/z/w"')
+        self.export()
+
+    def test_a_licence_in_a_sources_block_that_differs_from_the_tracked_definition_is_refused(self):
+        self.gamma_edit(GAMMA_ORIGIN + ', "sources": {"strimzi-install": {"license": "MIT"}}')
+        err = self.refuse()
+        self.assertIn("states licence 'MIT'", err)
+        self.assertIn("strimzi-install", err)
+        self.setUp()
+        self.gamma_edit(GAMMA_ORIGIN + ', "sources": {"strimzi-install": {"license": "Apache-2.0"}}')
+        self.export()
+
+    def test_a_block_that_states_the_licence_of_a_cc_by_source_must_agree_too(self):
+        self.gamma_edit(GAMMA_ORIGIN + ', "sources": {"kubernetes": {"license": "Apache-2.0"}}')
+        self.add_attribution()
+        self.assertIn("states licence 'Apache-2.0'", self.refuse())
+
+    def test_a_malformed_sources_block_is_refused(self):
+        self.gamma_edit(GAMMA_ORIGIN + ', "sources": ["strimzi"]')
+        self.assertIn("sources block is not a mapping", self.refuse())
+
+    def test_a_catalogue_with_no_content_source_is_refused(self):
+        self.gamma_edit('"origin": "no source here"')
+        self.assertIn("no content source found", self.refuse())
+
+    def test_a_catalogue_that_is_not_json_is_refused(self):
+        self.gamma_edit('"origin": "x"}\n{"y"')
+        self.assertIn("not valid", self.refuse())
+
+    def test_a_declared_source_resolves_a_name_that_no_tracked_list_defines(self):
+        self.gamma_edit(GAMMA_ORIGIN + ', "also": "raw_catalogue/apache-kafka-api/x.java"')
+        self.assertIn("'apache-kafka-api'", self.refuse())
+        self.setUp()
+        self.gamma_edit(GAMMA_ORIGIN + ', "also": "raw_catalogue/apache-kafka-api/x.java"')
+        self.add_declared("apache-kafka-api")
+        m = self.manifest(self.export())
+        self.assertEqual(m["content_sources"]["apache-kafka-api"], {
+            "repo": "https://github.com/apache/kafka.git", "ref": "4.3.2",
+            "commit": "0a6c96d3b61167f1141df2032f25f10fd6e118fe", "licence": "Apache-2.0",
+            "artifacts": ["catalogues/gamma.json"]})
+
+    def add_declared(self, name: str, licence: str = "Apache-2.0", commit: str = "0a6c96d3b61167f1141df2032f25f10fd6e118fe") -> None:
+        with open(self.env.spec, "a", encoding="utf-8") as fh:
+            fh.write(f"\ndeclared_sources:\n  {name}:\n    repo: https://github.com/apache/kafka.git\n"
+                     f"    ref: 4.3.2\n    commit: {commit}\n    licence: {licence}\n")
+
+    def test_a_declaration_that_repeats_a_tracked_name_is_refused(self):
+        self.add_declared("strimzi-install")
+        self.assertIn("declared in the spec and is also in a tracked source list", self.refuse())
+
+    def test_a_declared_non_apache_source_needs_an_attribution_too(self):
+        self.gamma_edit(GAMMA_ORIGIN + ', "also": "raw_catalogue/apache-kafka-api/x.java"')
+        self.add_declared("apache-kafka-api", licence="MIT")
+        self.assertIn("no attribution", self.refuse())
+
+    def test_a_bad_declaration_is_refused(self):
+        self.add_declared("apache-kafka-api", commit="abc")
+        self.assertIn("declared_sources.apache-kafka-api.commit", self.refuse())
+
+    def test_a_source_of_sources_yaml_without_a_frozen_pin_is_refused(self):
+        self.add_k8s_ref()
+        self.add_attribution()
+        frozen = json.loads(self.env.frozen.read_text(encoding="utf-8"))
+        del frozen["index"]["source_commits"]["kubernetes"]
+        self.env.frozen.write_text(json.dumps(frozen), encoding="utf-8")
+        err = self.refuse()
+        self.assertIn("source 'kubernetes' has no commit in the frozen pins", err)
+
+    def test_a_cc_by_source_in_a_frame_is_still_refused_even_with_an_attribution(self):
+        self.add_attribution()
+
+        def to_k8s(r):
+            r["sources"][0].update(source="kubernetes", commit="18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8",
+                                   path="raw/kubernetes/content/x.md")
+        rows = self.env.entry_rows()
+        for r in rows:
+            if r["id"] == "kbe-0001":
+                to_k8s(r)
+        self.env.set_entries(rows)
+        self.assertIn("not Apache-2.0", self.refuse())
+
+    def test_the_notice_is_the_same_for_the_same_inputs(self):
+        self.add_k8s_ref()
+        self.add_attribution()
+        a, b = self.export(), self.export()
+        self.assertEqual((a / "NOTICE").read_bytes(), (b / "NOTICE").read_bytes())
+
+
+class ContentVerifyTests(TempCase):
+    """G1: --verify checks content_sources and licences against each other."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.export()
+
+    def problems(self, fn) -> str:
+        rewrite_consistently(self.out, fn)
+        rc, stdout, _ = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 1, stdout)
+        return stdout
+
+    def test_a_fresh_bundle_passes(self):
+        self.assertEqual(E.verify_bundle(self.out)[0], [])
+
+    def test_a_changed_licences_field_fails(self):
+        def change(m):
+            for a in m["artifacts"]:
+                if a["path"] == "catalogues/alpha.json":
+                    a["licences"] = ["CC-BY-4.0"]
+        self.assertIn("artifact catalogues/alpha.json has licences ['CC-BY-4.0'], content_sources gives ['Apache-2.0']",
+                      self.problems(change))
+
+    def test_a_missing_or_malformed_licences_field_fails(self):
+        for value in ("drop", [], "Apache-2.0", [1]):
+            with self.subTest(value=value):
+                self.setUp()
+
+                def change(m, value=value):
+                    for a in m["artifacts"]:
+                        if a["path"] == "catalogues/beta.json":
+                            if value == "drop":
+                                del a["licences"]
+                            else:
+                                a["licences"] = value
+                self.assertIn("artifact catalogues/beta.json has no licences list", self.problems(change))
+
+    def test_a_changed_source_licence_fails(self):
+        def change(m):
+            m["content_sources"]["strimzi"]["licence"] = "CC-BY-4.0"
+        out = self.problems(change)
+        self.assertIn("artifact facts/fact_frames.strimzi.jsonl has licences ['Apache-2.0'], content_sources gives ['CC-BY-4.0']", out)
+        self.assertIn("manifest facts.sources.strimzi disagrees with content_sources", out)
+
+    def test_a_source_that_names_a_missing_artifact_fails(self):
+        def change(m):
+            m["content_sources"]["strimzi"]["artifacts"].append("catalogues/nope.json")
+        self.assertIn("content_sources.strimzi names catalogues/nope.json, which is not an artifact", self.problems(change))
+
+    def test_an_artifact_that_no_source_names_fails(self):
+        def change(m):
+            m["content_sources"]["apache-kafka-tools"]["artifacts"] = ["catalogues/beta.json"]
+        out = self.problems(change)
+        self.assertIn("artifact catalogues/alpha.json is named by no content source", out)
+
+    def test_an_own_file_named_by_a_source_fails(self):
+        def change(m):
+            m["content_sources"]["strimzi"]["artifacts"].append("NOTICE")
+            m["content_sources"]["strimzi"]["artifacts"].sort()
+        self.assertIn("content_sources.strimzi names NOTICE, which is this project's own file", self.problems(change))
+
+    def test_an_own_file_with_another_licence_fails(self):
+        def change(m):
+            for a in m["artifacts"]:
+                if a["path"] == "LICENSE":
+                    a["licences"] = ["MIT"]
+        self.assertIn("artifact LICENSE has licences ['MIT'], content_sources gives ['Apache-2.0']", self.problems(change))
+
+    def test_missing_or_malformed_content_sources_fail(self):
+        def drop(m):
+            del m["content_sources"]
+        self.assertIn("manifest field missing: content_sources", self.problems(drop))
+        self.setUp()
+
+        def empty(m):
+            m["content_sources"] = {}
+        self.assertIn("content_sources is not a non-empty object", self.problems(empty))
+        self.setUp()
+
+        def bad(m):
+            m["content_sources"]["strimzi"] = {"repo": "x", "commit": "y"}
+            m["content_sources"]["apache-kafka"]["artifacts"] = []
+            m["content_sources"]["kubernetes-api"]["artifacts"] = ["b", "a"]
+        out = self.problems(bad)
+        self.assertIn("content_sources.strimzi lacks repo, commit or licence", out)
+        self.assertIn("content_sources.apache-kafka.artifacts is not a non-empty list of paths", out)
+        self.assertIn("content_sources.kubernetes-api.artifacts is not sorted and unique", out)
+
+
+class FactsSourcesVerifyTests(TempCase):
+    """G3: the three problems that --verify reports for facts.sources."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.export()
+
+    def run_verify(self, fn) -> str:
+        rewrite_consistently(self.out, fn)
+        rc, stdout, _ = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 1, stdout)
+        return stdout
+
+    def test_a_commit_that_differs_from_the_frames_fails(self):
+        def change(m):
+            m["facts"]["sources"]["apache-kafka"]["commit"] = "f" * 40
+        self.assertIn("frame source apache-kafka disagrees with manifest facts.sources", self.run_verify(change))
+
+    def test_a_repo_that_differs_from_the_frames_fails(self):
+        def change(m):
+            m["facts"]["sources"]["strimzi"]["repo"] = "https://example.org/other.git"
+        self.assertIn("frame source strimzi disagrees with manifest facts.sources", self.run_verify(change))
+
+    def test_a_source_without_a_licence_fails(self):
+        def change(m):
+            del m["facts"]["sources"]["apache-kafka"]["licence"]
+        self.assertIn("manifest facts.sources.apache-kafka lacks repo, commit or licence", self.run_verify(change))
+
+    def test_a_missing_or_empty_sources_block_fails(self):
+        def drop(m):
+            del m["facts"]["sources"]
+        self.assertIn("manifest facts.sources is missing", self.run_verify(drop))
+        self.setUp()
+
+        def empty(m):
+            m["facts"]["sources"] = {}
+        out = self.run_verify(empty)
+        self.assertIn("manifest facts.sources is missing", out)
+        self.assertIn("frame source apache-kafka disagrees with manifest facts.sources", out)
+
+
+# ---------------------------------------------------------------------------------------
+# symlinks below the data root
+
+
+class SymlinkInputTests(TempCase):
+    """G2: no component below the data root may be a symlink, and the file must be a regular file."""
+
+    def refuse(self) -> str:
+        out = self.new_out()
+        rc, stdout, err = run_main(self.env.args(out))
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(stdout, "")
+        self.assertFalse(out.exists())
+        return err
+
+    def test_a_file_symlink_in_an_allowed_directory_to_another_directory_of_the_data_root(self):
+        target = self.env.root / "work" / "elsewhere" / "gamma.json"
+        target.parent.mkdir(parents=True)
+        shutil.copy(self.env.root / P_GAMMA, target)
+        (self.env.root / P_GAMMA).unlink()
+        os.symlink(target, self.env.root / P_GAMMA)  # same bytes, so the pin matches
+        err = self.refuse()
+        self.assertIn("symlink component", err)
+        self.assertIn(P_GAMMA, err)
+        self.assertNotIn(str(self.tmp), err)
+
+    def test_a_relative_file_symlink_is_refused_too(self):
+        link = self.env.root / P_GAMMA
+        data = link.read_bytes()
+        link.unlink()
+        (self.env.root / "work" / "m4" / "hidden.json").write_bytes(data)
+        os.symlink("../hidden.json", link)
+        self.assertIn("symlink component", self.refuse())
+
+    def test_an_allowed_directory_that_is_a_symlink(self):
+        real = self.env.root / "work" / "m4" / "real_a3"
+        os.rename(self.env.root / "work" / "m4" / "catalogues_a3", real)
+        os.symlink(real, self.env.root / "work" / "m4" / "catalogues_a3")
+        err = self.refuse()
+        self.assertIn("symlink component (work/m4/catalogues_a3)", err)
+
+    def test_a_directory_symlink_higher_up_is_refused(self):
+        os.rename(self.env.root / "raw_catalogue", self.env.root / "moved")
+        os.symlink(self.env.root / "moved", self.env.root / "raw_catalogue")
+        self.assertIn("symlink component (raw_catalogue)", self.refuse())
+
+    def test_an_input_that_is_a_directory_or_a_fifo_is_refused(self):
+        link = self.env.root / P_GAMMA
+        link.unlink()
+        os.mkfifo(link)  # not read: the kind of file is checked first
+        self.assertIn("not a regular file", self.refuse())
+        link.unlink()
+        link.mkdir()
+        self.assertIn("not a regular file", self.refuse())
+
+    def test_a_parent_that_is_a_file_is_refused(self):
+        shutil.rmtree(self.env.root / "raw" / "apache-kafka")
+        (self.env.root / "raw" / "apache-kafka").write_text("x", encoding="utf-8")
+        self.assertIn("is not a directory", self.refuse())
+
+    def test_the_data_root_itself_may_be_a_symlink(self):
+        link = self.tmp / "data_root_link"
+        os.symlink(self.env.root, link)
+        out_direct = self.export()
+        args = self.env.args(self.new_out())
+        args[args.index("--data-root") + 1] = str(link)
+        out_via_link = Path(args[1])
+        rc, _, err = run_main(args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(tree(out_direct), tree(out_via_link))
 
 
 class HelperTests(unittest.TestCase):

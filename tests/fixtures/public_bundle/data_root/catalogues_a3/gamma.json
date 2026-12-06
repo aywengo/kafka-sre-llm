@@ -1,1 +1,1 @@
-{"rules": ["no restart during rebalance"]}
+{"rules": ["no restart during rebalance"], "origin": "raw/strimzi/documentation/modules/x.adoc"}

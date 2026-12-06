@@ -2,9 +2,9 @@
 #
 # This file is the allowlist: the exporter reads only the files named here, each as a path
 # relative to the data root (given on the command line) with a sha256 pin. It refuses a
-# missing file, a changed file, an absolute path, a '..' component and a symlink that leaves
-# the data root. The upstream commits and refs below are cross-checked against the tracked
-# catalogue_sources.yaml at every run.
+# missing file, a changed file, an absolute path, a '..' component, a symlink at any component
+# below the data root and a file that is not a regular file. The upstream commits and refs below
+# are cross-checked against the tracked catalogue_sources.yaml at every run.
 format: kafka-sre-public-bundle/1
 name: kafka-sre-public-bundle
 bundle_version: 0.1.0
@@ -164,3 +164,50 @@ facts:
   models_note: >-
     DeepSeek and GLM wrote and checked the entries locally, on the project's own machine, as open-weight
     models on a local server.
+
+# Sources that a catalogue names (in its `sources` block or in a raw/<name>/ path reference) and that
+# no tracked source list defines. The exporter refuses a name that no tracked list and no entry here
+# defines, and refuses an entry here whose name a tracked list also defines.
+#
+# apache-kafka-api is the sparse clone of apache/kafka that scripts/fetch_maven_jars.py --clone makes
+# into raw_catalogue/apache-kafka-api/ for the a3 catalogue semantic_rules.json (scripts/build_catalogues_a3.py
+# reads it as KAFKA_SRC). Its definition is in the tracked scripts/fetch_maven_jars.py: CLONE_NAME, REPO,
+# REF, COMMIT and LICENCE (the script records them for the clone). The same repository and commit are the
+# entry apache-kafka-tools of the tracked catalogue_sources.yaml. A test compares this entry with those
+# constants.
+declared_sources:
+  apache-kafka-api:
+    repo: https://github.com/apache/kafka.git
+    ref: 4.3.2
+    commit: 0a6c96d3b61167f1141df2032f25f10fd6e118fe
+    licence: Apache-2.0
+
+# Attributions. A source with a licence other than Apache-2.0 is refused unless it has an entry here.
+# The entry's licence, repo and commit must equal the tracked definition of the source (sources.yaml
+# and kafka_sre_rag/frozen.json for the Kubernetes website). The facts are those of item 6 of the
+# tracked NOTICE of this repository (the Kubernetes website documentation); a test compares them.
+# The sentence of the changes is written for this use of the material. Whether this bundle may
+# redistribute the CC BY 4.0 parts, and this wording, is for the repository owner to confirm
+# (docs/public_bundle.md, "Before publishing a release artifact").
+attributions:
+  kubernetes:
+    licence: CC-BY-4.0
+    licence_name: Creative Commons Attribution 4.0 International (CC BY 4.0)
+    licence_url: https://creativecommons.org/licenses/by/4.0/
+    title: Kubernetes Documentation (content/en/docs/concepts and content/en/docs/tasks)
+    author: The Kubernetes Authors
+    repo: https://github.com/kubernetes/website.git
+    commit: 18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8
+    source_note: default branch of 2026-11-11, no tag; published at https://kubernetes.io/docs/
+    copyright: The Kubernetes Authors (copyright_k8s in hugo.toml of the checkout)
+    changes: >-
+      identifiers and command-line flags seen in the documentation examples, and short quoted passages,
+      were extracted from the pages into the catalogues catalogues/kubernetes.json and
+      catalogues/semantic_rules.json.
+    non_endorsement: >-
+      This bundle and the files that contain these extracts are not endorsed by The Kubernetes Authors
+      or The Linux Foundation.
+    disclaimer: >-
+      The Kubernetes documentation is licensed under CC BY 4.0 and is provided without warranties, as
+      set out in Section 5 of that licence (Disclaimer of Warranties and Limitation of Liability),
+      https://creativecommons.org/licenses/by/4.0/legalcode.

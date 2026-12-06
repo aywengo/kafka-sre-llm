@@ -12,11 +12,15 @@ Argo CD and Kubernetes:
 It is public data only. It holds no model weights, no prompt text, no private path and no secret. Every file is
 pinned by a sha256 hash, so a consumer can check the whole bundle offline.
 
-The consumer is the offline verifier `aywengo/kafka-sre-verifier-mcp`. It loads the bundle as plain
-files and does not import this repository. Loading the bundle there is a later issue; this change
-only produces and checks the bundle.
+It is a mixed-licence work. Most of it is Apache License 2.0; the parts of two catalogues taken from
+the Kubernetes website documentation are CC BY 4.0 and need an attribution (see "Content sources and
+licences").
 
-Publishing a release artifact is not part of this change. Nothing here uploads or pushes anything.
+The consumer is the offline verifier `aywengo/kafka-sre-verifier-mcp`. It loads the bundle as plain
+files and does not import this repository. Loading the bundle in the verifier is tracked separately.
+
+This repository produces and checks the bundle. It does not publish a release artifact of it, and
+nothing in it uploads or pushes anything.
 
 ## Layout
 
@@ -24,7 +28,7 @@ Publishing a release artifact is not part of this change. Nothing here uploads o
 manifest.json                       the inventory and the pins
 SHA256SUMS                          sha256 of every other file
 LICENSE                             Apache License 2.0
-NOTICE                              upstream projects, statement of changes, caveats of the fact frames, model licences
+NOTICE                              content sources and licences, attribution, statement of changes, caveats of the fact frames, model licences
 notices/apache-kafka/NOTICE         the upstream NOTICE file of Apache Kafka, copied byte for byte
 catalogues/<name>.json              11 catalogues, copied byte for byte
 schemas/strimzi/<plural>.<group>.json    10 custom resource definitions
@@ -60,9 +64,10 @@ Left out on purpose:
 | `name`, `bundle_version` | Name and semantic version of the bundle |
 | `upstream` | For `kafka`, `strimzi`, `argocd`, `kubernetes`: `version`, `repo`, `commit` of the pinned upstream |
 | `extra_sources` | Upstream sources that feed a catalogue but are not a component (`kafka-config-pages`) |
+| `content_sources` | For every source that any artifact draws on: `repo`, `commit`, `ref` (when the source has one), `licence`, and the sorted `artifacts` that draw on it (see "Content sources and licences") |
 | `ontology` | `version`, `source_repository`, `source_commit`, `slice` of the ontology slice whose collector file the rule table is checked against |
 | `inputs` | `catalogue_hash` and `catalogue_a3_files` (see below) |
-| `artifacts` | One entry per file except `manifest.json` and `SHA256SUMS`: `path`, `sha256`, `bytes`, `role`. Sorted by Unicode code point of `path`. |
+| `artifacts` | One entry per file except `manifest.json` and `SHA256SUMS`: `path`, `sha256`, `bytes`, `role`, `licences` (the sorted licences of the content sources of the file). Sorted by Unicode code point of `path`. |
 | `counts` | Numbers of catalogues, schema slices, Kubernetes roots and definitions, artifacts, fact frames, conditional frames and frames with a collector |
 | `facts` | See below |
 | `bundle_sha256` | The hash of the artifact list (see "Verify a bundle offline") |
@@ -93,6 +98,68 @@ are in the bundle, so a set hash would match nothing that is published.
 | `ontology_collectors_sha256` | sha256 of the ontology `collectors.yaml` the rules were checked against |
 | `sources` | For each source name used by a frame (`apache-kafka`, `strimzi`): `repo`, `commit`, `licence`, taken from `sources.yaml` and `kafka_sre_rag/frozen.json` |
 | `audit` | The audit result of the entries (see "Caveats") |
+
+## Content sources and licences
+
+Every artifact says which sources it draws on and under which licences. The exporter derives this
+mechanically and records it in the manifest.
+
+- For a catalogue, the content sources are the union of the names in its own `sources` block (when it
+  has one) and the names found in `raw/<name>/` and `raw_catalogue/<name>/` path references in the
+  bytes of the file. A catalogue with no such name is refused, because its licence would be unknown.
+- A schema slice and the upstream NOTICE take the name from their input path (`raw_catalogue/<name>/...`,
+  `raw/<name>/...`). A fact-frame file takes the source names of its frames.
+- Every name must resolve to a tracked definition: an entry of `catalogue_sources.yaml` (repo, ref,
+  commit, licence), or of `sources.yaml` (repo, ref, licence; the commit from `index.source_commits`
+  of `kafka_sre_rag/frozen.json`). A name that neither list defines is refused, unless the spec
+  declares it in `declared_sources` with repo, ref, commit and licence, taken from a tracked file that
+  the spec's comment names. The tracked 0.1.0 spec declares one: `apache-kafka-api`, the sparse clone of
+  `apache/kafka` in `raw_catalogue/apache-kafka-api/` that `scripts/fetch_maven_jars.py --clone` makes
+  for the a3 catalogue `semantic_rules.json`. Its repo, ref, commit and licence are the constants
+  `REPO`, `REF`, `COMMIT` and `LICENCE` of that script (a test compares them), and are the same repo and
+  commit as `apache-kafka-tools` in `catalogue_sources.yaml`. A declaration of a name that a tracked
+  list defines is refused.
+- When a catalogue's `sources` block states a licence for a source, it must equal the tracked
+  definition's licence, or the export is refused.
+- `Apache-2.0` is allowed. Any other licence is refused unless the spec has an `attributions` entry for
+  that source name. The entry holds the licence, its name and URL, the title of the work, the author,
+  the repo and commit, the copyright, the sentence of the changes, the non-endorsement sentence and the
+  warranty disclaimer. Its licence, repo and commit must equal the tracked definition, and an entry
+  that no artifact draws on is refused.
+- `LICENSE`, `NOTICE`, the frame schema and the index are this project's own files, licence
+  Apache-2.0, and no source names them. `notices/apache-kafka/NOTICE` is Apache Kafka's and is listed
+  under `apache-kafka`. Fact frames still accept only Apache-2.0 sources.
+
+In the 0.1.0 bundle all content sources are Apache-2.0 except `kubernetes`, the Kubernetes website
+documentation (`kubernetes/website`, CC BY 4.0). It reaches two files: `catalogues/kubernetes.json` and
+`catalogues/semantic_rules.json`. Both also draw on Apache-2.0 sources, so their `licences` are
+`["Apache-2.0", "CC-BY-4.0"]`. The attribution for it is in the spec and in `NOTICE`. The facts are
+those of item 6 of the root `NOTICE` of this repository; the sentence of the changes is written for this
+use: identifiers and command-line flags seen in the documentation examples, and short quoted passages,
+were extracted into those two catalogues.
+
+The 0.1.0 record lists these 11 content sources (the number is the count of artifacts that draw on it):
+
+| Source | Licence | Artifacts |
+|---|---|---|
+| `apache-kafka` | Apache-2.0 | 4 |
+| `apache-kafka-api` | Apache-2.0 | 1 |
+| `apache-kafka-config` | Apache-2.0 | 5 |
+| `apache-kafka-tools` | Apache-2.0 | 1 |
+| `argo-cd` | Apache-2.0 | 1 |
+| `argocd-crds` | Apache-2.0 | 4 |
+| `kafka-config-pages` | Apache-2.0 | 1 |
+| `kubernetes` | CC-BY-4.0 | 2 |
+| `kubernetes-api` | Apache-2.0 | 2 |
+| `strimzi` | Apache-2.0 | 6 |
+| `strimzi-install` | Apache-2.0 | 11 |
+
+`NOTICE` lists every content source with repository, pin, licence and the files that draw on it,
+built from `content_sources`. It says that the bundle is a mixed-licence work: Apache License 2.0 for
+everything except the parts of `catalogues/kubernetes.json` and `catalogues/semantic_rules.json` taken
+from the Kubernetes website, which are CC BY 4.0 and need that attribution. `--verify` checks that
+`content_sources` is well formed, that every artifact it names exists, and that the `licences` of
+every artifact equal what `content_sources` gives (this project's own files: `["Apache-2.0"]`).
 
 ## Fact frames
 
@@ -138,7 +205,9 @@ documentation has (see "Caveats"). A frame with no condition is not a claim that
 `required_collector` is the read-only ontology collector whose output shows whether the frame's
 `condition` holds on a live cluster. It is `null` when the frame has no condition, and `null` when no
 rule matches. A collector cannot prove the absence of something outside what it inspects, so no rule
-names a collector for a condition that says something is not managed or not present.
+names a collector for a condition about such an absence (for example, that a cluster is not managed by
+Strimzi). A condition about the absence of something that the collector does inspect, such as an
+in-sync replica, can match.
 
 It is set by a rule table, `configs/public_bundle/collector_rules.yaml`: an ordered list of
 `{id, collector, pattern}`. The pattern is a case-insensitive regular expression matched against the
@@ -207,10 +276,12 @@ the standard library only. It also requires that the bytes of `manifest.json` eq
 serialization of its parsed content (this closes whitespace and repeated-key variants); that the
 artifacts have the whole shape (exactly one `licence` at `LICENSE`, exactly one `notice` at `NOTICE`,
 at least one `catalogue`, `schema_slice` and `upstream_notice`, the fact roles, and no unknown role);
-that no two artifact paths are equal after case folding; and that the `facts` block agrees with the
-frame files. It prints `manifest_sha256=<hex>` in its last line.
-`--verify DIR --manifest-sha256 HEX` adds step 1 and exits 1 when the hash differs, so a consumer can
-pin one string without the record file. `--verify DIR --record FILE` adds step 7 and exits 1 on a
+that no two artifact paths are equal after case folding; that the `facts` block agrees with the
+frame files; and that `content_sources` and `licences` agree with each other (every artifact named in
+`content_sources` exists, no own file of this project is named, the `licences` of every artifact equal
+what `content_sources` gives, and `facts.sources` agrees with `content_sources`). It prints `manifest_sha256=<hex>` in its last line.
+`--verify DIR --manifest-sha256 HEX` adds step 1 (the hex may be in upper or lower case) and exits 1
+when the hash differs, so a consumer can pin one string without the record file. `--verify DIR --record FILE` adds step 7 and exits 1 on a
 difference.
 
 ## The 0.1.0 reference record
@@ -223,12 +294,12 @@ manifest of the release, which pins every file by hash:
 
 Its `bundle_sha256` (the hash of the artifact list) is
 
-`a70318192d28a6d556bf4b2c99d61464f85c3a21488f841629e9182684b5071b`
+`e30411f9753019b7ae92ef4e1778ec287dbe0910622afc4456c70fe979f10d15`
 
 and its `manifest_sha256` (the hash of the bytes of `manifest.json`, the identity that a consumer
 pins) is
 
-`ed1c4bac5d68fe7af639bc071cd826901f99c4cf9f75bad43faf695eff413735`
+`d20c80e6f6f75ff0059f5a3722de85e82b8bcf44bf17785e301dfbbbe957d17e`
 
 (32 artifacts, plus `manifest.json` and `SHA256SUMS`; 7,028 frames, 880 with a condition, 3 with a
 collector.) A bundle that you export from the same inputs must have the same `manifest.json`. The
@@ -260,7 +331,9 @@ Every file is checked against its pin in the spec. A missing or changed file sto
 code also refuses a spec that names any input outside these places: the directories
 `work/m4/catalogues/`, `work/m4/catalogues_a3/` and `raw_catalogue/`, and exactly the two files
 `work/m7/kb/entries_index.jsonl` and `raw/apache-kafka/NOTICE`. This allowlist is a constant of the
-exporter; there is no switch to change it.
+exporter; there is no switch to change it. It also refuses an input that is not a regular file, or
+that has a symlink at any component of its path below the data root, so a link inside an allowed
+directory cannot read a file from elsewhere. The data root itself may be given through a symlink.
 
 ```
 python3 scripts/export_public_bundle.py --out <new-dir> --data-root <dir> [--archive <file.tar>]
@@ -270,7 +343,9 @@ python3 scripts/export_public_bundle.py --verify <new-dir> --manifest-sha256 <he
 python3 scripts/verify_public_tree.py --dir <new-dir>
 ```
 
-`--out` must be new or empty. The exporter never overwrites or deletes anything. The command needs
+`--out` must be new or empty. The exporter never overwrites or deletes anything. When writing the
+archive fails, the bundle directory is already complete and valid, the exit code is 2, and a rerun
+needs a new `--out`. The command needs
 Python 3.9 or newer (it uses `Path.is_relative_to`; it was tested on 3.13 only) and PyYAML;
 `--verify` needs only the standard library. The export takes a few seconds. Before any work the
 exporter checks that the archive does not exist, is not inside `--out`, and has a writable parent
@@ -300,15 +375,27 @@ The exporter refuses, and writes nothing, when:
 - a CRD file has a repeated YAML key or a version without `schema.openAPIV3Schema`, two CRD files
   give the same output name, or a `$ref` of the Kubernetes document does not point into
   `#/definitions/`;
+- a content source is in no tracked source list and not declared in the spec, a declaration repeats a
+  tracked name, a catalogue has no content source or is not JSON, a `sources` block states a licence that
+  differs from the tracked definition, a source has a licence other than Apache-2.0 and the spec has no
+  attribution for it, or an attribution differs from the tracked definition (licence, repo, commit) or
+  names a source that no artifact draws on;
+- an input of the spec has a symlink at any component below the data root, or is not a regular file;
 - two output paths are equal after case folding;
 - a collector id is not in the ontology `collectors.yaml`, a pattern is invalid, or a rule id is
   repeated.
 
 ## Before publishing a release artifact
 
-This change does not publish anything. These points are not settled here and are for the repository
-owner to decide before a release artifact is uploaded:
+The repository does not publish a release artifact of the bundle. These points are not settled here
+and are for the repository owner to decide before an artifact is uploaded:
 
+- Whether the bundle may redistribute the CC BY 4.0 parts (the material of the Kubernetes website
+  documentation in `catalogues/kubernetes.json` and `catalogues/semantic_rules.json`), and the wording
+  of their attribution (`attributions.kubernetes` in the spec, and the section "Attribution: kubernetes"
+  in `NOTICE`). The alternative is to leave `catalogues/semantic_rules.json` and the command-line part
+  of `catalogues/kubernetes.json` out of the bundle, which changes the spec and needs a new
+  `bundle_version`.
 - Whether the other pinned upstream repositories (Strimzi, Argo CD, Kubernetes, kafka-site) have
   NOTICE files at their pins. The local checkouts used here are sparse and hold none (the model card
   notice says that the Strimzi checkout has none), which does not show that the repositories have
@@ -336,4 +423,10 @@ owner to decide before a release artifact is uploaded:
   conditional frames have one: the mapping is a contract with very small coverage so far. A `null`
   does not mean that no collector could help, and a collector cannot prove the absence of something
   outside what it inspects.
-- The bundle is not endorsed by the Apache Software Foundation or the Strimzi authors.
+- The bundle is a mixed-licence work. The parts of `catalogues/kubernetes.json` and
+  `catalogues/semantic_rules.json` taken from the Kubernetes website are CC BY 4.0 and need the
+  attribution in `NOTICE`; whether they may be redistributed is for the repository owner to confirm.
+  The content sources are derived from the bytes of the catalogues, so a source that a catalogue
+  uses without a `sources` entry or a `raw/<name>/` or `raw_catalogue/<name>/` path is not found.
+- The bundle is not endorsed by the Apache Software Foundation, the Strimzi authors, The Kubernetes
+  Authors or The Linux Foundation.

@@ -3,7 +3,9 @@
 # required_collector is the read-only ontology collector whose output shows whether the frame's
 # condition holds on a live cluster. It is null when the frame has no condition, and null when no
 # rule here matches. A collector cannot prove the absence of something outside what it inspects, so
-# no rule names a collector for a condition that says something is NOT present or NOT managed.
+# no rule names a collector for a condition about such an absence (for example, that a cluster is NOT
+# managed by Strimzi). A condition about the absence of something the collector does inspect, such as
+# an in-sync replica, can match.
 #
 # This is a rule table, not a verified property of each frame, and a contract with very small
 # coverage so far (3 of the 880 conditional frames match). A pattern is a case-insensitive regular

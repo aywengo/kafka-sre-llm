@@ -21,8 +21,20 @@ and inputs. It runs after the core artifacts are planned and before the notice i
 and the public scan runs. The fact-frame extension (conditional fact frames, the knowledge-base
 index, the frame schema) is registered this way.
 
+Content sources and licences: for every catalogue the exporter derives its content sources from
+the bytes (the union of the names in its `sources` block and of the names in raw/<name>/ and
+raw_catalogue/<name>/ path references); the slices and the upstream notice take theirs from the
+input path, the fact frames from their own sources. Every name must resolve to a tracked definition
+(catalogue_sources.yaml, sources.yaml with kafka_sre_rag/frozen.json, or the spec's declared_sources
+for a name no tracked list defines). Apache-2.0 is allowed; any other licence is refused unless the
+spec has an attribution for that source. manifest.json lists them in content_sources and gives each
+artifact its licences.
+
+An input path may not hold a symlink at any component below the data root, and the file must be a
+regular file. The data root itself may be given through a symlink.
+
 The identity of a bundle is the sha256 of the bytes of its manifest.json (manifest_sha256).
-Export and --verify print it. --manifest-sha256 HEX (with --verify) fails when it differs, so a
+Export and --verify print it. --manifest-sha256 HEX (with --verify; upper or lower case) fails when it differs, so a
 consumer can pin one string. --record FILE (with --verify) requires manifest.json to equal FILE
 byte for byte. Without a pin or a record, --verify only checks that the bundle agrees with itself.
 
@@ -42,6 +54,7 @@ import re
 import stat
 import sys
 import tarfile
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -77,13 +90,17 @@ FACT_COMPONENTS = ("kafka", "strimzi")
 UPSTREAM_COMPONENTS = ("kafka", "strimzi", "argocd", "kubernetes")
 CRD_COMPONENTS = ("strimzi", "argocd")
 ALLOWED_LICENCE = "Apache-2.0"
+# The licence of this project's own files (LICENSE, NOTICE, the frame schema, the index).
+OWN_LICENCE = "Apache-2.0"
+# Artifacts that are this project's own work: no content source is named for them.
+OWN_ROLES = ("licence", "notice", "frame_schema", "kb_index")
 # Roles an artifact may carry.
 ROLES = ("catalogue", "schema_slice", "notice", "licence", "fact_frames", "kb_index", "frame_schema",
          "upstream_notice")
 CATALOGUE_SETS = ("main", "a3")
 SPEC_KEYS = {
     "format", "name", "bundle_version", "upstream", "extra_sources", "catalogues",
-    "catalogue_hash", "schema_sources", "notices", "facts",
+    "catalogue_hash", "schema_sources", "notices", "facts", "declared_sources", "attributions",
 }
 # The runtime's own list and order (kafka_sre_rag/catalogue.py, CATALOGUE_NAMES). The exporter
 # does not import the package; a test compares the formula below with the runtime's manifest_for.
@@ -102,6 +119,14 @@ SEMVER_RE = re.compile(
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+# A path reference to a fetched source: raw/<name>/... or raw_catalogue/<name>/... The name is the
+# source name of sources.yaml or catalogue_sources.yaml.
+SOURCE_REF_RE = re.compile(rb"(?<![A-Za-z0-9_.-])(?:raw|raw_catalogue)/([A-Za-z0-9][A-Za-z0-9_.-]*)/")
+SOURCE_REF_STR_RE = re.compile(r"^(?:raw|raw_catalogue)/([A-Za-z0-9][A-Za-z0-9_.-]*)/")
+ATTRIBUTION_FIELDS = ("licence", "licence_name", "licence_url", "title", "author", "repo", "commit",
+                      "source_note", "copyright", "changes", "non_endorsement", "disclaimer")
+DECLARED_FIELDS = ("repo", "ref", "commit", "licence")
 
 
 class InputError(Exception):
@@ -334,7 +359,33 @@ def validate_spec(spec: Any) -> Dict[str, Any]:
                  + [n["path"] for n in notices.values()])
     _require(len(set(all_paths)) == len(all_paths), "a path is listed twice")
     validate_facts_spec(spec.get("facts"))
+    validate_declared_sources(spec.get("declared_sources", {}))
+    validate_attributions(spec.get("attributions", {}))
     return spec
+
+
+def validate_declared_sources(declared: Any) -> None:
+    _require(isinstance(declared, dict), "declared_sources must be a mapping")
+    for name, item in declared.items():
+        what = f"declared_sources.{name}"
+        _require(isinstance(name, str) and NAME_RE.match(name) is not None, f"{what}: name must be a simple name")
+        _require(isinstance(item, dict) and set(item) == set(DECLARED_FIELDS),
+                 f"{what} must hold exactly {list(DECLARED_FIELDS)}")
+        for f in DECLARED_FIELDS:
+            _require(isinstance(item[f], str) and item[f], f"{what}.{f} must be a non-empty string")
+        _require(COMMIT_RE.match(item["commit"]) is not None, f"{what}.commit must be 40 hex characters")
+
+
+def validate_attributions(attributions: Any) -> None:
+    _require(isinstance(attributions, dict), "attributions must be a mapping")
+    for name, item in attributions.items():
+        what = f"attributions.{name}"
+        _require(isinstance(name, str) and NAME_RE.match(name) is not None, f"{what}: name must be a simple name")
+        _require(isinstance(item, dict) and set(item) == set(ATTRIBUTION_FIELDS),
+                 f"{what} must hold exactly {list(ATTRIBUTION_FIELDS)}")
+        for f in ATTRIBUTION_FIELDS:
+            _require(isinstance(item[f], str) and item[f].strip(), f"{what}.{f} must be a non-empty string")
+        _require(COMMIT_RE.match(item["commit"]) is not None, f"{what}.commit must be 40 hex characters")
 
 
 AUDIT_INT_FIELDS = ("sample_size", "rated_ok", "rated_partial", "rated_wrong", "second_rater_rerated",
@@ -435,40 +486,47 @@ def cross_check_sources(spec: Dict[str, Any], sources: Dict[str, Dict[str, Any]]
 
 
 class Context:
-    def __init__(self, data_root: Path, sources: Dict[str, Dict[str, Any]],
+    def __init__(self, data_root: Path, catalogue_sources: Dict[str, Dict[str, Any]],
+                 fact_sources: Dict[str, Dict[str, Any]], pins: Dict[str, str],
                  provenance_path: Path, facts_inputs: Any = None):
+        # The data root itself may be given through a symlink: it is resolved once, here. Nothing
+        # below it may be a symlink (see read_pinned).
         try:
             self.data_root = Path(data_root).resolve(strict=True)
         except OSError as exc:
             raise InputError("data root does not exist") from exc
         if not self.data_root.is_dir():
             raise InputError("data root is not a directory")
-        self.sources = sources
+        self.catalogue_sources = catalogue_sources
+        self.fact_sources = fact_sources
+        self.pins = pins
         self.provenance_path = Path(provenance_path)
         self.facts_inputs = facts_inputs
-        self.input_sha: Dict[str, str] = {}
 
     def read_pinned(self, rel: str, sha: str) -> bytes:
         safe_relative(rel, "input")
-        full = self.data_root / rel
+        current = self.data_root
+        parts = rel.split("/")
+        for i, part in enumerate(parts):
+            current = current / part
+            try:
+                mode = os.lstat(current).st_mode
+            except OSError:
+                raise InputError(f"missing input file {rel}") from None
+            if stat.S_ISLNK(mode):
+                raise InputError(f"input {rel} has a symlink component ({'/'.join(parts[:i + 1])}); refused")
+            if i < len(parts) - 1:
+                if not stat.S_ISDIR(mode):
+                    raise InputError(f"input {rel}: {'/'.join(parts[:i + 1])} is not a directory")
+            elif not stat.S_ISREG(mode):
+                raise InputError(f"input {rel} is not a regular file")
         try:
-            resolved = full.resolve(strict=True)
-        except OSError:
-            raise InputError(f"missing input file {rel}") from None
-        try:
-            resolved.relative_to(self.data_root)
-        except ValueError:
-            raise InputError(f"input {rel} resolves outside the data root") from None
-        if not resolved.is_file():
-            raise InputError(f"input {rel} is not a regular file")
-        try:
-            data = resolved.read_bytes()
+            data = current.read_bytes()
         except OSError as exc:
             raise InputError(f"cannot read input {rel}: {exc.strerror or exc}") from exc
         actual = sha256_hex(data)
         if actual != sha:
             raise InputError(f"pin mismatch for {rel}: expected sha256 {sha}, actual {actual}")
-        self.input_sha[rel] = actual
         return data
 
 
@@ -480,6 +538,13 @@ class Plan:
     manifest_extra: Dict[str, Any] = field(default_factory=dict)
     counts: Dict[str, int] = field(default_factory=dict)
     inputs: Dict[str, Any] = field(default_factory=dict)
+    # Content sources: source name -> paths of the artifacts that draw on it, and the licences that
+    # catalogues state for a source in their own `sources` block: (artifact path, source, licence).
+    draws: Dict[str, set] = field(default_factory=dict)
+    stated_licences: List[Tuple[str, str, str]] = field(default_factory=list)
+
+    def draw(self, name: str, path: str) -> None:
+        self.draws.setdefault(name, set()).add(path)
 
     def add_file(self, path: str, data: bytes, role: str) -> None:
         safe_relative(path, "output")
@@ -500,6 +565,130 @@ Extension = Callable[[Dict[str, Any], Context, Plan], None]
 # Reading pinned inputs goes through Context.read_pinned. The fact-frame extension is appended
 # further down, after its helpers.
 EXTENSIONS: List[Extension] = []
+
+
+# --------------------------------------------------------------------------------------
+# content sources and licences
+
+
+def source_name_of_path(rel: str, what: str) -> str:
+    """The source name of an input path raw/<name>/... or raw_catalogue/<name>/..."""
+    m = SOURCE_REF_STR_RE.match(rel)
+    if m is None:
+        raise InputError(f"{what}: input path {rel!r} does not name a source (raw/<name>/ or raw_catalogue/<name>/)")
+    return m.group(1)
+
+
+def catalogue_source_use(data: bytes, rel: str) -> Tuple[set, Dict[str, str]]:
+    """The content sources of a catalogue, derived from its bytes: the union of the names in its
+    `sources` block (when it has one) and the names in raw/<name>/ and raw_catalogue/<name>/ path
+    references. Also returns the licences that the block states, by name."""
+    try:
+        obj = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
+    except (ValueError, UnicodeDecodeError):
+        raise InputError(f"catalogue {rel}: not valid UTF-8 JSON") from None
+    names = {m.group(1).decode("ascii") for m in SOURCE_REF_RE.finditer(data)}
+    stated: Dict[str, str] = {}
+    block = obj.get("sources") if isinstance(obj, dict) else None
+    if block is not None:
+        if not isinstance(block, dict):
+            raise InputError(f"catalogue {rel}: the sources block is not a mapping")
+        for name, item in block.items():
+            if NAME_RE.match(name) is None or not isinstance(item, dict):
+                raise InputError(f"catalogue {rel}: the sources block has a malformed entry {name!r}")
+            names.add(name)
+            for key in ("license", "licence"):
+                if key in item:
+                    if not (isinstance(item[key], str) and item[key]):
+                        raise InputError(f"catalogue {rel}: source {name!r} has a {key} that is not a string")
+                    if stated.setdefault(name, item[key]) != item[key]:
+                        raise InputError(f"catalogue {rel}: source {name!r} states two different licences")
+    return names, stated
+
+
+def _norm_repo(repo: str) -> str:
+    repo = repo.rstrip("/")
+    return repo[:-4] if repo.endswith(".git") else repo
+
+
+def resolve_source(name: str, spec: Dict[str, Any], ctx: Context) -> Dict[str, str]:
+    """The tracked definition of a source: repo, licence, commit and (when it has one) ref.
+
+    The order of the tracked definitions: catalogue_sources.yaml (repo, ref, commit, licence),
+    sources.yaml (repo, ref, licence; the commit from kafka_sre_rag/frozen.json
+    index.source_commits), and the spec's declared_sources for a name that no tracked list has.
+    A declaration that repeats a name of a tracked list is refused."""
+    cat = ctx.catalogue_sources.get(name)
+    doc = ctx.fact_sources.get(name)
+    declared = spec.get("declared_sources", {}).get(name)
+    if declared is not None and (cat is not None or doc is not None):
+        raise InputError(f"source {name!r} is declared in the spec and is also in a tracked source list; "
+                         "declare only a name that no tracked list defines")
+    if cat is not None:
+        src, commit = cat, cat.get("commit")
+        if doc is not None and (doc.get("repo") != cat.get("repo") or doc.get("license") != cat.get("license")):
+            raise InputError(f"source {name!r} is defined differently in the two tracked source lists")
+    elif doc is not None:
+        src, commit = doc, ctx.pins.get(name)
+        if not (isinstance(commit, str) and COMMIT_RE.match(commit)):
+            raise InputError(f"source {name!r} has no commit in the frozen pins (index.source_commits)")
+    elif declared is not None:
+        src, commit = {"repo": declared["repo"], "ref": declared["ref"], "license": declared["licence"]}, declared["commit"]
+    else:
+        raise InputError(f"source {name!r} is in no tracked source list and is not declared in the spec; refused")
+    out = {}
+    for field_name, key in (("repo", "repo"), ("licence", "license")):
+        if not (isinstance(src.get(key), str) and src[key]):
+            raise InputError(f"source {name!r} has no {key} in its definition")
+        out[field_name] = src[key]
+    if not (isinstance(commit, str) and COMMIT_RE.match(commit)):
+        raise InputError(f"source {name!r} has no commit in its definition")
+    out["commit"] = commit
+    if isinstance(src.get("ref"), str) and src["ref"]:
+        out["ref"] = src["ref"]
+    return out
+
+
+def build_content_sources(spec: Dict[str, Any], ctx: Context, plan: Plan) -> Dict[str, Dict[str, Any]]:
+    """The one complete list of content sources: name -> repo, ref, commit, licence, artifacts."""
+    definitions = {name: resolve_source(name, spec, ctx) for name in sorted(plan.draws)}
+    for path, name, stated in plan.stated_licences:
+        if stated != definitions[name]["licence"]:
+            raise InputError(f"{path}: its sources block states licence {stated!r} for source {name!r}, "
+                             f"the tracked definition says {definitions[name]['licence']!r}; refused")
+    attributions = spec.get("attributions", {})
+    for name, definition in definitions.items():
+        if definition["licence"] != ALLOWED_LICENCE and name not in attributions:
+            raise InputError(f"source {name!r} has licence {definition['licence']!r}, not {ALLOWED_LICENCE}, "
+                             "and the spec has no attribution for it; refused")
+    for name, item in sorted(attributions.items()):
+        definition = definitions.get(name)
+        if definition is None:
+            raise InputError(f"attributions.{name}: no artifact draws on source {name!r}; refused")
+        if item["licence"] != definition["licence"]:
+            raise InputError(f"attributions.{name}: licence {item['licence']!r} differs from the tracked "
+                             f"definition {definition['licence']!r}")
+        if _norm_repo(item["repo"]) != _norm_repo(definition["repo"]):
+            raise InputError(f"attributions.{name}: repo {item['repo']!r} differs from the tracked "
+                             f"definition {definition['repo']!r}")
+        if item["commit"] != definition["commit"]:
+            raise InputError(f"attributions.{name}: commit {item['commit']!r} differs from the tracked "
+                             f"definition {definition['commit']!r}")
+    content = {}
+    for name, definition in definitions.items():
+        own = sorted(p for p in plan.draws[name] if plan.files[p][1] in OWN_ROLES)
+        if own:
+            raise InputError(f"source {name!r} is named for {own}, which are this project's own files")
+        content[name] = dict(definition, artifacts=sorted(plan.draws[name]))
+    return content
+
+
+def artifact_licences(content: Dict[str, Dict[str, Any]]) -> Dict[str, List[str]]:
+    found: Dict[str, set] = {}
+    for item in content.values():
+        for path in item["artifacts"]:
+            found.setdefault(path, set()).add(item["licence"])
+    return {p: sorted(v) for p, v in found.items()}
 
 
 # --------------------------------------------------------------------------------------
@@ -859,7 +1048,8 @@ def facts_notice(spec: Dict[str, Any], n_frames: int) -> str:
     return (
         "Fact frames\n"
         f"The files in facts/ hold fact frames: short statements about Apache Kafka {kafka} and Strimzi\n"
-        f"{strimzi}, each with the condition it holds under, its source file and the source commit.\n"
+        f"{strimzi}, each with its source file and the source commit, and some of them with the condition\n"
+        "it holds under (a frame without a condition is not a claim that it holds always).\n"
         "THE FRAMES ARE MODEL-WRITTEN. Each frame is one entry of the public dataset\n"
         f"{facts['dataset']['repo']} (revision {facts['dataset']['revision']}). One language model,\n"
         f"{a['entries_written_by']}, wrote the entries from documentation chunks of the two projects, and a\n"
@@ -902,6 +1092,18 @@ def fact_notice_sections(spec: Dict[str, Any], n_frames: int) -> List[str]:
     return [facts_notice(spec, n_frames), models_notice(spec)]
 
 
+def load_pins(path: Path) -> Dict[str, str]:
+    """index.source_commits of the frozen pins."""
+    frozen = _read_json_file(path, "frozen pins")
+    try:
+        pins = frozen["index"]["source_commits"]
+    except (KeyError, TypeError):
+        raise InputError("frozen.json has no index.source_commits") from None
+    if not (isinstance(pins, dict) and all(isinstance(v, str) for v in pins.values())):
+        raise InputError("frozen.json index.source_commits is not a mapping of strings")
+    return pins
+
+
 class FactsInputs:
     """Tracked files the fact-frame extension reads; tests pass fixture copies."""
 
@@ -934,14 +1136,7 @@ def facts_extension(spec: Dict[str, Any], ctx: Context, plan: Plan) -> None:
         raise InputError(f"entries file has {len(entries)} entries, the entries record says "
                          f"{record.get('entries')!r}")
 
-    frozen = _read_json_file(fi.frozen, "frozen pins")
-    try:
-        pins = frozen["index"]["source_commits"]
-    except (KeyError, TypeError):
-        raise InputError("frozen.json has no index.source_commits") from None
-    if not (isinstance(pins, dict) and all(isinstance(v, str) for v in pins.values())):
-        raise InputError("frozen.json index.source_commits is not a mapping of strings")
-    fact_sources = load_sources(fi.sources)
+    pins, fact_sources = ctx.pins, ctx.fact_sources
     collector_ids, collectors_sha = load_collectors(fi.collectors, ctx.provenance_path)
     rules, rules_sha = load_rules(fi.rules, collector_ids)
 
@@ -961,6 +1156,9 @@ def facts_extension(spec: Dict[str, Any], ctx: Context, plan: Plan) -> None:
         all_frames.extend(frames)
         path = f"facts/fact_frames.{comp}.jsonl"
         plan.add_file(path, "".join(frame_line(f) for f in frames).encode("utf-8"), "fact_frames")
+        for fr in frames:
+            for src in fr["sources"]:
+                plan.draw(src["source"], path)
         components[comp] = {"version": spec["upstream"][comp]["version"], "file": path,
                             "frames": len(frames),
                             "conditional": sum(1 for f in frames if f["condition"] is not None)}
@@ -1032,27 +1230,74 @@ EXTENSIONS.append(facts_extension)
 # notice
 
 
-def base_notice_sections(spec: Dict[str, Any], sources: Dict[str, Dict[str, Any]]) -> List[str]:
+def _wrap(text: str, indent: str = "  ") -> str:
+    return textwrap.fill(text, width=100, initial_indent=indent, subsequent_indent=indent,
+                         break_long_words=False, break_on_hyphens=False)
+
+
+def _join_and(items: Sequence[str]) -> str:
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _mixed_licence_sentence(spec: Dict[str, Any], content: Dict[str, Dict[str, Any]]) -> str:
+    others = sorted(n for n, item in content.items() if item["licence"] != ALLOWED_LICENCE)
+    if not others:
+        return ("All content sources are licensed under the Apache License, Version 2.0, and so is this "
+                "bundle (the text is in the file LICENSE next to this notice).")
+    parts = []
+    for name in others:
+        item = spec["attributions"][name]
+        parts.append(f"the parts of {_join_and(content[name]['artifacts'])} taken from the source {name}, "
+                     f"which are licensed under {item['licence_name']} and need the attribution given "
+                     f"below under \"Attribution: {name}\"")
+    return ("This bundle is a mixed-licence work: Apache License, Version 2.0 (the text is in the file "
+            "LICENSE next to this notice) for everything except " + "; and ".join(parts) + ".")
+
+
+def attribution_section(name: str, item: Dict[str, str]) -> str:
+    source = f"{item['repo']}, commit {item['commit']} ({item['source_note']})"
+    lines = [
+        f"Attribution: {name}",
+        f"Title of the work: {item['title']}",
+        f"Author: {item['author']}",
+        f"Source: {source}",
+        f"Licence: {item['licence_name']}, {item['licence_url']}",
+        f"Copyright: {item['copyright']}",
+        f"Changes were made: {item['changes']}",
+        item["non_endorsement"],
+        item["disclaimer"],
+    ]
+    return "\n".join(textwrap.fill(l, width=100, subsequent_indent="  ", break_long_words=False,
+                                   break_on_hyphens=False) if i else l for i, l in enumerate(lines))
+
+
+def base_notice_sections(spec: Dict[str, Any], content: Dict[str, Dict[str, Any]]) -> List[str]:
+    """The sections before the fact-frame sections. A pure function of the spec and of the manifest's
+    content_sources block, so a test can rebuild the notice from tracked files."""
     head = (
         f"{spec['name']} {spec['bundle_version']}\n\n"
-        "This bundle contains data derived from the open-source projects listed below.\n"
-        "Those projects are licensed under the Apache License, Version 2.0 (the text is in the\n"
-        "file LICENSE next to this notice)."
+        + textwrap.fill("This bundle contains data derived from the projects and documentation listed under "
+                        "Content sources. " + _mixed_licence_sentence(spec, content), width=100,
+                        break_long_words=False, break_on_hyphens=False)
     )
-    lines = ["Upstream projects"]
-    for group in ("upstream", "extra_sources"):
-        for key in sorted(spec[group]):
-            item = spec[group][key]
-            src = sources[item["source"]]
-            lines.append(
-                f"- {key} {item['version']}: {item['repo']} at commit {item['commit']}, "
-                f"licence {src['license']}"
-            )
+    lines = [
+        "Content sources",
+        "Each source below is named by a catalogue (a sources block or a path reference), or is the source of\n"
+        "a schema slice, of an upstream notice or of a fact frame. For each: the repository, the pin, the\n"
+        "licence, and the files of this bundle that draw on it.",
+    ]
+    for name in sorted(content):
+        item = content[name]
+        pin = f"ref {item['ref']}, " if item.get("ref") not in (None, item["commit"]) else ""
+        lines.append(f"- {name}: {item['repo']}, {pin}commit {item['commit']}, licence {item['licence']}")
+        lines.append(_wrap("Files: " + ", ".join(item["artifacts"])))
+    attributions = [attribution_section(n, spec["attributions"][n]) for n in sorted(spec.get("attributions", {}))]
     derived = (
         "Derived material\n"
         "The files in catalogues/ are catalogues of identifiers (configuration names, command-line\n"
         "options, resource kinds and fields, error codes, REST routes) extracted from those\n"
-        "projects. The files in schemas/ are slices of their published schemas: the custom\n"
+        "sources. The files in schemas/ are slices of the published schemas: the custom\n"
         "resource definitions of Strimzi and Argo CD, and the Kubernetes OpenAPI definitions\n"
         "reachable from a fixed list of resource kinds. Each schema slice names the upstream\n"
         "file it was taken from."
@@ -1065,15 +1310,19 @@ def base_notice_sections(spec: Dict[str, Any], sources: Dict[str, Dict[str, Any]
         )
     changes = (
         "Statement of changes\n"
-        "The material of the upstream projects was changed. The catalogues in catalogues/ are compiled\n"
+        "The material of the upstream sources was changed. The catalogues in catalogues/ are compiled\n"
         "from the upstream sources into JSON files. The custom resource definition files of Strimzi and\n"
         "Argo CD in schemas/ are extracts of the upstream files, converted from YAML to JSON. The\n"
         "Kubernetes slice in schemas/kubernetes/ is an extract of the upstream OpenAPI file, reduced to\n"
-        "the listed resource kinds and the definitions they reference. The fact frames in facts/ are a\n"
-        "subset of the fields of the entries of the dataset named below, with the fields component,\n"
-        "version, required_collector and collector_rule added by the exporter."
+        "the listed resource kinds and the definitions they reference. The fact frames in facts/ keep a\n"
+        "subset of the fields of the entries of the dataset named below, with these changes: the field\n"
+        "statement is renamed claim; the field applies_when is renamed condition (null when the entry has\n"
+        "none); version is copied from scope.version; the prefix raw/<source>/ is removed from each source\n"
+        "path, so that the path is the one in the upstream repository; repo is added for each source, taken\n"
+        "from the source list sources.yaml of this project; and the fields component, required_collector and\n"
+        "collector_rule are added by the exporter."
     )
-    return [head, "\n".join(lines), derived, "\n".join(upstream_notices), changes]
+    return [head, "\n".join(lines), *attributions, derived, "\n".join(upstream_notices), changes]
 
 
 def render_notice(sections: Sequence[str]) -> bytes:
@@ -1104,13 +1353,21 @@ def build_plan(spec_path: Path, data_root: Path, sources_path: Path = DEFAULT_SO
     spec = load_spec(spec_path)
     sources = load_sources(sources_path)
     cross_check_sources(spec, sources)
-    ctx = Context(data_root, sources, provenance_path,
-                  facts_inputs if facts_inputs is not None else FactsInputs())
+    fi = facts_inputs if facts_inputs is not None else FactsInputs()
+    ctx = Context(data_root, sources, load_sources(fi.sources), load_pins(fi.frozen), provenance_path, fi)
     plan = Plan()
 
     for c in spec["catalogues"]:
         data = ctx.read_pinned(c["path"], c["sha256"])
-        plan.add_file(f"catalogues/{c['name']}.json", data, "catalogue")
+        out_path = f"catalogues/{c['name']}.json"
+        plan.add_file(out_path, data, "catalogue")
+        names, stated = catalogue_source_use(data, c["path"])
+        if not names:
+            raise InputError(f"{c['path']}: no content source found (no sources block, no raw/<name>/ or "
+                             "raw_catalogue/<name>/ path reference); its licence cannot be known; refused")
+        for name in sorted(names):
+            plan.draw(name, out_path)
+        plan.stated_licences += [(c["path"], n, lic) for n, lic in sorted(stated.items())]
 
     slice_names = set()
     n_slices = {c: 0 for c in CRD_COMPONENTS}
@@ -1120,9 +1377,12 @@ def build_plan(spec_path: Path, data_root: Path, sources_path: Path = DEFAULT_SO
             raise InputError(f"two CRD files produce the same output name {out_path}")
         slice_names.add(out_path)
         plan.add_file(out_path, blob, "schema_slice")
+        plan.draw(source_name_of_path(c["path"], "schema_sources.crds"), out_path)
         n_slices[c["component"]] += 1
     k8s_blob, k8s_counts = kubernetes_slice(spec, ctx)
     plan.add_file("schemas/kubernetes/openapi-slice.json", k8s_blob, "schema_slice")
+    plan.draw(source_name_of_path(spec["schema_sources"]["kubernetes"]["path"], "schema_sources.kubernetes"),
+              "schemas/kubernetes/openapi-slice.json")
 
     try:
         licence = Path(license_path).read_bytes()
@@ -1147,21 +1407,29 @@ def build_plan(spec_path: Path, data_root: Path, sources_path: Path = DEFAULT_SO
         item = spec["notices"][name]
         plan.add_file(f"notices/{name}/NOTICE", ctx.read_pinned(item["path"], item["sha256"]),
                       "upstream_notice")
-    plan.notice_sections.extend(base_notice_sections(spec, sources))
+        plan.draw(source_name_of_path(item["path"], f"notices.{name}"), f"notices/{name}/NOTICE")
 
     for ext in EXTENSIONS:
         ext(spec, ctx, plan)
 
-    plan.add_file("NOTICE", render_notice(plan.notice_sections), "notice")
+    # The content sources are complete only after the extensions have run (the frames name theirs);
+    # the notice is a function of them.
+    content = build_content_sources(spec, ctx, plan)
+    plan.manifest_extra["content_sources"] = content
+    plan.add_file("NOTICE", render_notice(base_notice_sections(spec, content) + plan.notice_sections), "notice")
     plan.counts["artifacts"] = len(plan.files)
     return spec, plan
 
 
 def build_manifest(spec: Dict[str, Any], plan: Plan, provenance: Dict[str, Any]) -> Dict[str, Any]:
-    artifacts = [
-        {"path": p, "sha256": sha256_hex(data), "bytes": len(data), "role": role}
-        for p, (data, role) in sorted(plan.files.items())
-    ]
+    drawn = artifact_licences(plan.manifest_extra["content_sources"])
+    artifacts = []
+    for p, (data, role) in sorted(plan.files.items()):
+        licences = [OWN_LICENCE] if role in OWN_ROLES else drawn.get(p, [])
+        if not licences:
+            raise InputError(f"{p}: no content source names this file; its licence cannot be known")
+        artifacts.append({"path": p, "sha256": sha256_hex(data), "bytes": len(data), "role": role,
+                          "licences": licences})
     sums = sums_text([(a["sha256"], a["path"]) for a in artifacts])
     manifest: Dict[str, Any] = dict(plan.manifest_extra)
     manifest.update({
@@ -1352,11 +1620,21 @@ def write_archive(directory: Path, archive: Path, top: str) -> None:
 
 REQUIRED_MANIFEST_FIELDS = (
     "format", "name", "bundle_version", "upstream", "extra_sources", "ontology", "inputs",
-    "artifacts", "counts", "bundle_sha256", "facts",
+    "artifacts", "counts", "bundle_sha256", "facts", "content_sources",
 )
 FACTS_STR_FIELDS = ("entries_sha256", "collector_rules_sha256", "ontology_collectors_sha256")
 FACTS_INT_FIELDS = ("frames", "conditional_frames", "frames_with_collector")
 FACTS_ROLE_COUNTS = {"fact_frames": 2, "kb_index": 1, "frame_schema": 1}
+
+
+def _roles_of(manifest: Dict[str, Any]) -> Dict[str, List[str]]:
+    """Role -> paths of the well-formed artifact entries of a manifest."""
+    roles: Dict[str, List[str]] = {}
+    artifacts = manifest.get("artifacts")
+    for a in artifacts if isinstance(artifacts, list) else []:
+        if isinstance(a, dict) and isinstance(a.get("role"), str) and isinstance(a.get("path"), str):
+            roles.setdefault(a["role"], []).append(a["path"])
+    return roles
 
 
 def _verify_facts(directory: Path, manifest: Dict[str, Any], problems: List[str]) -> None:
@@ -1393,13 +1671,9 @@ def _verify_facts(directory: Path, manifest: Dict[str, Any], problems: List[str]
             if not (isinstance(item, dict) and all(isinstance(item.get(k), str) and item[k]
                                                    for k in ("repo", "commit", "licence"))):
                 problems.append(f"manifest facts.sources.{name} lacks repo, commit or licence")
-    artifacts = manifest.get("artifacts")
-    if not isinstance(artifacts, list):
+    if not isinstance(manifest.get("artifacts"), list):
         return
-    roles: Dict[str, List[str]] = {}
-    for a in artifacts:
-        if isinstance(a, dict) and isinstance(a.get("role"), str) and isinstance(a.get("path"), str):
-            roles.setdefault(a["role"], []).append(a["path"])
+    roles = _roles_of(manifest)
     for role, n in FACTS_ROLE_COUNTS.items():
         if len(roles.get(role, [])) != n:
             problems.append(f"expected {n} artifact(s) with role {role}, found {len(roles.get(role, []))}")
@@ -1437,21 +1711,77 @@ SHAPE_AT_LEAST_ONE = ("catalogue", "schema_slice", "upstream_notice")
 
 
 def _verify_shape(manifest: Dict[str, Any], problems: List[str]) -> None:
-    artifacts = manifest.get("artifacts")
-    if not isinstance(artifacts, list):
+    if not isinstance(manifest.get("artifacts"), list):
         return
-    roles: Dict[str, List[str]] = {}
-    for a in artifacts:
-        if isinstance(a, dict) and isinstance(a.get("role"), str) and isinstance(a.get("path"), str):
-            if a["role"] not in ROLES:
-                problems.append(f"unknown artifact role {a['role']!r}: {a['path']}")
-            roles.setdefault(a["role"], []).append(a["path"])
+    roles = _roles_of(manifest)
+    for role in sorted(roles):
+        if role not in ROLES:
+            for path in roles[role]:
+                problems.append(f"unknown artifact role {role!r}: {path}")
     for role, path in SHAPE_SINGLE.items():
         if roles.get(role, []) != [path]:
             problems.append(f"expected exactly one artifact with role {role}, at {path}; found {roles.get(role, [])}")
     for role in SHAPE_AT_LEAST_ONE:
         if not roles.get(role):
             problems.append(f"expected at least one artifact with role {role}")
+
+
+def _verify_content(manifest: Dict[str, Any], problems: List[str]) -> None:
+    """The licence fields: content_sources names real artifacts, and the licences of every artifact
+    are what content_sources gives (this project's own files: Apache-2.0, named by no source)."""
+    content = manifest.get("content_sources")
+    artifacts = manifest.get("artifacts")
+    if not isinstance(content, dict) or not content:
+        if "content_sources" in manifest:
+            problems.append("manifest content_sources is not a non-empty object")
+        return
+    if not isinstance(artifacts, list):
+        return
+    by_path = {a["path"]: a for a in artifacts if isinstance(a, dict) and isinstance(a.get("path"), str)}
+    drawn: Dict[str, set] = {}
+    for name, item in sorted(content.items()):
+        if not (isinstance(item, dict) and all(isinstance(item.get(k), str) and item[k]
+                                               for k in ("repo", "commit", "licence"))):
+            problems.append(f"manifest content_sources.{name} lacks repo, commit or licence")
+            continue
+        if "ref" in item and not (isinstance(item["ref"], str) and item["ref"]):
+            problems.append(f"manifest content_sources.{name}.ref is not a non-empty string")
+        paths = item.get("artifacts")
+        if not (isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths)):
+            problems.append(f"manifest content_sources.{name}.artifacts is not a non-empty list of paths")
+            continue
+        if paths != sorted(set(paths)):
+            problems.append(f"manifest content_sources.{name}.artifacts is not sorted and unique")
+        for path in paths:
+            art = by_path.get(path)
+            if art is None:
+                problems.append(f"content_sources.{name} names {path}, which is not an artifact")
+                continue
+            if art.get("role") in OWN_ROLES:
+                problems.append(f"content_sources.{name} names {path}, which is this project's own file")
+            drawn.setdefault(path, set()).add(item["licence"])
+    for path, art in sorted(by_path.items()):
+        licences = art.get("licences")
+        if not (isinstance(licences, list) and licences and all(isinstance(l, str) and l for l in licences)):
+            problems.append(f"artifact {path} has no licences list")
+            continue
+        if art.get("role") in OWN_ROLES:
+            expected = [OWN_LICENCE]
+        elif path in drawn:
+            expected = sorted(drawn[path])
+        else:
+            problems.append(f"artifact {path} is named by no content source")
+            continue
+        if licences != expected:
+            problems.append(f"artifact {path} has licences {licences}, content_sources gives {expected}")
+    facts = manifest.get("facts")
+    frame_sources = facts.get("sources") if isinstance(facts, dict) else None
+    if isinstance(frame_sources, dict):
+        for name, ref in sorted(frame_sources.items()):
+            item = content.get(name)
+            if not (isinstance(item, dict) and isinstance(ref, dict)
+                    and all(item.get(k) == ref.get(k) for k in ("repo", "commit", "licence"))):
+                problems.append(f"manifest facts.sources.{name} disagrees with content_sources")
 
 
 def _verify_tree(directory: Path, listed: set, problems: List[str]) -> None:
@@ -1578,6 +1908,7 @@ def verify_bundle(directory: Path) -> Tuple[List[str], Dict[str, Any]]:
         problems.append("manifest artifacts is not a list")
     _verify_shape(manifest, problems)
     _verify_facts(directory, manifest, problems)
+    _verify_content(manifest, problems)
     _verify_tree(directory, listed, problems)
     return problems, manifest
 
@@ -1621,9 +1952,9 @@ def _run_verify(args: argparse.Namespace) -> int:
     if not args.verify.is_dir():
         print(f"error: {args.verify}: not a directory", file=sys.stderr)
         return 2
-    pin = args.manifest_sha256
+    pin = args.manifest_sha256.lower() if args.manifest_sha256 is not None else None
     if pin is not None and SHA256_RE.match(pin) is None:
-        print("error: --manifest-sha256 must be 64 lowercase hex characters", file=sys.stderr)
+        print("error: --manifest-sha256 must be 64 hex characters", file=sys.stderr)
         return 2
     problems, manifest = verify_bundle(args.verify)
     manifest_path = args.verify / "manifest.json"
