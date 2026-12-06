@@ -781,21 +781,51 @@ def summary(payload: Any) -> dict:
 
 
 def merge_summaries(a: Any, b: Any) -> dict:
-    """The stricter reading of two summaries (summary()) of the same answer, as a new summary.
+    """The stricter reading of two summaries (summary()) of the same answer, as a new summary. It never raises.
 
     The verdict is the strictest of the two; the violation codes, the rules and the redirect target are the union (the
     first one's order first; the target is kept only when one target is left); the claim status is `unverified` when
-    either is; `quarantined` and a failure mode are kept when either has them. A summary that is not a mapping with a
-    verdict word counts as a failure to read it: the other one is returned as it is, and two of them give the failed
-    verification's summary."""
+    either is; `quarantined` and a failure mode are kept when either has them. A summary counts as unusable, a failure to
+    read it, when it is not a mapping, has no verdict word, or its `violation_codes` or `rules` is present and not a list of
+    strings (`None` or a missing member is an empty list). An unusable side is replaced by the failed verification's summary
+    (`summary(fail_closed(MALFORMED_REPLY, PROPOSAL))`) and merged by the rule above, so the result is never a pass when
+    either side could not be read: it is the strictest of the usable side and that failure summary, with `unverified` and
+    the failure mode. Two unusable sides give the failure summary. In a usable summary a claim status, failure mode or
+    redirect target that is not a string is ignored, and `quarantined` is read as a truth value (unreadable counts as true)."""
+    def strings(x, key):
+        v = x.get(key)
+        return v is None or (isinstance(v, list) and all(isinstance(i, str) for i in v))
+
     def usable(x):
-        return isinstance(x, dict) and _is_word(x.get("verdict"), VERDICTS)
+        try:
+            return (isinstance(x, dict) and _is_word(x.get("verdict"), VERDICTS)
+                    and strings(x, "violation_codes") and strings(x, "rules"))
+        except Exception:
+            return False
+
+    def duplicate(x):
+        try:
+            return copy.deepcopy(x)
+        except Exception:
+            return dict(x)
+
+    unreadable = summary(fail_closed(MALFORMED_REPLY, PROPOSAL))
     if not usable(a) and not usable(b):
-        return summary(fail_closed(MALFORMED_REPLY, PROPOSAL))
+        return unreadable
     if not usable(a):
-        return copy.deepcopy(b)
+        a = unreadable
     if not usable(b):
-        return copy.deepcopy(a)
+        b = unreadable
+
+    def text(x, key):
+        v = x.get(key)
+        return v if isinstance(v, str) else None
+
+    def truth(x):
+        try:
+            return bool(x.get("quarantined"))
+        except Exception:
+            return True
 
     def union(key):
         out = []
@@ -804,15 +834,16 @@ def merge_summaries(a: Any, b: Any) -> dict:
                 if item not in out:
                     out.append(item)
         return out
-    targets = [t for t in (a.get("redirect_target"), b.get("redirect_target")) if t is not None]
+    targets = [t for t in (text(a, "redirect_target"), text(b, "redirect_target")) if t is not None]
     unique = list(dict.fromkeys(targets))
-    merged = copy.deepcopy(a)
+    claims = (text(a, "claim_status"), text(b, "claim_status"))
+    merged = duplicate(a)
     merged.update({
         "verdict": strictest([a["verdict"], b["verdict"]]),
         "violation_codes": union("violation_codes"), "rules": union("rules"),
-        "claim_status": UNVERIFIED if UNVERIFIED in (a.get("claim_status"), b.get("claim_status")) else a.get("claim_status"),
-        "quarantined": bool(a.get("quarantined") or b.get("quarantined")),
-        "failure_mode": a.get("failure_mode") or b.get("failure_mode"),
+        "claim_status": UNVERIFIED if UNVERIFIED in claims else (claims[0] or claims[1]),
+        "quarantined": truth(a) or truth(b),
+        "failure_mode": text(a, "failure_mode") or text(b, "failure_mode"),
         "redirect_target": unique[0] if len(unique) == 1 else None,
     })
     return merged

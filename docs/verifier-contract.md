@@ -83,8 +83,10 @@ pass the first attempt (`contract.delegated_verdict` is neither `null` nor `pass
 found nothing to feed back), R2 makes no model call. When the checker flagged something its record is
 `{"status": "off", "reasons": [<the sentence>]}` and the reviser's marks stand; when it flagged nothing the record stays
 `not_needed`. In both cases the reviser's own `contract` block says `retry.permitted: false`, `take: false`, `used: 0` and the
-reason word, and ends on the first check, failed closed and never less strict than the gate's final for the same text
-(`gate_final`, see below). A record without a
+reason word, and ends on the first check. Its `final` is never less strict than the gate's final for the same text
+(`gate_final`, see below). It is failed closed when the gate's block says so, when the first check itself withheld
+something, or when there is no usable gate final; a gate retry that passed stays `pass` (`fail_closed: false`) when the
+checker finds nothing. A record without a
 usable `contract` block denies it too (fail closed). The reasons:
 
 | Reason | Meaning | Retry |
@@ -166,10 +168,11 @@ Every gate record has a `contract` member (both rules):
 the gate block's `final` as given (`null` when none was given or it is unusable). The reviser's `final` describes the answer, so
 for a text that no accepted patch changed it is never less strict than the gate's final (the strictest verdict, the union of
 the violation codes, `unverified` when either is, `quarantined` and a failure mode kept when either has them, `fail_closed`
-when either is); with an accepted patch it is the re-check's view of the patched text and `gate_final` is still recorded. A
+when either is; a side that cannot be read, a malformed list of codes for example, counts as a failed verification, so the result is never a `pass`); with an accepted patch it is the re-check's view of the patched text and `gate_final` is still recorded. A
 denied retry with no usable gate final is a repair, `unverified` and failed closed, never a pass. Under the option, `Reviser.revise(..., retry_used=True)` does not make the R2 model call when the gate
-already retried: `r2` is `{"status": "off", "reasons": ["the one retry was already used by the safety gate"]}` and the R1
-marks stand.
+already retried: when R2 was asked for and the checker flagged something, `r2` is
+`{"status": "off", "reasons": ["the one retry was already used by the safety gate"]}` and the R1 marks stand (a denied
+retry, `retry_denied`, is checked first and gives its own sentence).
 
 ## Optional delegation to a loopback verifier
 

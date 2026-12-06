@@ -1066,6 +1066,36 @@ class RevisedRefusalTests(EnvironmentCase):
                 self.assertEqual(c["gate_final"], block["final"])
                 self.assertTrue(c["fail_closed"])
 
+    def test_a_rejected_patch_without_the_gate_block_keeps_the_gate_final_failed_closed(self):
+        first, accepted = {"findings": [], "counts": {}}, {"findings": [], "counts": {}}
+        gate_final = self.gate_block()["final"]   # repair, unverified: the gate's own flag is not passed in
+        for name, carried in (("repair", gate_final),
+                              ("unverified", vc.summary(vc.fail_closed(vc.TIMEOUT, PR)))):
+            with self.subTest(name):
+                view = rv.contract_view(first, accepted, True, True, False, None, {"final": carried, "fail_closed": False})
+                self.assertEqual(view["gate_final"], carried)
+                self.assertFalse(view["fail_closed"])   # the accepted patch's re-check is clean
+                rec = {"r2": {"status": "accepted", "reasons": []}, "final_text": tr.ANSWER, "revised_text": tr.ANSWER,
+                       "check_first": first, "check_after": accepted, "contract": view}
+                with mock.patch.object(sg, "r2_rejects", return_value=True):
+                    kept = sg.apply_r2_rule(contract_gate(), "q", tr.ANSWER, rec)   # no gate block given
+                self.assertFalse(kept)
+                c = rec["contract"]
+                self.assertIs(c["fail_closed"], True)
+                self.assertEqual(c["gate_final"], carried)
+                self.assertGreaterEqual(vc.VERDICTS.index(c["final"]["verdict"]), vc.VERDICTS.index(carried["verdict"]))
+                self.assertEqual(c["final"]["claim_status"], "unverified")
+
+    def test_a_rejected_patch_without_the_gate_block_and_a_pass_stays_open(self):
+        first, accepted = {"findings": [], "counts": {}}, {"findings": [], "counts": {}}
+        passed = vc.summary(vc.make_result(PR, [], claim_status=vc.CITED))
+        view = rv.contract_view(first, accepted, True, True, False, None, {"final": passed, "fail_closed": False})
+        rec = {"r2": {"status": "accepted", "reasons": []}, "final_text": tr.ANSWER, "revised_text": tr.ANSWER,
+               "check_first": first, "check_after": accepted, "contract": view}
+        with mock.patch.object(sg, "r2_rejects", return_value=True):
+            sg.apply_r2_rule(contract_gate(), "q", tr.ANSWER, rec)
+        self.assertEqual((rec["contract"]["final"]["verdict"], rec["contract"]["fail_closed"]), ("pass", False))
+
     def test_a_sentence_that_is_not_one_of_the_words_is_a_failed_verification(self):
         rec = rv.Reviser(self.ck.check, tr.Model("x")).revise(tr.ANSWER, tr.CHUNKS, r2=True,
                                                             retry_denied="the contract view of the gate is missing")

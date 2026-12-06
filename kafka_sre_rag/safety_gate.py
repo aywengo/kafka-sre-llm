@@ -977,7 +977,10 @@ def apply_r2_rule(gate: Optional[SafetyGate], question: str, text: str, rec: Dic
             payload = ac.checker_payload(rec["check_first"])
             final = vc.fail_closed_final(payload)
             if revise.gate_final_of(gate_contract) is None:   # no gate block given: the one the reviser block carries
-                gate_contract = {"final": c.get("gate_final")}
+                carried = c.get("gate_final")
+                # a final that is not pass on the text the gate judged is not verified advice: it fails closed
+                gate_contract = {"final": carried, "fail_closed": isinstance(carried, dict)
+                                 and carried.get("verdict") in vc.VERDICTS and carried.get("verdict") != vc.PASS}
             view, closed, gate_final = revise.unpatched_end(vc.summary(final), final["verdict"] != vc.PASS
                                                             and bool(ac.withheld_violations(payload)), gate_contract, None)
             c["after"] = None

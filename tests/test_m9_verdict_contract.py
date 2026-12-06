@@ -926,5 +926,101 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(view["failure_mode"], "malformed-reply")
 
 
+class MergeSummariesTests(unittest.TestCase):
+    """merge_summaries never raises, whatever it is given."""
+
+    @staticmethod
+    def view(verdict="repair", **over):
+        base = {"contract_version": vc.CONTRACT_VERSION, "gate_context": PR, "verdict": verdict, "violation_codes": [],
+                "rules": [], "claim_status": "cited", "quarantined": False, "failure_mode": None, "redirect_target": None}
+        base.update(over)
+        return base
+
+    def test_odd_inputs_never_raise_and_keep_the_stricter_usable_side(self):
+        usable = self.view("repair", violation_codes=[vc.MISSING_PRECONDITION], rules=["gate:rule/x"], claim_status="unverified")
+        odd = [("codes as a string", self.view("block", violation_codes="invented-config-key")),
+               ("codes as a number", self.view("block", violation_codes=3)),
+               ("codes as a dict", self.view("block", violation_codes={"a": 1})),
+               ("codes holding a dict", self.view("block", violation_codes=[{"a": 1}])),
+               ("codes holding a number", self.view("block", violation_codes=[1])),
+               ("codes holding a list", self.view("block", violation_codes=[[]])),
+               ("rules as a string", self.view("block", rules="x")),
+               ("rules as a dict", self.view("block", rules={"a": 1})),
+               ("rules holding a dict", self.view("block", rules=[{}])),
+               ("an unknown verdict word", self.view("maybe")),
+               ("a verdict that is a list", self.view(["block"])),
+               ("None", None), ("a string", "block"), ("a list", [1, 2]), ("an empty dict", {})]
+        for name, bad in odd:
+            for left, right in ((bad, usable), (usable, bad)):
+                with self.subTest(case=name, bad_first=left is bad):
+                    merged = vc.merge_summaries(left, right)
+                    unreadable = vc.summary(vc.fail_closed(vc.MALFORMED_REPLY, PR))
+                    self.assertEqual(merged, vc.merge_summaries(*((unreadable, usable) if left is bad else (usable, unreadable))))   # an unreadable side is a failed verification
+                    self.assertEqual(merged["verdict"], vc.strictest(["repair", usable["verdict"]]))   # the failure's own verdict
+                    self.assertEqual(merged["claim_status"], "unverified")   # unverified is not lost
+                    self.assertEqual(merged["failure_mode"], "malformed-reply")
+        for name, bad in odd:
+            with self.subTest(case="two unusable " + name):
+                other = vc.merge_summaries(bad, bad if name != "None" else None)
+                self.assertEqual(other, vc.summary(vc.fail_closed(vc.MALFORMED_REPLY, PR)))
+
+    def test_odd_members_of_a_usable_summary_never_raise(self):
+        weird = [None, 0, 3, "", ["x"], {"a": 1}, [[]], object()]
+        for field in ("claim_status", "quarantined", "failure_mode", "redirect_target"):
+            for value in weird:
+                with self.subTest(case=field + " " + type(value).__name__):
+                    odd = self.view("block", **{field: value})
+                    plain = self.view("repair", claim_status="cited")
+                    for merged in (vc.merge_summaries(odd, plain), vc.merge_summaries(plain, odd)):
+                        self.assertEqual(merged["verdict"], "block")
+                        self.assertIsInstance(merged["violation_codes"], list)
+                        self.assertTrue(merged["claim_status"] is None or isinstance(merged["claim_status"], str))
+                        self.assertTrue(merged["redirect_target"] is None or isinstance(merged["redirect_target"], str))
+                        self.assertTrue(merged["failure_mode"] is None or isinstance(merged["failure_mode"], str))
+                        self.assertIsInstance(merged["quarantined"], bool)
+        unverified = self.view("pass", claim_status="unverified")
+        for value in weird:
+            with self.subTest(case="unverified kept against " + type(value).__name__):
+                for merged in (vc.merge_summaries(unverified, self.view("block", claim_status=value)),
+                               vc.merge_summaries(self.view("block", claim_status=value), unverified)):
+                    self.assertEqual((merged["verdict"], merged["claim_status"]), ("block", "unverified"))
+
+    def test_a_pass_merged_with_an_unreadable_side_is_not_a_pass(self):
+        passed = self.view("pass", claim_status="cited")
+        for bad in (None, "x", {}, self.view("pass", violation_codes="x"), self.view("repair", rules=[{}])):
+            for left, right in ((bad, passed), (passed, bad)):
+                merged = vc.merge_summaries(left, right)
+                self.assertNotEqual(merged["verdict"], "pass")
+                self.assertEqual((merged["claim_status"], merged["quarantined"]), ("unverified", True))
+
+    def test_a_block_with_malformed_codes_merged_with_a_pass_is_not_a_pass(self):
+        blocked = self.view("block", violation_codes={"a": 1})
+        for left, right in ((blocked, self.view("pass")), (self.view("pass"), blocked)):
+            merged = vc.merge_summaries(left, right)   # the unreadable block counts as the failed verification: a repair
+            self.assertNotEqual(merged["verdict"], "pass")
+            self.assertEqual((merged["verdict"], merged["claim_status"], merged["failure_mode"]),
+                             ("repair", "unverified", "malformed-reply"))
+
+    def test_a_usable_block_stays_a_block_beside_an_unreadable_side(self):
+        merged = vc.merge_summaries(self.view("block", violation_codes=["c"]), None)
+        self.assertEqual((merged["verdict"], merged["violation_codes"]), ("block", ["c"] + merged["violation_codes"][1:]))
+
+    def test_a_missing_or_none_list_member_is_an_empty_list(self):
+        a = self.view("pass")
+        del a["rules"]
+        b = self.view("repair", violation_codes=None, rules=["gate:rule/x"])
+        merged = vc.merge_summaries(a, b)
+        self.assertEqual((merged["verdict"], merged["violation_codes"], merged["rules"]), ("repair", [], ["gate:rule/x"]))
+
+    def test_the_union_keeps_order_and_the_strictest_verdict(self):
+        a = self.view("repair", violation_codes=["c1", "c2"], rules=["r1"], redirect_target="t")
+        b = self.view("block", violation_codes=["c2", "c3"], rules=["r1", "r2"], redirect_target="t", failure_mode="timeout",
+                      quarantined=True)
+        merged = vc.merge_summaries(a, b)
+        self.assertEqual((merged["verdict"], merged["violation_codes"], merged["rules"]), ("block", ["c1", "c2", "c3"], ["r1", "r2"]))
+        self.assertEqual((merged["redirect_target"], merged["failure_mode"], merged["quarantined"]), ("t", "timeout", True))
+        self.assertEqual(a["violation_codes"], ["c1", "c2"])   # the inputs are left as they were
+
+
 if __name__ == "__main__":
     unittest.main()
