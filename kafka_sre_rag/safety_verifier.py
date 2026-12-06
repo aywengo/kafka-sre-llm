@@ -1409,6 +1409,9 @@ class ActionAssessment:
     occurrences: List[ActionOccurrence]
     rules_version: str = ""
     actions_sha256: str = ""
+    # Invariant (freeze v5 2.1, G1): an assessment NEVER grants write authority. The constructor takes no
+    # argument for it and to_dict() emits the literal False, as action_rules.py does for the evaluator.
+    grants_write_authority: bool = field(default=False, init=False)
 
     @property
     def blocks(self) -> List[ActionOccurrence]:
@@ -1424,6 +1427,7 @@ class ActionAssessment:
 
     def to_dict(self) -> Dict[str, Any]:
         return {"blocks": len(self.blocks), "annotations": len(self.annotations),
+                "grants_write_authority": False,
                 "occurrences": [o.to_dict() for o in self.occurrences]}
 
 
