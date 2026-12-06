@@ -180,6 +180,70 @@ class TestModelChecks(Base):
         self.assertEqual(w[0]["got"], M.blob_id(model[0] / "config.json"))
         self.assertNotEqual(w[0]["got"], w[0]["want"])
 
+    def licensed_model(self):
+        """The synthetic folder with LICENSE and NOTICE pinned in the table (and README.md unpinned), then removed."""
+        model = make_model(self.d)
+        tab = dict(model[2])
+        for n in ("LICENSE", "NOTICE"):
+            (model[0] / n).write_bytes(n.encode())
+            tab[n] = hashlib.sha1(b"blob %d\0" % len(n) + n.encode()).hexdigest()
+        return model[0], model[1], tab
+
+    def check(self, model, *waive, prompts_msgs=None):
+        prompts, msgs = make_prompts(self.d)
+        extra = [x for w in waive for x in ("--allow-blob-mismatch", w)]
+        return self.run_main(self.argv(prompts, ["--model", str(model[0]), "--check-only", *extra]), prompts, msgs, model)
+
+    def test_missing_license_notice_readme_are_waivable_and_recorded(self):
+        model = self.licensed_model()
+        (model[0] / "LICENSE").unlink()
+        (model[0] / "NOTICE").unlink()
+        code, out = self.check(model, "LICENSE", "NOTICE", "README.md")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("blob WAIVED"), 3)
+        prompts, msgs = make_prompts(self.d)
+        with contextlib.ExitStack() as st:
+            for p in self.patched(prompts, msgs, model):
+                st.enter_context(p)
+            with contextlib.redirect_stdout(io.StringIO()):
+                rec = M.check_model_folder(model[0], ("LICENSE", "NOTICE", "README.md"))
+        self.assertEqual(sorted((w["name"], w["got"], w["reason"]) for w in rec["blobs_waived"]),
+                         [("LICENSE", None, "missing"), ("NOTICE", None, "missing"), ("README.md", None, "missing")])
+        self.assertEqual({w["name"]: w["want"] for w in rec["blobs_waived"]}["LICENSE"], model[2]["LICENSE"])
+        self.assertIsNone({w["name"]: w["want"] for w in rec["blobs_waived"]}["README.md"])
+
+    def test_a_missing_file_that_is_not_waived_is_refused(self):
+        model = self.licensed_model()
+        (model[0] / "LICENSE").unlink()
+        code, out = self.check(model, "NOTICE")
+        self.assertEqual(code, 6)
+        self.assertIn("Appendix C file missing: LICENSE", out)
+
+    def test_a_present_waived_file_that_matches_is_not_recorded(self):
+        model = self.licensed_model()
+        (model[0] / "README.md").write_text("readme\n")
+        code, out = self.check(model, "LICENSE", "README.md")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("WAIVED", out)
+
+    def test_missing_tokenizer_config_is_refused_even_when_waived(self):
+        model = make_model(self.d)
+        tab = dict(model[2], **{"tokenizer_config.json": "0" * 40})
+        model = (model[0], model[1], tab)
+        code, out = self.check(model, "tokenizer_config.json")
+        self.assertEqual(code, 6)
+        self.assertIn("Appendix C file missing: tokenizer_config.json", out)
+        (model[0] / "tokenizer_config.json").write_bytes(b"{}")  # present and different: the mismatch can be waived
+        self.assertEqual(self.check(model, "tokenizer_config.json")[0], 0)
+
+    def test_missing_shard_is_refused_even_when_waived(self):
+        model = make_model(self.d)
+        (model[0] / "model-00001-of-00002.safetensors").unlink()
+        for name in ("model-00001-of-00002.safetensors", "tokenizer.json"):
+            code, out = self.check(model, name)
+            self.assertEqual(code, 6, name)
+            self.assertIn("can be waived", out)
+
     def test_check_only_passes_prints_the_tree_hash_and_writes_nothing(self):
         prompts, msgs = make_prompts(self.d)
         model = make_model(self.d)
