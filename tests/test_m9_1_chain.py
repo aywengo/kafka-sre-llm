@@ -421,14 +421,19 @@ class TestSplitRetry(unittest.TestCase):
 # ---------------------------------------------------------------- items 3 and 10: the stub end-to-end run
 class TestEndToEnd(unittest.TestCase):
     def test_stub_chain_reaches_done_and_a_second_run_is_a_noop(self):
+        # Modules loaded before this test (other test modules import transformers themselves).
+        loaded_before = set(sys.modules)
         E = fresh(self)
         r = E.chain()
         self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-4000:])
         self.assertTrue(E.p("runs/m9/m9_1/m9_1.done").exists())
         # item 10: no model module was imported anywhere, and every status read went to the stub
         self.assertEqual(E.blocked_imports(), [])
+        # The in-process check sees only modules newly imported during this test. A model module that
+        # was already loaded before the test cannot be attributed to it here; the chain's own process
+        # is covered by E.blocked_imports() above.
         for m in ("mlx", "mlx_lm", "transformers"):
-            self.assertNotIn(m, sys.modules)
+            self.assertNotIn(m, set(sys.modules) - loaded_before)
         reads = L.read_jsonl(E.p("runs/m9/m9_1/status_reads.jsonl"))
         self.assertTrue(reads)
         self.assertEqual({x["reader"] for x in reads}, {"stub"})
