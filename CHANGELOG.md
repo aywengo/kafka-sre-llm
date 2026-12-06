@@ -3,6 +3,32 @@
 Numbers are given with their size. "Hidden half" means items of the new evaluation that were never used to build or
 tune the assistant; the harness prints totals only. The longer description is in `README.md` ("Status").
 
+## Unreleased
+
+The contract retry rule for the safety gate, as an option that is off by default (issue 16). The default path is unchanged:
+its control flow, its text, its notes, its model calls and every record key it had stay as they were; with the option off,
+the only change is the `contract` block in the gate record and in the reviser record. `tests/test_m9_crag_retry.py` (the measured-rule tests and the pinned
+`end_note` strings) and the existing gate and reviser tests cover it; no benchmark was run.
+
+### Added
+
+- `--safety-retry-rule {measured,contract}` (`ask`, `chat`, `serve`; default `measured`). Under `contract` the gate retries
+  only when the verdict contract's decision takes the retry (a repair with something concrete to feed back), never on a hard
+  block, a credential hit, an escalate or a failed verification; the gate and `--revise` share one retry (`Reviser.revise`
+  gains `retry_used` and `retry_denied`: the reviser's model patch makes no call after the gate refused or used the retry, or
+  when the loopback verifier did not pass the first attempt, and an accepted patch is also sent to the loopback verifier and
+  rejected when the verifier does not pass it); and what stays unverified is labelled "Unverified — blocked by deterministic
+  gate" in the note, the added lines being marked as the gate's own notes.
+- An optional loopback verifier under the same option: `KAFKA_SRE_VERIFIER_URL` (a loopback `http` address; anything else
+  stops the start) and `KAFKA_SRE_VERIFIER_TIMEOUT_MS`. Nothing reads them unless the option is `contract`.
+- Every gate record and every revise record gains a `contract` block (the contract verdict, the violation codes, the claim
+  status, and whether the retry taken was one the contract permits). It is computed after the existing logic and cannot fail it. The reviser's block
+  also carries `gate_final` (the gate block's `final`, given by both entry points through `Reviser.revise(gate_contract=...)`),
+  and for an answer that no accepted patch changed its `final` is never less strict than the gate's.
+- `kafka_sre_rag/verdict_contract.py`, `answer_contract.py` and `verifier_client.py` (the verdict vocabulary of
+  kafka-sre-ontology 0.3.0, the projection of the gate's steps and the checker's findings, the loopback client), 20 parity
+  scenarios in `tests/fixtures/verifier_parity/` and `docs/verifier-contract.md`.
+
 ## v3.2.0 (2026-11-22)
 
 Milestone M5: retrieval ranking and fewer wrong statements. Both criteria were **not met**; each candidate was stopped by a

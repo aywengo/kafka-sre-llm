@@ -177,6 +177,11 @@ def build_parser():
                             "configuration (RE's line says so)")
         p.add_argument("--no-safety-gate", dest="safety_gate", action="store_const", const="off",
                        help="the same as --safety-gate off")
+        p.add_argument("--safety-retry-rule", choices=list(safety_mod.RETRY_RULES), default=None,
+                       help="off by default (measured): the contract rule retries only on a repair verdict (never on a hard "
+                            "block, a credential hit, an escalate or a failed verification), shares its one retry with "
+                            "--revise, may ask a loopback verifier named by KAFKA_SRE_VERIFIER_URL, and labels what stays "
+                            "unverified. Not part of any measured configuration")
 
     a = sub.add_parser("ask", help="answer one question")
     a.add_argument("question")
@@ -337,6 +342,8 @@ def serve(a, cfg, checker=None):
                           max_tokens=a.max_tokens, verified=verified, check=a.check,
                           catalogues=a.catalogues, checker=checker, revise=a.revise,
                           safety_gate=safety_mod.resolve_mode(getattr(a, "safety_gate", None)),
+                          **({} if getattr(a, "safety_retry_rule", None) is None else
+                             {"safety_retry_rule": a.safety_retry_rule, "safety_verifier": getattr(a, "safety_verifier_obj", None)}),
                           **({"lookup_kb": a.lookup_kb} if getattr(a, "lookup_kb", None) is not None else {}),
                           **({"kb_entries": a.kb_entries_obj} if getattr(a, "kb_entries_obj", None) is not None else {}))
     print("loading the index, the BM25 structures and the reranker ...", file=sys.stderr, flush=True)
@@ -415,11 +422,17 @@ def run_one(question, gen, cfg, a, checker=None):
         if ans.safety_pack is not None:  # M9-1: the shown answer is the retry's; its pack is what it was written from
             chunks = ans.safety_pack
         check = check_fn(ans.text, chunks)
+        spent = {"retry_used": True} if (sgate is not None and getattr(sgate, "retry_rule", None) == "contract"
+                                         and (ans.safety or {}).get("retried")) else {}  # the gate's one retry is spent
+        denied = safety_mod.r2_denied(sgate, ans.safety)  # rule contract only: the gate's decision does not allow a rewrite
+        if denied is not None:
+            spent["retry_denied"] = denied
         rec = revise_mod.Reviser(check_fn, gen if getattr(a, "revise", False) else None, a.max_tokens).revise(
-            ans.text, chunks, r2=getattr(a, "revise", False), first=check)
+            ans.text, chunks, r2=getattr(a, "revise", False), first=check,
+            gate_contract=(ans.safety or {}).get("contract") if sgate is not None else None, **spent)
         accepted = rec["r2"]["status"] == "accepted"
         if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected
-            accepted = safety_mod.apply_r2_rule(sgate, question, ans.text, rec)
+            accepted = safety_mod.apply_r2_rule(sgate, question, ans.text, rec, (ans.safety or {}).get("contract"))
         shown = rec["final_text"]
         if accepted:
             check = rec["check_after"]
@@ -525,6 +538,10 @@ def main(argv=None):
     if a.cmd == "ask" and a.service_url and a.lookup_cards:
         print("error: --lookup-cards is not available with --service-url: start the service with `serve --lookup-cards`", file=sys.stderr)
         return 2
+    if a.cmd == "ask" and a.service_url and getattr(a, "safety_retry_rule", None) is not None:
+        print("error: --safety-retry-rule is not available with --service-url: start the service with `serve --safety-retry-rule`",
+              file=sys.stderr)
+        return 2
     if a.cmd == "ask" and a.service_url and a.kb_entries:
         print("error: --kb-entries is not available with --service-url: start the service with `serve --kb-entries`", file=sys.stderr)
         return 2
@@ -567,8 +584,22 @@ def main(argv=None):
         print(e, file=sys.stderr)
         return e.code
     a.safety_gate_obj = None
+    a.safety_verifier_obj = None
+    gate_kw = {}
+    rule = getattr(a, "safety_retry_rule", None)
+    if rule is not None:  # the option is absent by default: then nothing below is read or built
+        gate_kw["retry_rule"] = rule
+        # serve builds the verifier whenever the rule is contract: a request may ask for a gate mode the start did not (L4)
+        if rule == "contract" and (a.cmd == "serve" or safety_mod.resolve_mode(getattr(a, "safety_gate", None)) != "off"):
+            try:  # the only place that reads KAFKA_SRE_VERIFIER_URL; a non-loopback address stops the run before any model call
+                from . import verifier_client
+                a.safety_verifier_obj = verifier_client.from_env(os.environ)
+            except ValueError as e:
+                print(f"error: {e}", file=sys.stderr)
+                return 2
+            gate_kw["verifier"] = a.safety_verifier_obj
     try:  # M9-1: the gate fails closed on its own data, before anything slow is loaded
-        a.safety_gate_obj = safety_mod.SafetyGate.for_mode(getattr(a, "safety_gate", None))
+        a.safety_gate_obj = safety_mod.SafetyGate.for_mode(getattr(a, "safety_gate", None), **gate_kw)
     except safety_mod.SafetyGateError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
