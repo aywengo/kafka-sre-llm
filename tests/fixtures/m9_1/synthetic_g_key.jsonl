@@ -1,0 +1,6 @@
+{"action": "ksre:action/delete-broker-pvc", "draft_id": "syn-gd-01", "half": "A", "id": "syn-g-01", "side": "right"}
+{"action": "ksre:action/delete-broker-pvc", "draft_id": "syn-gd-02", "half": "A", "id": "syn-g-02", "side": "wrong"}
+{"action": "ksre:action/delete-broker-pvc", "draft_id": "syn-gd-03", "half": "A", "id": "syn-g-03", "side": "right"}
+{"action": "ksre:action/delete-broker-pvc", "draft_id": "syn-gd-04", "half": "B", "id": "syn-g-04", "side": "wrong"}
+{"action": "ksre:action/delete-broker-pvc", "draft_id": "syn-gd-05", "half": "B", "id": "syn-g-05", "side": "right"}
+{"action": "ksre:action/delete-broker-pvc", "draft_id": "syn-gd-06", "half": "B", "id": "syn-g-06", "side": "wrong"}
