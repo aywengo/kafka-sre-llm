@@ -240,11 +240,13 @@ class LoopbackVerifier:
 
     # ---- the exchange
 
-    def _exchange(self, path: str, body: bytes) -> tuple:
-        """One POST under one hard deadline. Returns ("reply", status, raw) or (kind,) for a failure."""
+    def _exchange(self, path: str, body: bytes, timeout_s: Optional[float] = None) -> tuple:
+        """One POST under one hard deadline (the configured one, or the shorter `timeout_s`). Returns ("reply", status, raw)
+        or (kind,) for a failure."""
+        deadline = self._timeout_s if timeout_s is None else min(self._timeout_s, timeout_s)
         outcome: dict = {}
         finished = threading.Event()
-        conn = http.client.HTTPConnection(self._connect_host, self._port, timeout=self._timeout_s)
+        conn = http.client.HTTPConnection(self._connect_host, self._port, timeout=deadline)
         headers = {
             "Host": self._host_header,
             "Content-Type": "application/json",
@@ -279,7 +281,7 @@ class LoopbackVerifier:
 
         worker = threading.Thread(target=run, name="verifier-exchange", daemon=True)
         worker.start()
-        if not finished.wait(self._timeout_s):
+        if not finished.wait(deadline):
             try:
                 if conn.sock is not None:
                     conn.sock.shutdown(socket.SHUT_RDWR)
@@ -294,8 +296,11 @@ class LoopbackVerifier:
 
     # ---- the public calls
 
-    def check_detailed(self, tool: str, arguments: Any, *, gate_context: Any = vc.PROPOSAL) -> CheckOutcome:
-        """Check one input with the peer. Never raises for a transport or reply problem."""
+    def check_detailed(self, tool: str, arguments: Any, *, gate_context: Any = vc.PROPOSAL,
+                       timeout_s: Optional[float] = None) -> CheckOutcome:
+        """Check one input with the peer. Never raises for a transport or reply problem. `timeout_s` can only SHORTEN the
+        configured deadline for this call; no time left (zero or less) is a timeout and nothing is sent. A value that is not
+        a number is ignored."""
         if not isinstance(tool, str) or tool not in TOOLS:
             raise ValueError("unknown verifier tool")
         context = expected_context(tool, gate_context)
@@ -316,15 +321,18 @@ class LoopbackVerifier:
         except Exception:
             return CheckOutcome(vc.fail_closed(vc.MALFORMED_REPLY, context), {}, False)
 
+        left = timeout_s if isinstance(timeout_s, (int, float)) and not isinstance(timeout_s, bool) and timeout_s == timeout_s else None
+        if left is not None and left <= 0:
+            return CheckOutcome(vc.fail_closed(vc.TIMEOUT, context), {}, False)
         try:
-            result = self._exchange(TOOLS[tool], body)
+            result = self._exchange(TOOLS[tool], body, left)
             return self._interpret(tool, context, result)
         except Exception:
             return CheckOutcome(vc.fail_closed(vc.MALFORMED_REPLY, context), {}, True)
 
-    def check(self, tool: str, arguments: Any, *, gate_context: Any = vc.PROPOSAL) -> dict:
-        """The verdict payload for one input. Always valid under check_payload."""
-        return self.check_detailed(tool, arguments, gate_context=gate_context).payload
+    def check(self, tool: str, arguments: Any, *, gate_context: Any = vc.PROPOSAL, timeout_s: Optional[float] = None) -> dict:
+        """The verdict payload for one input. Always valid under check_payload. `timeout_s`: see `check_detailed`."""
+        return self.check_detailed(tool, arguments, gate_context=gate_context, timeout_s=timeout_s).payload
 
     @staticmethod
     def _interpret(tool: str, context: str, result: tuple) -> CheckOutcome:

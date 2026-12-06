@@ -478,11 +478,16 @@ def corrections_block(patches: List[Dict[str, Any]]) -> str:
 
 def _denied_word(denied: str) -> str:
     """The reason word of a static denial sentence of safety_gate.r2_denied; a sentence that is not one of its words is the
-    failed-verification word (fail closed)."""
+    failed-verification word (fail closed). A peer that did not pass the first attempt, with no retry taken, is the gate's
+    own word for it: nothing concrete could be fed back."""
     from . import safety_gate as sg
     for word, sentence in sg.CONTRACT_WHY.items():
         if sentence == denied:
             return word
+    if denied == sg.R2_RETRY_SPENT:
+        return "budget_exhausted"
+    if denied == sg.R2_PEER_OBJECTED:
+        return "no_feedback"
     return "verifier_failure"
 
 
@@ -495,7 +500,7 @@ def contract_view(first: Dict[str, Any], after: Optional[Dict[str, Any]], accept
     decision = ac.decide(None, first, retries_used=1 if retry_used else 0)
     p_first = ac.checker_payload(first)
     p_after = None if after is None else ac.checker_payload(after)
-    shown = p_after if accepted and p_after is not None else p_first
+    shown = p_after if accepted and p_after is not None and not denied else p_first   # a denied retry ends on the first check
     final = vc.fail_closed_final(shown)
     r = decision["retry"]
     if denied:   # the gate's decision does not allow a rewrite: R2 was not asked for

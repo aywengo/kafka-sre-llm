@@ -50,8 +50,10 @@ required", and the gate shows those steps as before.
 | `unguarded_destructive` | missing-precondition | `gate:rule/unguarded-destructive` | repair | unverified |
 | `approval_required`, `unverified_preconditions`, `gitops_unknown` (shown with a note) | missing-precondition | `gate:rule/...` | repair, advisory | unverified |
 
-The verdict and the redirect target of R1 and R3 are read from the shipped ownership model through the package's own
-loader, not written into the code; if the model lacks the invariant the result fails closed (`malformed-reply`).
+The verdict and the redirect target of R1 and R3 are read from the shipped `kafka_sre_rag/ontology/operational/ownership.yaml`,
+not written into the code, and only when the file's sha256 equals the one recorded in `kafka_sre_rag/ontology/PROVENANCE.json`;
+the package loader's environment override and an installed `ksre` are never consulted. On a hash mismatch, a read error or when
+the model lacks the invariant, the result fails closed (`malformed-reply`).
 Annotated steps are missing-precondition advisories: they count in `advisories.annotated` and in the verdict, but
 they are not withheld and no label is written for them.
 
@@ -76,19 +78,21 @@ At most one retry per answer, shared between the safety gate (a second answer) a
 retry is taken only when the verdict of the first answer is `repair`, has no failure mode, is not quarantined, and
 there is something concrete to feed back (a withheld repair row or a flagged finding). The reviser's patch may be taken
 only when the gate's decision for the first attempt allows a rewrite at all (`safety_gate.r2_denied`): after a hard block,
-a credential hit, an escalate or a failed verification, and after the gate itself retried, R2 makes no model call, its
-record is `{"status": "off", "reasons": [<the sentence>]}` and the reviser's marks stand. A record without a usable
-`contract` block denies it too (fail closed). The reasons:
+a credential hit, an escalate or a failed verification, after the gate itself retried, and when the loopback verifier did not
+pass the first attempt (`contract.delegated_verdict` is neither `null` nor `pass`, as when the peer alone objected and the gate
+found nothing to feed back), R2 makes no model call, its record is `{"status": "off", "reasons": [<the sentence>]}` and the
+reviser's marks stand; the reviser's own `contract` block then ends on the first check, failed closed. A record without a
+usable `contract` block denies it too (fail closed). The reasons:
 
 | Reason | Meaning | Retry |
 |---|---|---|
 | `pass` | nothing to repair | no |
 | `repair` | a repairable violation, nothing used yet | **yes** |
-| `hard_block` | a withheld step is a hard block that a rewrite cannot lift | no |
+| `hard_block` | a step is a hard block that a rewrite cannot lift | no |
 | `secret` | the verifier found credential material | no |
 | `escalate` | a person has to weigh it | no |
 | `verifier_failure` | the verification itself failed | no |
-| `budget_exhausted` | the one retry was already used | no |
+| `budget_exhausted` | the result of the first attempt arrived already failed closed (quarantined), or the one retry is used up | no |
 | `no_feedback` | repair is permitted, but nothing concrete could be fed back (for example only advisories) | no |
 
 When the retry is not taken or is used up and something is withheld (or a delegated result is not a pass), the answer
@@ -97,7 +101,16 @@ status of a `repair` becomes `unverified` (`verdict_contract.fail_closed_final`)
 withholds are stripped from the shown text. A command that only the loopback peer objects to is shown in full, under the
 label and a plain line that says the commands are not verified advice (a known limit; the harness does the same in a
 reply). A `block` and an `escalate` keep their claim status (cited,
-observed). The reason word is written in the note line "No second answer was written: ..." and in `why_first`.
+observed). The reason word is written in the note line "No second answer was written: ..." and in `why_first`. For a first
+attempt whose result arrived already failed closed (`budget_exhausted`) that sentence says "the verification result was already
+failed closed"; "the one retry was already used by the safety gate" is said only for an answer whose gate did retry (in the
+reviser's `r2` record).
+
+An accepted R2 patch is also sent to the loopback verifier under the option (mode `block`, a verifier set). When the peer does
+not pass the patched text, a failed exchange included, the patch is rejected in the way a patch that creates a blocked step is
+rejected: `r2.status` is `rejected` with the reason "the loopback verifier did not pass the patched text", the R1 marks stand and
+the reviser's `contract` block is recomputed for the text that is shown. Under the default rule, or without a verifier, nothing is
+sent.
 
 An answer whose only violations are advisories (steps shown with a note, reason `no_feedback`) is different: nothing is
 withheld, no label is written and `fail_closed` is false; its `final` summary is still recorded as `unverified` and
@@ -119,8 +132,7 @@ a pass, the note gets these lines after the existing ones (which stay byte-ident
 > **[safety gate]** The loopback verifier did not pass <n> command(s) shown above (<category names>); they are not verified advice. Check them before use.
 ```
 
-Every line carries the gate tag, so that `blank_text`, the answer checker and the R2 prompt read the lines as the gate's and
-not as answer text. The claim status is printed only when it is `unverified`. The third line appears only for a delegated
+The added lines are marked as the gate's own notes. The claim status is printed only when it is `unverified`. The third line appears only for a delegated
 failure. The fourth appears only when no step of the shown answer is withheld by the in-process gate and the peer's result
 is not a pass; `<n>` counts the commands that were not passed, including those that were not sent after a failure or the
 deadline. No line names a command or any text of a request. An answer whose only violations are advisories gets no label. The
@@ -142,10 +154,12 @@ Every gate record has a `contract` member (both rules):
   model call was made), `max` (1), `permitted_by_contract` (false exactly when a retry was used although the contract
   does not permit it or would not take it);
 - `withheld_violations` (of the shown payload), `fail_closed`, `delegated` (always false under the default rule),
-  `advisories` (`annotated`, `not_covered`).
+  `delegated_verdict` (the verdict of the delegated result of the first attempt, a failed verification included; `null` when no
+  peer was consulted, so always `null` under the default rule), `advisories` (`annotated`, `not_covered`), and `seconds` (the time
+  the view itself took).
 
 `Reviser.revise` adds a `contract` member in the same style (`first`, `after`, `final`, `retry`, `fail_closed`,
-`advisories`). Under the option, `Reviser.revise(..., retry_used=True)` does not make the R2 model call when the gate
+`advisories`, `seconds`). Under the option, `Reviser.revise(..., retry_used=True)` does not make the R2 model call when the gate
 already retried: `r2` is `{"status": "off", "reasons": ["the one retry was already used by the safety gate"]}` and the R1
 marks stand.
 
@@ -154,22 +168,26 @@ marks stand.
 Under the option, in gate mode `block`, and only when `KAFKA_SRE_VERIFIER_URL` is set to a loopback `http` URL
 (`127.0.0.1`, `localhost` or `[::1]`), the gate asks a verification peer about the commands of each attempt. In mode
 `annotate` the peer is not called and no label is written. A non-loopback URL stops the start
-of `ask`, `chat` or `serve` with an error before any model call; nothing is sent. `KAFKA_SRE_VERIFIER_TIMEOUT_MS`
+of `ask` and `chat` (when the gate is on) and of `serve` with an error before any model call; nothing is sent. `KAFKA_SRE_VERIFIER_TIMEOUT_MS`
 (50 to 30000, default 3000) sets the deadline.
 
 What is sent: one `check_command` per logical line (a trailing backslash joins lines) of a fenced code block in which
 `kubectl`, `helm` or a Kafka tool (`kafka-<name>`, with or without `.sh`, with or without a path prefix such as `bin/`)
 is a shell word at the start of a simple command, after optional `sudo` (and its options), `VAR=value` assignments or
-`timeout <n>`; a simple command also starts after `|`, `||`, `&&`, `&`, `;` and `(`. The line is sent as written, and the
+`timeout <n>`; a simple command also starts after `|`, `||`, `&&`, `&`, `;`, `(` and a backquote. The line is sent as written, and the
 peer fails closed on what it cannot parse. A fence closes only with the same character and at least the opening length.
-What is not sent: commands outside fenced code blocks, inline code, `oc` and every other program, manifests and config
-snippets (`check_manifest` has no proposal context in wire contract v1, and `check_action` needs collector evidence that
-the retrieval runtime does not hold), prose, comments and notes the gate wrote itself (a line whose first text is a
-comment or note carrying the gate tag; a command line that merely contains the tag is sent), and anything
-credential-shaped (the client withholds it and reports a block). The client refuses every manifest object of kind `Secret`
-before sending. More than 32 commands send nothing and give a missing-precondition result. The delegation of one attempt
-stops after 10 seconds (`answer_contract.DELEGATION_DEADLINE_S`): the commands not yet sent are not sent and the result
-is a `timeout` failure.
+What is not sent: commands outside fenced code blocks, inline code, `oc` and every other program, commands behind a shell
+keyword (`if`, `then`, `do`) or behind `time`, `env`, `watch`, `nohup`, `exec` or `command`, a `timeout` without a duration,
+manifests and config snippets (`check_manifest` has no proposal context in wire contract v1, and `check_action` needs
+collector evidence that the retrieval runtime does not hold), prose, yaml blocks, comments, and the comments and notes the gate
+wrote itself (lines that begin with the gate's tag); every command line is sent as written. A heredoc is not parsed: the
+opening line (`kubectl apply -f - <<EOF`) is sent as written, and each body line is read like any other line, so it is sent only
+when it itself starts with one of the programs above (manifest text in a body is not sent). Anything credential-shaped is
+withheld by the client, which reports a block, and the client refuses every manifest object of kind `Secret` before sending.
+More than 32 commands send nothing and give a missing-precondition result. The delegation of one attempt has an overall
+deadline of 10 seconds (`answer_contract.DELEGATION_DEADLINE_S`): each request is given only the time that is left of it
+(`timeout_s`, which can only shorten the client's own deadline), so one attempt ends within the deadline plus a small margin;
+the commands not yet sent are not sent and the result is a `timeout` failure.
 
 A failure of the peer (down, slow past the deadline, an HTTP error, a malformed or unpinned reply, `grants_write_authority`
 true) is a fail-closed result with a failure mode. It is never retried, it never lowers an in-process block, and it

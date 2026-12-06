@@ -266,6 +266,31 @@ class FailClosedRowsTests(unittest.TestCase):
             tool, envelope=envelope(tool, passing(ctx)), drip=0.05), timeout_s=SHORT)
         self.assertLess(time.monotonic() - started, 3.0)
 
+    def test_a_per_call_timeout_only_shortens_the_configured_deadline(self):
+        with FakeVerifierPeer() as peer:
+            peer.respond("check_command", envelope=envelope("check_command", passing(PR)), delay=1.5)
+            started = time.monotonic()
+            payload = client(peer, timeout_s=LONG).check("check_command", {"command": "kubectl get pods"}, timeout_s=0.3)
+            self.assertLess(time.monotonic() - started, 1.2)   # the call's 0.3 s, not the configured 2 s
+            self.assertEqual(payload, vc.fail_closed("timeout", PR))
+            started = time.monotonic()
+            payload = client(peer, timeout_s=SHORT).check("check_command", {"command": "kubectl get pods"}, timeout_s=30)
+            self.assertLess(time.monotonic() - started, 1.2)   # a longer value never lengthens the configured 0.3 s
+            self.assertEqual(payload, vc.fail_closed("timeout", PR))
+
+    def test_no_time_left_is_a_timeout_and_nothing_is_sent(self):
+        with FakeVerifierPeer() as peer:
+            peer.respond("check_command", envelope=envelope("check_command", passing(PR)))
+            for left in (0, 0.0, -1):
+                with self.subTest(left=left):
+                    outcome = client(peer).check_detailed("check_command", {"command": "kubectl get pods"}, timeout_s=left)
+                    self.assertEqual((outcome.payload, outcome.sent), (vc.fail_closed("timeout", PR), False))
+            self.assertEqual(peer.requests, [])
+            for ignored in (None, True, "1", float("nan")):   # not a usable number: the configured deadline stays
+                with self.subTest(ignored=ignored):
+                    payload = client(peer).check("check_command", {"command": "kubectl get pods"}, timeout_s=ignored)
+                    self.assertEqual(payload["verdict"], "pass")
+
     def test_status_other_than_200_even_with_a_passing_body(self):
         for status in (500, 504, 404, 400, 201, 204):
             with self.subTest(status=status):

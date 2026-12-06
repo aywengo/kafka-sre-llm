@@ -71,7 +71,7 @@ commands outside fenced code blocks, inline code, `oc` and every other program, 
 retrieval runtime does not hold), and the lines the gate itself wrote. More than 32 commands are not a timeout: the
 delegated result is then a missing-precondition payload (gate:rule/too-many-commands, repair, unverified) and nothing is
 sent. The delegation of one attempt stops when `DELEGATION_DEADLINE_S` has passed: the units not yet sent are not sent and
-the result is a `timeout` failure.
+the result is a `timeout` failure; each request is given only the time that is left (`timeout_s`).
 """
 from __future__ import annotations
 
@@ -536,7 +536,8 @@ def delegated_detail(verifier: Any, text: str) -> Optional[Tuple[dict, int]]:
     """(the combined result of the peer's answers about the commands of `text`, the number of commands that did not pass), or
     None (no verifier, or no command). The whole delegation stops at the first payload that names a failure mode: a dead peer
     is not called again; it also stops when DELEGATION_DEADLINE_S has passed, the rest is not sent and the result carries a
-    `timeout` failure. A command that was not sent counts as not passed. More than MAX_UNITS commands send nothing and give
+    `timeout` failure. Each request gets only the time that is left of the deadline (`timeout_s`, which can only shorten the
+    client's own deadline), so one attempt ends within the deadline plus a small margin. A command that was not sent counts as not passed. More than MAX_UNITS commands send nothing and give
     the too-many-commands payload."""
     if verifier is None:
         return None
@@ -549,10 +550,11 @@ def delegated_detail(verifier: Any, text: str) -> Optional[Tuple[dict, int]]:
     payloads = []
     passed = 0
     for tool, arguments in units:
-        if time.monotonic() - started >= DELEGATION_DEADLINE_S:
+        left = DELEGATION_DEADLINE_S - (time.monotonic() - started)
+        if left <= 0:
             payloads.append(vc.fail_closed(vc.TIMEOUT, vc.PROPOSAL))
             break
-        payload = verifier.check(tool, arguments, gate_context=vc.PROPOSAL)
+        payload = verifier.check(tool, arguments, gate_context=vc.PROPOSAL, timeout_s=left)   # the request never outlives the deadline
         payloads.append(payload)
         if isinstance(payload, dict) and "failure_mode" in payload:
             break

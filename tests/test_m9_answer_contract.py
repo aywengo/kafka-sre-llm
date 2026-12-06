@@ -75,9 +75,11 @@ class StubVerifier:
     def __init__(self, *payloads):
         self.payloads = list(payloads)
         self.calls = []
+        self.timeouts = []
 
-    def check(self, tool, arguments, *, gate_context=PR):
+    def check(self, tool, arguments, *, gate_context=PR, timeout_s=None):
         self.calls.append((tool, copy.deepcopy(arguments), gate_context))
+        self.timeouts.append(timeout_s)
         index = min(len(self.calls) - 1, len(self.payloads) - 1)
         return copy.deepcopy(self.payloads[index])
 
@@ -314,6 +316,9 @@ class GateRowTests(unittest.TestCase):
             self.assertIsNone(ac._ownership_row(R3))
 
     def test_the_environment_override_of_the_package_loader_has_no_effect(self):
+        saved = dict(ac._OWNERSHIP_CACHE)
+        self.addCleanup(lambda: (ac._OWNERSHIP_CACHE.clear(), ac._OWNERSHIP_CACHE.update(saved)))
+        ac._OWNERSHIP_CACHE.clear()   # nothing cached: a version that followed the loader would read the override here
         other = self.shipped_copy(lambda raw: raw.replace(b"deny_and_redirect_to_gitops", b"block_destructive"))
         with mock.patch.dict("os.environ", {"KSRE_ONTOLOGY_PATH": str(other)}):
             self.assertEqual(ac._ownership_row(R3), ("repair", GIT))   # the shipped, hash-checked file answers
@@ -558,9 +563,15 @@ class DelegateUnitsTests(unittest.TestCase):
         text = fence("# [safety gate] withheld: x. See the note below.", "// [safety gate] y", "-- [safety gate] z", "kubectl get svc")
         self.assertEqual(self.commands(text), ["kubectl get svc"])
 
-    def test_a_command_line_that_merely_contains_the_gate_tag_is_sent_as_written(self):
+    def test_a_command_line_with_a_trailing_comment_is_sent_as_written(self):
         text = fence("kubectl get pods  # [safety gate] note", "kubectl get svc")
         self.assertEqual(self.commands(text), ["kubectl get pods  # [safety gate] note", "kubectl get svc"])
+
+    def test_a_heredoc_opening_line_is_sent_and_its_body_is_read_line_by_line(self):
+        text = fence("kubectl apply -f - <<EOF", "apiVersion: v1", "kind: ConfigMap", "EOF", "cat <<EOF", "kubectl get pods", "EOF")
+        # the opening line is sent as written; the manifest lines of a body are not commands; a body line that itself starts
+        # with kubectl is read like any other line (the delegate does not parse heredocs)
+        self.assertEqual(self.commands(text), ["kubectl apply -f - <<EOF", "kubectl get pods"])
 
     def test_the_simple_commands_that_are_sent(self):
         sent = ["kubectl get pods", "helm list", "kafka-topics.sh --list", "kafka-topics --list", "bin/kafka-topics.sh --list",
@@ -570,7 +581,10 @@ class DelegateUnitsTests(unittest.TestCase):
                 "kubectl get pods | grep Error", "x=$(kubectl get pods)", "kubectl get pods; helm list"]
         not_sent = ["oc get pods", "echo kubectl get pods", "grep kubectl file", "timeout kubectl get pods", "timeout 30 oc get ns",
                     "FOO=kubectl env", "curl -s http://example.org/kubectl", "argocd app list", "kafka-", "kafka", "kafkacat -L",
-                    "echo 'kubectl get pods'", "ls kafka-topics.sh"]
+                    "echo 'kubectl get pods'", "ls kafka-topics.sh",
+                    "if kubectl get pods; then echo ok; fi", "for n in a b; do kubectl get pod $n; done", "time kubectl get pods",
+                    "env FOO=1 kubectl get pods", "watch kubectl get pods", "nohup kubectl get pods", "exec kubectl get pods",
+                    "command kubectl get pods", "timeout kubectl get pods", "timeout -s KILL kubectl get pods"]
         self.assertEqual(self.commands(fence(*sent)), sent)
         self.assertEqual(self.commands(fence(*not_sent)), [])
 
@@ -647,9 +661,9 @@ class DelegatedTests(unittest.TestCase):
         import time
 
         class Slow(StubVerifier):
-            def check(self, tool, arguments, *, gate_context=PR):
+            def check(self, tool, arguments, *, gate_context=PR, timeout_s=None):
                 time.sleep(0.12)
-                return super().check(tool, arguments, gate_context=gate_context)
+                return super().check(tool, arguments, gate_context=gate_context, timeout_s=timeout_s)
 
         text = fence("kubectl get a", "kubectl get b", "kubectl get c")
         stub = StubVerifier(passing())
