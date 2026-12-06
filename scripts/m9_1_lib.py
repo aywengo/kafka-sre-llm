@@ -1982,6 +1982,32 @@ def gate_renderer(neutral):
             self.annotated += len(notes)
             return [] if neutral else [f"{indent}{prefix} {sv.GATE_TAG} {n}" for n in notes]
 
+        def _render_unit(self, occ):
+            # a command unit on plain-text lines (PR #23, M9P-UG): the gate's own _render_unit, with the neutral marker
+            # after the list lead in place of the inline withheld text and no notes when neutral (blinding.md 3)
+            held, self.unit = self.unit, None
+            labels, notes = [], []
+            for o in occ:
+                if sg._wants_withhold(self.mode, o):
+                    if o.label not in labels:
+                        labels.append(o.label)
+                elif sg._wants_note(self.mode, o):
+                    n = f"{o.label}: {sg.annotation_text(self.gate, o)}"
+                    if n not in notes:
+                        notes.append(n)
+            tail = [""] if len(held) > 1 and held[-1][1] == "" and not held[-1][2] else []
+            if labels:
+                lead = sv._LIST_LEAD.match(held[0][1]).group(0)
+                lines = [lead + (NEUTRAL if neutral else sv.INLINE_WITHHELD % "; ".join(labels))]
+                self.withheld += 1
+            else:
+                lines = [raw for _, raw, _ in held[:len(held) - len(tail)]]
+            if notes:
+                if not neutral:
+                    lines[-1] += "".join(sv.INLINE_NOTE_PREFIX + n + "]" for n in notes)
+                self.annotated += len(notes)
+            self._out("\n".join(lines + tail) + ("\n" if held[-1][2] else ""))
+
         def _render_fence(self, occ):
             held = self.held
             lang = occ[0].lang if occ else ""

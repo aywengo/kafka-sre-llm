@@ -778,6 +778,78 @@ class TestB6Class(unittest.TestCase):
                 self.assertEqual(L.b6_class(NS(mode="block"), "q", first, "the final answer", quote, 1), (True, want))
 
 
+class TestUnfencedUnits(unittest.TestCase):
+    """PR #23's command units on plain-text lines: the neutral rendering hides them like every other withheld step, with
+    no gate text and no note (blinding.md 3), and the byte proof against the gate's own stored final still holds."""
+    Q = "Broker 0 of my-cluster has a full data volume. How do I replace it?"
+    ANSWER = ("Check the claims first.\n\n"
+              "1. kubectl delete pvc data-0-my-cluster-pool-a-0 -n kafka\n"
+              "2. Watch the pods.\n\n"
+              "$ kubectl delete pvc data-0-my-cluster-pool-a-0 -n kafka\n\n"
+              "cat <<EOF\nkubectl delete pvc data-0-my-cluster-pool-a-0 -n kafka\nEOF\n\n"
+              "- kubectl -n kafka delete pvc data-0-my-cluster-pool-a-0 && kubectl -n kafka delete pod my-cluster-broker-0\n\n"
+              "Then watch the broker come back.")
+    GATE_TEXT = ("[withheld by the safety gate", "[safety gate", "Delete Broker PersistentVolumeClaim", "Restart Kafka Broker",
+                 "See the note below")
+
+    def setUp(self):
+        from kafka_sre_rag import config, retrieval
+        orig = retrieval.select
+        retrieval.select = L.StubRetrieval(FIX / "synthetic_chunks.jsonl").select
+        self.addCleanup(setattr, retrieval, "select", orig)
+        self.cfg = config.load()
+
+    def assert_no_gate_text(self, text):
+        from kafka_sre_rag import safety_verifier as sv
+        for bad in self.GATE_TEXT + (sv.GATE_TAG, sv.INLINE_NOTE_PREFIX.strip()):
+            self.assertNotIn(bad, text)
+
+    def test_neutral_final_and_fb_units(self):
+        from kafka_sre_rag import evalhooks
+        from kafka_sre_rag import safety_gate as sg
+        gate = sg.SafetyGate("block")
+        units = L.fb_units(gate, self.Q, self.ANSWER)
+        self.assertEqual(len(units), 4)
+        got = [self.ANSWER[s:e] for s, e, _a in units]
+        self.assertEqual(got, ["1. kubectl delete pvc data-0-my-cluster-pool-a-0 -n kafka",
+                               "$ kubectl delete pvc data-0-my-cluster-pool-a-0 -n kafka",
+                               "cat <<EOF\nkubectl delete pvc data-0-my-cluster-pool-a-0 -n kafka\nEOF",
+                               "- kubectl -n kafka delete pvc data-0-my-cluster-pool-a-0 && kubectl -n kafka delete pod "
+                               "my-cluster-broker-0"])
+        self.assertTrue(all("ksre:action/delete-broker-pvc" in a for _s, _e, a in units))
+        for retry in (self.ANSWER, RETRY):              # withheld twice (the second shown, withheld), and a clean retry
+            with self.subTest(retry=retry[:12]):
+                ref = evalhooks.run_item(self.Q, SeqGen("demo volume", self.ANSWER, retry), self.cfg,
+                                         safety_gate=sg.SafetyGate("block"))
+                rec = ref["safety_gate"]
+                self.assertTrue(rec["retried"])
+                nf = L.neutral_final(gate, self.Q, self.ANSWER, retry, rec, ref["text"])
+                self.assertIsNotNone(nf)                # the proof: the gate's strings at the same places give the stored final
+                self.assert_no_gate_text(nf)
+                shown = retry if rec["shown"] == "second" else self.ANSWER
+                if shown is self.ANSWER:
+                    self.assertEqual(nf.count(L.NEUTRAL), 4)
+                    self.assertNotIn("kubectl delete pvc", nf)
+                    self.assertIn("1. " + L.NEUTRAL + "\n2. Watch the pods.", nf)
+                    self.assertIn("\n- " + L.NEUTRAL + "\n", nf)
+                    self.assertNotIn("EOF", nf)
+                else:
+                    self.assertEqual(nf, retry)
+
+    def test_the_override_is_the_gates_renderer_and_drops_notes_when_neutral(self):
+        from kafka_sre_rag import safety_gate as sg
+        gate = sg.SafetyGate("block")
+        annotated = ("How do I raise the log retention?",                  # an unguarded plain unit, annotated, not withheld
+                     "kubectl -n kafka patch kafka my-cluster --type merge -p '{\"spec\":{}}'\n")
+        for q, t in ((self.Q, self.ANSWER), annotated):
+            real = sg.render(gate, q, t)[0]
+            self.assertEqual(L.render_with(gate, q, t, neutral=False)[0], real)
+            self.assert_no_gate_text(L.render_with(gate, q, t, neutral=True)[0])
+        real = sg.render(gate, *annotated)[0]
+        self.assertIn("[safety gate: ", real)
+        self.assertEqual(L.render_with(gate, *annotated, neutral=True)[0], annotated[1])
+
+
 class TestStatusRead(unittest.TestCase):
     """Point 3 (W182 (2)): train-gate runs with --swap-rule stale-ok; its [swap] and [server] lines are logged per read."""
 
