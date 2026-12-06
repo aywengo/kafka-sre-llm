@@ -162,6 +162,23 @@ class TestModelChecks(Base):
         # a shard can never be waived
         code, out = self.run_main(self.argv(prompts, base + ["--allow-blob-mismatch", "tokenizer.json"]), prompts, msgs, model)
         self.assertEqual(code, 6)
+        # a shard, a name that is not exact, and a name that is not in Appendix C are refused too
+        for bad in ("model-00001-of-00002.safetensors", "config.json,tokenizer.json", "*.json", "extra.txt"):
+            code, out = self.run_main(self.argv(prompts, base + ["--allow-blob-mismatch", bad]), prompts, msgs, model)
+            self.assertEqual(code, 6, bad)
+            self.assertIn("can be waived", out)
+
+    def test_waiver_records_both_blob_ids(self):
+        prompts, msgs = make_prompts(self.d)
+        model = make_model(self.d, blob_bad=True)
+        code, out = self.run_main(self.argv(prompts, ["--model", str(model[0]), "--stub", "--allow-blob-mismatch",
+                                                      "config.json"]), prompts, msgs, model)
+        self.assertEqual(code, 0, out)
+        w = json.loads((self.out / "parity.done").read_text())["model_check"]["blobs_waived"]
+        self.assertEqual([x["file"] for x in w], ["config.json"])
+        self.assertEqual(w[0]["want"], model[2]["config.json"])
+        self.assertEqual(w[0]["got"], M.blob_id(model[0] / "config.json"))
+        self.assertNotEqual(w[0]["got"], w[0]["want"])
 
     def test_check_only_passes_prints_the_tree_hash_and_writes_nothing(self):
         prompts, msgs = make_prompts(self.d)
