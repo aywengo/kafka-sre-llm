@@ -1,6 +1,6 @@
 """M9-2a: the runtime fact-frame schema (kafka_sre_rag/fact_frame.schema.json, kb_frames.frame_problems), the mapping from an
 entry, the frames record, and the runtime option --kb-frames (EXPERIMENTAL, off by default). Offline: synthetic fixtures
-(tests/fixtures/kb_frames), a stand-in reranker, a stub generator; no model, no server, the real reranker is never loaded."""
+(tests/fixtures/kb_frames/kb_frames_fixtures.py), a stand-in reranker, a stub generator; no model, no server, the real reranker is never loaded."""
 import contextlib
 import copy
 import hashlib
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "kb_frames"))
-import fixtures as F  # noqa: E402
+import kb_frames_fixtures as F  # noqa: E402
 import kb_build_frames as B  # noqa: E402
 from kafka_sre_rag import __main__ as cli, config, evalhooks, kb_entries as KE, kb_entry as K, kb_frames as KF  # noqa: E402
 from kafka_sre_rag import pipeline, prompts, service  # noqa: E402

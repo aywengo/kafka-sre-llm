@@ -757,7 +757,7 @@ class WithRuntimeFrames(unittest.TestCase):
     """The draw on a frames file as scripts/kb_build_frames.py writes it (synthetic entries)."""
 
     def test_the_draw_hashes_the_frames_files_own_lines(self):
-        import fixtures as F
+        import kb_frames_fixtures as F
         import kb_build_frames as B
         from kafka_sre_rag import kb_frames as KF
         frames, drops, counts = B.build(F.entries(), B.Context(F.SOURCES, F.PIN, B.DictChunks(F.CH)))

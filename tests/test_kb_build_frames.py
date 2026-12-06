@@ -1,5 +1,5 @@
 """M9-2a: the deterministic build-time rejector (scripts/kb_build_frames.py). Offline: synthetic fixtures
-(tests/fixtures/kb_frames), a synthetic upstream tree in a temporary folder; no model, no server, no real entry."""
+(tests/fixtures/kb_frames/kb_frames_fixtures.py), a synthetic upstream tree in a temporary folder; no model, no server, no real entry."""
 import contextlib
 import hashlib
 import io
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "kb_frames"))
-import fixtures as F  # noqa: E402
+import kb_frames_fixtures as F  # noqa: E402
 import kb_build_frames as B  # noqa: E402
 from kafka_sre_rag import kb_entry as K, kb_frames as KF  # noqa: E402
 
