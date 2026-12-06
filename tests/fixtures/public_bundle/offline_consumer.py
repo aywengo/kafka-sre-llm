@@ -6,38 +6,64 @@ Usage (run with `python -I`, the bundle directory as an argument, the repository
 import hashlib
 import json
 import os
+import stat
 import sys
+
+NULLABLE = ("condition", "required_collector", "collector_rule")
+
+
+def read_checked(bundle, rel):
+    """Read one file of the bundle. Before the read: the path is relative with plain components,
+    no component below the bundle folder is a symlink, every intermediate one is a directory and
+    the last one is a regular file. Nothing is opened before these checks (a FIFO would block, a
+    symlink could lead outside the bundle)."""
+    parts = rel.split("/")
+    assert rel and not rel.startswith("/") and "\\" not in rel, rel
+    assert all(part not in ("", ".", "..") for part in parts), rel
+    current = bundle
+    for i, part in enumerate(parts):
+        current = os.path.join(current, part)
+        mode = os.lstat(current).st_mode  # lstat does not follow a symlink
+        if i < len(parts) - 1:
+            assert stat.S_ISDIR(mode), rel
+        else:
+            assert stat.S_ISREG(mode), rel
+    with open(current, "rb") as fh:
+        return fh.read()
 
 
 def main(bundle, repo):
-    with open(os.path.join(bundle, "manifest.json"), encoding="utf-8") as fh:
-        manifest = json.load(fh)
+    manifest = json.loads(read_checked(bundle, "manifest.json").decode("utf-8"))
+    files = {}
     for art in manifest["artifacts"]:
-        with open(os.path.join(bundle, art["path"]), "rb") as fh:
-            data = fh.read()
+        data = read_checked(bundle, art["path"])
         assert hashlib.sha256(data).hexdigest() == art["sha256"], art["path"]
         assert len(data) == art["bytes"], art["path"]
+        files[art["path"]] = data
     catalogues = [a for a in manifest["artifacts"] if a["role"] == "catalogue"]
     slices = [a for a in manifest["artifacts"] if a["role"] == "schema_slice"]
-    with open(os.path.join(bundle, catalogues[0]["path"]), encoding="utf-8") as fh:
-        json.load(fh)
+    json.loads(files[catalogues[0]["path"]].decode("utf-8"))
     crd = [a for a in slices if a["path"].startswith("schemas/strimzi/")][0]
-    with open(os.path.join(bundle, crd["path"]), encoding="utf-8") as fh:
-        loaded = json.load(fh)
+    loaded = json.loads(files[crd["path"]].decode("utf-8"))
     assert loaded["versions"][0]["schema"]["type"] == "object"
 
     frame_files = [a["path"] for a in manifest["artifacts"] if a["role"] == "fact_frames"]
     index_path = [a["path"] for a in manifest["artifacts"] if a["role"] == "kb_index"][0]
     frames = {}
     for rel in frame_files:
-        with open(os.path.join(bundle, rel), encoding="utf-8") as fh:
-            for line in fh:
-                frame = json.loads(line)
-                frames[frame["id"]] = frame
-    with open(os.path.join(bundle, index_path), encoding="utf-8") as fh:
-        index = json.load(fh)
+        for line in files[rel].decode("utf-8").split("\n"):
+            if not line:
+                continue
+            frame = json.loads(line)
+            for field in NULLABLE:  # present in every frame; null or a non-empty string
+                assert field in frame and (frame[field] is None or frame[field]), (frame["id"], field)
+            assert frame["id"] not in frames, frame["id"]
+            frames[frame["id"]] = frame
+    index = json.loads(files[index_path].decode("utf-8"))
     assert index["frames"] == len(frames) == manifest["facts"]["frames"]
     assert all(i in frames for ids in index["by_kind"].values() for i in ids)
+    assert sorted(i for ids in index["by_kind"].values() for i in ids) == sorted(frames)
+    assert index["conditional"] == sorted(i for i, f in frames.items() if f["condition"] is not None)
     some = next(iter(frames.values()))
     assert some["sources"][0]["repo"].startswith("https://")
 

@@ -250,36 +250,77 @@ sensitive. A key with no frame is left out.
 
 ## Verify a bundle offline
 
-You need only a SHA-256 tool and a JSON reader. These steps work in any language.
+You need only a SHA-256 tool, a JSON reader and a way to inspect a file without following links.
+These steps work in any language.
 
-1. Compute the SHA-256 of the bytes of `manifest.json`. This is the identity of the bundle,
-   `manifest_sha256`. A consumer pins this one string. Compare it with the pinned value (for 0.1.0
-   the value in the next section). Without a pin or a record, the following steps only show that the
-   bundle agrees with itself: a changed `upstream`, `ontology` or `facts.audit` block with rewritten
-   `SHA256SUMS` would pass them.
-2. Read `manifest.json`. Check that `format` is `kafka-sre-public-bundle/1`.
-3. For every entry of `artifacts`: read the file at `path` (relative to the bundle folder), check
-   that its size is `bytes` and its SHA-256 is `sha256`.
-4. Check that the folder holds no file besides the artifacts, `manifest.json` and `SHA256SUMS`, and
-   no symlink or other file that is not a regular file.
+**The rule for every read.** Do not open any file of the bundle before its path has passed this
+check. It applies to `manifest.json` and `SHA256SUMS` as much as to the artifacts, and it comes
+before the read, not after it: opening a FIFO blocks the reader, and a symlink can make it read a
+file outside the bundle.
+
+- The path is relative and uses `/`. It is not absolute and has no empty, `.` or `..` component.
+- Walk the path one component at a time, starting below the bundle folder, and inspect each
+  component with a call that does not follow symlinks (`lstat`). No component may be a symlink.
+  Every component but the last must be a directory. The last must be a regular file (not a
+  directory, a FIFO, a socket or a device).
+- If any of this fails, or a component cannot be inspected, the bundle fails. Do not open the file.
+
+The bundle folder itself may be reached through a symlink; the check starts below it.
+
+1. Check `manifest.json` by the rule, then read its bytes once and keep them. Compute their SHA-256.
+   This is the identity of the bundle, `manifest_sha256`. A consumer pins this one string. Compare it
+   with the pinned value (for 0.1.0 the value in the next section). Without a pin or a record, the
+   following steps only show that the bundle agrees with itself: a changed `upstream`, `ontology` or
+   `facts.audit` block with rewritten `SHA256SUMS` would pass them.
+2. Parse the bytes you kept. Check that `format` is `kafka-sre-public-bundle/1`.
+3. For every entry of `artifacts`: check `path` by the rule, then read the file once, and check
+   that its size is `bytes` and its SHA-256 is `sha256`. Use these bytes for everything that
+   follows; do not open the file a second time.
+4. List the bundle folder without following links. It must hold no file besides the artifacts,
+   `manifest.json` and `SHA256SUMS`, no symlink, no file that is not a regular file, and no
+   directory that holds no artifact. A directory that cannot be listed fails the bundle: it could
+   hide files that the manifest does not name.
 5. Build the text of the `bundle_sha256`: for every artifact, sorted by `path` (by Unicode code
    point), one line
    `<sha256>` + two spaces + `<path>` + LF. Its SHA-256 (of the UTF-8 bytes) must equal
    `bundle_sha256`.
-6. Check `SHA256SUMS`: the same lines as in step 5, plus one line for `manifest.json` with the
-   SHA-256 of the manifest file, all sorted by path. The file must equal that text byte for byte
-   (LF line ends; a CRLF variant fails). (It is also a valid input for `sha256sum -c`.)
-7. Optionally compare `manifest.json` byte for byte with a reference record (next section).
+6. Check `SHA256SUMS` by the rule, then read it. It holds the same lines as in step 5, plus one line
+   for `manifest.json` with the SHA-256 of the manifest file, all sorted by path. The file must equal
+   that text byte for byte (LF line ends; a CRLF variant fails). (It is also a valid input for
+   `sha256sum -c`, but run that tool only after steps 3 and 4, because it opens files itself.)
+7. Optionally compare the bytes of `manifest.json` with a reference record (next section).
 
-With this repository, `python3 scripts/export_public_bundle.py --verify DIR` does steps 2 to 6 with
-the standard library only. It also requires that the bytes of `manifest.json` equal the canonical
-serialization of its parsed content (this closes whitespace and repeated-key variants); that the
-artifacts have the whole shape (exactly one `licence` at `LICENSE`, exactly one `notice` at `NOTICE`,
-at least one `catalogue`, `schema_slice` and `upstream_notice`, the fact roles, and no unknown role);
-that no two artifact paths are equal after case folding; that the `facts` block agrees with the
-frame files; and that `content_sources` and `licences` agree with each other (every artifact named in
-`content_sources` exists, no own file of this project is named, the `licences` of every artifact equal
-what `content_sources` gives, and `facts.sources` agrees with `content_sources`). It prints `manifest_sha256=<hex>` in its last line.
+The checksums show that a file is the one the manifest names. They do not show that its content is
+sound, so a consumer that uses the frames or the index should also check them:
+
+- Every frame has every field that `facts/fact-frame.schema.json` requires, and no other field.
+  `condition`, `required_collector` and `collector_rule` must be present in every frame; each is
+  `null` or a non-empty string. A missing field is an error. Do not read it as `null`.
+- The index agrees with the frame files: `frames` is the number of frames, each record of
+  `components` gives the file, the count and the number of conditional frames of that component,
+  and every id in `by_kind`, `conditional`, `by_collector` and `by_config_key` is the id of a frame
+  that belongs there.
+
+With this repository, `python3 scripts/export_public_bundle.py --verify DIR` does steps 2 to 6 and
+these content checks with the standard library only. It also requires that the bytes of
+`manifest.json` equal the canonical serialization of its parsed content (this closes whitespace and
+repeated-key variants); that the artifacts have the whole shape (exactly one `licence` at `LICENSE`,
+exactly one `notice` at `NOTICE`, at least one `catalogue`, `schema_slice` and `upstream_notice`, the
+fact roles, and no unknown role); that no two artifact paths are equal after case folding; that the
+`facts` block agrees with the frame files; and that `content_sources` and `licences` agree with each
+other (every artifact named in `content_sources` exists, no own file of this project is named, the
+`licences` of every artifact equal what `content_sources` gives, and `facts.sources` agrees with
+`content_sources`). It prints `manifest_sha256=<hex>` in its last line.
+
+For the frames, `--verify` applies the rules of the shipped schema: every required field is present
+and no other, the three nullable fields are `null` or a non-empty string, `collector_rule` is `null`
+exactly when `required_collector` is, `component` is `kafka` or `strimzi` and is the component of
+the file the frame is in, a source commit has 40 hexadecimal digits, and no id is used twice. For the
+index, it rebuilds `facts/kb_index.json` from the frame files with the same code that the exporter
+uses and compares every field (`frames`, `components`, `by_kind`, `conditional`, `by_collector`,
+`by_config_key`); a count or an id that the frames do not give is a problem, even when every checksum
+agrees. A frame whose `version` differs from the manifest's pinned version of its component is a
+problem too.
 `--verify DIR --manifest-sha256 HEX` adds step 1 (the hex may be in upper or lower case) and exits 1
 when the hash differs, so a consumer can pin one string without the record file. `--verify DIR --record FILE` adds step 7 and exits 1 on a
 difference.
@@ -291,6 +332,8 @@ not read. In that case the last line prints `manifest_sha256=unavailable`, and t
 `--manifest-sha256` comparisons are reported as not possible (exit 1). Malformed frame, index or
 manifest content (a wrong type, a line that is not a JSON object) is reported as a problem with the
 file and line, at most 20 per file, never as a crash.
+A directory of the bundle that cannot be listed is reported as a problem and is never skipped, and so
+is a directory that holds no artifact.
 
 ## The 0.1.0 reference record
 
