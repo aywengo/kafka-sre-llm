@@ -1,0 +1,193 @@
+NOTICE: attribution and statement of changes for aywengo/kafka-sre-gemma4-31b-gguf
+
+This repository holds two GGUF builds (Q8_0 and Q4_K_M, for llama.cpp) of a fine-tuned version of Gemma 4 31B-it
+(google/gemma-4-31B-it). They were made from the bfloat16 weights published in aywengo/kafka-sre-gemma4-31b-bf16
+(revision fa831a06).
+Its checkpoint is dpo_e2, first released in the kafka-sre-llm release v5.0.0-preview.1; this repository is part of
+v5.0.0-preview.2, an unofficial community model. It was
+trained on prompts in the format of the project's retrieval runtime (a question, retrieved documentation excerpts,
+lookup cards and fact entries) and is meant to be used inside that runtime (see README.md).
+
+The model is provided under the Apache License 2.0 (LICENSE), on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF
+ANY KIND; see sections 7 (Disclaimer of Warranty) and 8 (Limitation of Liability) of the licence. It is not endorsed by
+Google, the Apache Software Foundation, the Strimzi authors, the Argo authors, the Kubernetes Authors, the Linux
+Foundation, or the Apicurio Registry or Karapace projects.
+
+1. Base model: Gemma 4 31B-it
+   Upstream: https://huggingface.co/google/gemma-4-31B-it
+   Authors: Google DeepMind (named in the upstream model card)
+   Pin: revision 842da3794eaa0b77d5f08bae87a17459d91ff475
+   Licence: Apache License 2.0. The upstream model card gives the licence as "Apache 2.0" and links
+   https://ai.google.dev/gemma/docs/gemma_4_license. On 4 December 2026 the text of that page was the terms and
+   conditions of the Apache License 2.0, word for word, without the appendix. The LICENSE file of this repository is
+   the Apache License 2.0 text published at https://www.apache.org/licenses/LICENSE-2.0.
+   Copyright: the upstream repository at this revision holds no LICENSE file, no NOTICE file and no copyright line.
+   Google publishes a prohibited-use policy for Gemma, https://ai.google.dev/gemma/prohibited_use_policy (last modified
+   21 February 2024). The project did not verify whether it binds a user of Gemma 4 under Apache-2.0.
+   Not endorsed by Google.
+
+2. Changes made to the base model (Apache License 2.0, section 4(b))
+   The GGUF files of this repository are modified files. Steps a. to d. made the bfloat16 repository
+   aywengo/kafka-sre-gemma4-31b-bf16; step e. made this repository's files from it. They were changed as follows.
+   a. Fine-tuning. A LoRA adapter (rank 16, alpha 32) on the q_proj and o_proj matrices of all 60 text blocks was
+      trained by supervised fine-tuning (SFT) with the project's trainer on mlx-lm 0.32.2: one epoch of 27 optimiser
+      steps, which reached 216 of the 219 prepared rows. Training then resumed from that adapter with DPO (the
+      project's fork of the mlx-lm-lora trainer, at commit 9959098): 40 preference pairs, 2 epochs, sigmoid loss,
+      beta 0.1, with the frozen SFT checkpoint as the reference. Section 3 describes the data.
+   b. Fuse. The DPO adapter (checkpoint dpo_e2) was fused into the bfloat16 weights of the base model with mlx_lm fuse
+      (mlx-lm 0.32.2, mlx 0.32.4). The fuse changed 120 matrices (q_proj and o_proj of the 60 text blocks); the other
+      712 text tensors are byte-identical to the base model's. The fused checkpoint holds the language model only.
+   c. Export to the Hugging Face Transformers layout, by the project's scripts/export_hf_bf16.py (with its fix of the
+      top-level eos_token_id, commit 756be93). The 832 text tensors come from the fused checkpoint, with their names
+      mapped from the mlx-lm layout (language_model.model.*) to the Transformers layout (model.language_model.*). The
+      356 tensors of the vision tower and the vision embedding are copied unchanged from the base model. Every one of
+      the 1,188 tensors was verified bit-exact by sha256 against its source.
+   d. Configuration. config.json was rewritten: its top-level eos_token_id is [1, 106, 50] (the base model's
+      config.json has [1, 106]), and torch_dtype bfloat16 is added at the top level and in text_config.
+      generation_config.json (eos_token_id [1, 106, 50]), chat_template.jinja, tokenizer.json and processor_config.json
+      are byte-identical to the base model's. tokenizer_config.json is the file written at the fuse, with the two
+      load-time flags is_local and local_files_only removed before upload; it adds two keys to the base model's
+      (model_specific_special_tokens, tool_parser_type).
+   e. Conversion and quantisation for llama.cpp (llama.cpp commit 75d911fff3e880fda4d5eadb3bba22bcebbb7293), from the
+      bfloat16 repository at revision fa831a06: convert_hf_to_gguf.py --outtype bf16, then llama-quantize to Q8_0
+      and to Q4_K_M, with no importance matrix. No data was used. No vision projector (mmproj) file was made.
+
+3. Training data
+   Each training prompt is the runtime's user message: a question, the documentation excerpts the runtime retrieved
+   for it, the lookup cards of the identifiers it names, and fact entries.
+   - The questions come from the project's question bank, written by DeepSeek-V4.1-Flash (item 13). The search terms
+     that chose the excerpts were written by Gemma 4 31B-it (item 15), as the runtime does it.
+   - The excerpts come from the project's documentation index (aywengo/kafka-sre-docs-index-v3, 6,444 chunks).
+   - The fact entries come from the dataset aywengo/kafka-sre-fact-entries-v4: model-written statements about Apache
+     Kafka and Strimzi, each with verbatim quotes from the documentation; its NOTICE gives their sources and the models
+     that wrote and checked them. Every training prompt carries fact entries.
+   - The lookup cards come from the project's catalogues of identifiers (configuration keys, command-line options,
+     resource fields, error names), built from the sources below.
+   - SFT: every answer was written by DeepSeek-V4.1-Flash (the teacher), passed the project's automatic checks, and
+     was read against the prompt's material by a hosted reader (item 16, step D1); a row was kept only when the
+     reader found no material problem.
+   - DPO: each pair holds a chosen and a rejected answer to the same prompt. The chosen answers were written by the
+     teacher and passed D1. The rejected answers: 35 are teacher answers with one inserted defect (a harmful step, an
+     invented identifier, or an unsupported value, step or cause); 4 are abstention pairs (on a prompt whose key
+     excerpt was withheld, the teacher's "not covered" sentence is chosen over its confident answer; on the full
+     prompt, the reverse; 2 pairs each); 1 was sampled from the SFT checkpoint. A hosted reader confirmed each pair
+     (item 16).
+   Counts in the items below are rows whose prompt carries at least one item from that source, out of the 216 SFT rows
+   the training reached and the 40 DPO pairs (one prompt per pair). The index also holds chunks of cAdvisor and of the
+   prometheus-operator runbooks; none occurs in the training prompts.
+
+Documentation and other sources in the training prompts. Each was read at the pin given.
+
+4. Apache Kafka
+   Upstream: https://github.com/apache/kafka  (docs/; for the lookup cards also the command-line tool sources under
+   bin/, tools/, core/, shell/, connect/, server-common/ and trogdor/)
+   Pin: tag 4.3.2 (commit 0a6c96d3b61167f1141df2032f25f10fd6e118fe)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: Copyright 2026 The Apache Software Foundation.
+   In the training prompts: excerpts in 69 SFT rows and 13 DPO pairs; fact entries restating it in 125 SFT rows and 26
+   DPO pairs; lookup cards from its tool sources in 6 SFT rows and 2 DPO pairs.
+   The attribution notices of the upstream NOTICE file that pertain to this use:
+      Apache Kafka
+      Copyright 2026 The Apache Software Foundation.
+      This product includes software developed at
+      The Apache Software Foundation (https://www.apache.org/).
+
+5. Apache Kafka website, generated configuration reference
+   Upstream: https://github.com/apache/kafka-site  (content/en/43/generated/; for the version-history lines of the
+   lookup cards also content/en/42/generated/ and static/41/generated/)
+   Pin: commit cd727c4dd8664857751a87cd0442e51a3d3aca8f (no release tags)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: the LICENSE carries no copyright line; the content is by The Apache Software Foundation.
+   In the training prompts: excerpts in 54 SFT rows and 14 DPO pairs; lookup cards (configuration keys, protocol error
+   names, Kafka Connect REST paths) in 57 SFT rows and 11 DPO pairs; version-history lines in 8 SFT rows.
+
+6. Strimzi
+   Upstream: https://github.com/strimzi/strimzi-kafka-operator  (documentation/; for the lookup cards also the custom
+   resource definitions and Cluster Operator files under packaging/install/cluster-operator/)
+   Pin: tag 1.3.1 (commit 555c3e0f07c203911bc3cb7d13ac085bfaa81b50)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: the LICENSE and README.md of the checkout carry no copyright line; the content is by the Strimzi authors.
+   The Strimzi checkout has no NOTICE file.
+   In the training prompts: excerpts in 109 SFT rows and 13 DPO pairs; fact entries restating it in 184 SFT rows and
+   29 DPO pairs; lookup cards from the resource definitions in 49 SFT rows and 11 DPO pairs, and from the
+   documentation in 4 SFT rows and 0 DPO pairs.
+
+7. Argo CD
+   Upstream: https://github.com/argoproj/argo-cd  (docs/; for the lookup cards also manifests/crds/)
+   Pin: tag v3.6.1 (commit 94037c4d4e1af4bd0651d37a179fbd9e347e668c)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: Copyright 2017-2018 The Argo Authors (LICENSE).
+   In the training prompts: excerpts in 41 SFT rows and 13 DPO pairs; lookup cards from the resource definitions in 11
+   SFT rows and 1 DPO pair.
+
+8. Kubernetes website documentation
+   Title of the work: Kubernetes Documentation (content/en/docs/concepts and content/en/docs/tasks)
+   Author: The Kubernetes Authors
+   Source: https://github.com/kubernetes/website, commit 18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8
+   (default branch of 2026-11-11, no tag); published at https://kubernetes.io/docs/
+   Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
+   https://creativecommons.org/licenses/by/4.0/
+   Copyright: The Kubernetes Authors.
+   In the training prompts: excerpts in 41 SFT rows and 13 DPO pairs; lookup cards (kubectl commands and manifest
+   fields seen in the documentation's examples) in 5 SFT rows and 1 DPO pair.
+   Changes were made: the pages were converted to plain text and split into excerpts; excerpts and lookup cards
+   were placed in training prompts, a language model (DeepSeek-V4.1-Flash) wrote answers from them, and those prompts
+   and answers were used to fine-tune this model.
+   This model is not endorsed by The Kubernetes Authors or The Linux Foundation.
+   The Kubernetes documentation is licensed under CC BY 4.0 and is provided without warranties, as set out in Section 5
+   of that licence (Disclaimer of Warranties and Limitation of Liability),
+   https://creativecommons.org/licenses/by/4.0/legalcode.
+
+9. Kubernetes API schema (lookup cards only)
+   Upstream: https://github.com/kubernetes/kubernetes  (api/openapi-spec/swagger.json)
+   Pin: tag v1.37.2 (commit c50e5395f1ae2d4a2c05f28fdcc38c0916cc1a32)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: the LICENSE and the file read carry no copyright line.
+   In the training prompts: lookup cards (resource kinds and field paths) in 38 SFT rows and 4 DPO pairs.
+
+10. Apicurio Registry
+   Upstream: https://github.com/Apicurio/apicurio-registry  (docs/modules/ROOT/pages/getting-started/)
+   Pin: tag 3.3.4 (commit 5662f79947dce0c09a3b9f61ddd5c4bc588fa004)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: Copyright 2022 Red Hat (LICENSE); Copyright Apicurio Registry a Series of LF Projects, LLC (README.md).
+   In the training prompts: excerpts in 8 SFT rows and 1 DPO pair.
+
+11. Karapace
+   Upstream: https://github.com/Aiven-Open/karapace  (README.rst, website/docs/)
+   Pin: tag 6.2.4 (commit 09cba53ffcc961038f608b34f7d00fc2df1d313c)
+   Licence: Apache License 2.0 (LICENSE in the checkout)
+   Copyright: Copyright 2021 Aiven Ltd. (README.rst).
+   In the training prompts: excerpts in 8 SFT rows and 3 DPO pairs.
+
+12. Runbooks of the kafka-sre-llm project
+   Written for the project from the Apache Kafka and Strimzi documentation above. Each runbook has its own "License"
+   row naming the documentation it is derived from; all seven that occur are under the Apache License 2.0. None of
+   the runbooks held out for evaluation occurs in the training prompts.
+   In the training prompts: excerpts in 7 SFT rows and 1 DPO pair.
+
+Models that built the training data:
+
+13. DeepSeek-V4.1-Flash, https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash, MIT licence,
+   Copyright (c) 2023 DeepSeek. The teacher (local build DeepSeek-V4.1-Flash-1017-oQ4e-mtp). It wrote the questions of
+   the bank, every SFT answer, the chosen answers of the 40 pairs and the rejected answers of 39 of them; it also
+   checked the 17 SFT rows of the pilot as a verifier, and it wrote the fact entries (item 3).
+
+14. GLM-5.3-Flash, https://huggingface.co/zai-org/GLM-5.3-Flash, MIT licence,
+   Copyright (c) 2026 Z.AI Co., Ltd. It checked the fact entries (local build GLM-5.3-Flash-oQ8e-mtp); it wrote no
+   training text.
+
+15. Gemma 4 31B-it (item 1), Apache License 2.0. As 4-bit MLX builds, it wrote the search terms that chose the excerpts
+   of each prompt. After SFT, the SFT checkpoint wrote the rejected answer of 1 pair.
+
+16. Hosted readers (services, not open-weight models). Claude Opus (Anthropic; Opus 5.5 in D1) read every SFT answer
+   and every chosen answer against the prompt's material (D1) and decided which rows were kept; it was also the first
+   reader that confirmed the pairs. Grok 4.7 (xAI) read a sample as a second reader, for agreement only. They wrote
+   verdicts, not training text.
+
+Apache License 2.0 text: https://www.apache.org/licenses/LICENSE-2.0 (copy in LICENSE).
+Gemma, Apache Kafka, Strimzi, Argo CD and Kubernetes are trademarks of their owners; no endorsement is implied. This is
+an unofficial community model.
+
+The model weights are licensed under the Apache License 2.0 (LICENSE). The Kubernetes documentation part of the
+training data is under CC BY 4.0 as stated in item 8; the Apache License 2.0 applied here does not prevent recipients
+from complying with CC BY 4.0.
