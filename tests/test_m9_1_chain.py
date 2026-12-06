@@ -148,7 +148,7 @@ def build_base(root):
     st.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(FIX / "synthetic_chunks.jsonl", st / "chunks.jsonl")
     (st / "status.json").write_text(json.dumps({"active_requests": 0, "waiting_requests": 0, "loaded_models": []}))
-    (st / "mem.json").write_text(json.dumps({"free_gib": 400, "swap_gb": 0}))
+    (st / "mem.json").write_text(json.dumps({"free_gib": 400, "swap_gb": 0, "pageouts": 10, "swapouts": 5}))   # quiet counters
     (st / "room.json").write_text(json.dumps({"memsize_gib": 512, "vms_gib": 0, "docker": 0, "model_gib": {}}))
     E.stub.write_text(json.dumps(STUB, indent=1))
     r = E.lib("ledger-init")
@@ -568,6 +568,14 @@ class TestRefusals(unittest.TestCase):
         E.p("stub/status.json").write_text(json.dumps({"active_requests": 0, "waiting_requests": 0, "loaded_models": []}))
         E.p("stub/mem.json").write_text(json.dumps({"free_gib": 10, "swap_gb": 0}))
         self.assert_stopped(E, E.chain(), 8, "terms-g", ["runs/m9/m9_1/terms_g.done"])
+        # W182 (2), under 1 GB of swap: train-gate goes on the room alone (80 >= 60), the chain's own check refuses (80 < 60 + 30)
+        E.p("stub/mem.json").write_text(json.dumps({"free_gib": 80, "swap_gb": 0, "pageouts": 10, "swapouts": 5}))
+        w = self.assert_stopped(E, E.chain(), 8, "terms-g", ["runs/m9/m9_1/terms_g.done"])
+        self.assertIn("W182 (2)", w["reason"])
+        last = L.read_jsonl(E.p("runs/m9/m9_1/status_reads.jsonl"))[-1]
+        self.assertEqual((last["train_gate_rc"], last["stale_check"], last["others_rc"]), (0, "chain", None))
+        self.assertIn("under the need plus 30", last["chain_lines"][-1])
+        self.assertFalse(L.Ledger(E.p("runs/m9/STUDIO_HOURS.md")).runs())
 
     def test_row4_re_byte_check(self):
         E = fresh(self)
@@ -851,26 +859,43 @@ class TestUnfencedUnits(unittest.TestCase):
 
 
 class TestStatusRead(unittest.TestCase):
-    """Point 3 (W182 (2)): train-gate runs with --swap-rule stale-ok; its [swap] and [server] lines are logged per read."""
+    """Point 3 (W182 (2)): train-gate runs with --swap-rule stale-ok; its [swap] and [server] lines are logged per read. The
+    conductor's ruling of 6 Dec: under 1 GB of swap (no [swap] line from train-gate) the chain does the two reads and the room
+    check itself, through m8_night3_lib's readers, and logs its [room] and [swap] lines; a refusal exits 8."""
+
+    def setUp(self):
+        self.E = fresh(self)
+        self.lay = L.Layout(self.E.root, str(self.E.stub))
+        self.mem = self.E.p("stub/mem.json")
+
+    def read(self, **mem):
+        self.mem.write_text(json.dumps(mem))
+        try:
+            L.status_read(self.lay, "re")                                               # the need of RE: 60 GiB
+            return 0, None
+        except L.Refusal as e:
+            return e.code, e
+
+    def last(self):
+        return L.read_jsonl(self.lay.status_reads)[-1]
 
     def test_stale_ok_rule_and_the_logged_lines(self):
-        E = fresh(self)
-        lay = L.Layout(E.root, str(E.stub))
-        mem = E.p("stub/mem.json")
-        L.status_read(lay, "re")                                                        # swap under 1 GB: go
-        mem.write_text(json.dumps({"free_gib": 400, "swap_gb": 3, "pageouts": 10, "swapouts": 5}))
-        L.status_read(lay, "re")                                                        # stale swap, quiet counters: go
-        mem.write_text(json.dumps({"free_gib": 400, "swap_gb": 3, "pageouts": 10, "swapouts": 5, "second": {"pageouts": 11}}))
+        L.status_read(self.lay, "re")                                                   # swap under 1 GB: go
+        self.mem.write_text(json.dumps({"free_gib": 400, "swap_gb": 3, "pageouts": 10, "swapouts": 5}))
+        L.status_read(self.lay, "re")                                                   # stale swap, quiet counters: go
+        self.mem.write_text(json.dumps({"free_gib": 400, "swap_gb": 3, "pageouts": 10, "swapouts": 5,
+                                        "second": {"pageouts": 11}}))
         with self.assertRaises(L.Refusal) as cm:                                        # Pageouts moved: refused
-            L.status_read(lay, "re")
+            L.status_read(self.lay, "re")
         self.assertEqual(cm.exception.code, 8)
-        mem.write_text(json.dumps({"free_gib": 80, "swap_gb": 3, "pageouts": 10, "swapouts": 5}))
+        self.mem.write_text(json.dumps({"free_gib": 80, "swap_gb": 3, "pageouts": 10, "swapouts": 5}))
         with self.assertRaises(L.Refusal) as cm:                                        # room 80 < 60 + 30: refused
-            L.status_read(lay, "re")
+            L.status_read(self.lay, "re")
         self.assertEqual(cm.exception.code, 8)
-        reads = L.read_jsonl(lay.status_reads)
+        reads = L.read_jsonl(self.lay.status_reads)
         self.assertEqual([(x["reader"], x["swap_rule"], x["train_gate_rc"]) for x in reads],
                          [("stub", "stale-ok", 0), ("stub", "stale-ok", 0), ("stub", "stale-ok", 2), ("stub", "stale-ok", 2)])
+        self.assertEqual([x["stale_check"] for x in reads], ["chain", "train-gate", None, None])
         lines = [x["train_gate_lines"] for x in reads]
         self.assertEqual(len(lines[0]), 1)
         self.assertTrue(lines[0][0].startswith("[server] go"))
@@ -880,8 +905,56 @@ class TestStatusRead(unittest.TestCase):
         self.assertEqual(len(lines[2]), 1)
         self.assertIn("REFUSED (Pageouts moved)", lines[2][0])
         self.assertIn("under the need plus 30", lines[3][0])
+        self.assertEqual([x["chain_lines"] for x in reads[1:]], [[], [], []])     # 1 GB or more: train-gate's line is the log
         for x in reads:
             self.assertNotIn("127.0.0.1", json.dumps(x))
+
+    def test_under_1_gb_the_chain_does_the_two_reads(self):
+        # quiet counters and enough room: go; the two reads and the room are logged
+        self.assertEqual(self.read(free_gib=400, swap_gb=0.4, pageouts=10, swapouts=5)[0], 0)
+        x = self.last()
+        self.assertEqual((x["train_gate_rc"], x["stale_check"], x["others_rc"]), (0, "chain", 0))
+        self.assertEqual([ln[:6] for ln in x["chain_lines"]], ["[room]", "[swap]"])
+        self.assertIn("room 400.0 GiB", x["chain_lines"][0])
+        sw = x["chain_lines"][1]
+        for part in ("read 1 swap 0.40 GB, Pageouts 10, Swapouts 5", "read 2 after 30 s (not slept: --no-sleep): swap 0.40 GB, "
+                     "Pageouts 10, Swapouts 5", "room 400.0 GiB", "need 60 + 30 = 90 GiB", "outcome: go (stale swap)"):
+            self.assertIn(part, sw)
+        self.assertEqual(len(x["train_gate_lines"]), 1)                               # train-gate printed no [swap] line
+        # a moved counter, too little room, a grown swap, an unreadable counter: refused, exit 8, the lines logged
+        for mem, want in (
+                (dict(free_gib=400, swap_gb=0, pageouts=10, swapouts=5, second={"pageouts": 12}), "REFUSED (Pageouts moved)"),
+                (dict(free_gib=400, swap_gb=0, pageouts=10, swapouts=5, second={"swapouts": 6}), "REFUSED (Swapouts moved)"),
+                (dict(free_gib=80, swap_gb=0, pageouts=10, swapouts=5), "is under the need plus 30 (90 GiB)"),
+                (dict(free_gib=89.9, swap_gb=0.9, pageouts=10, swapouts=5), "is under the need plus 30 (90 GiB)"),
+                (dict(free_gib=400, swap_gb=0.2, pageouts=10, swapouts=5, second={"swap_gb": 0.6}), "the swap grew"),
+                (dict(free_gib=400, swap_gb=0), "a read failed"),
+        ):
+            with self.subTest(mem=mem):
+                code, e = self.read(**mem)
+                self.assertEqual(code, 8)
+                self.assertIn("W182 (2)", e.why)
+                self.assertEqual(e.decides, "the Owner")
+                x = self.last()
+                self.assertEqual((x["train_gate_rc"], x["stale_check"], x["others_rc"]), (0, "chain", None))
+                self.assertTrue(x["chain_lines"][-1].startswith("[swap]"))
+                self.assertIn(want, x["chain_lines"][-1])
+                self.assertIn("REFUSED", x["chain_lines"][-1])
+        # exactly 90 GiB of room is enough
+        self.assertEqual(self.read(free_gib=90, swap_gb=0, pageouts=10, swapouts=5)[0], 0)
+        self.assertIn("outcome: go (stale swap)", self.last()["chain_lines"][-1])
+
+    def test_1_gb_or_more_goes_through_train_gates_own_line(self):
+        self.assertEqual(self.read(free_gib=400, swap_gb=1.0, pageouts=10, swapouts=5)[0], 0)
+        x = self.last()
+        self.assertEqual((x["stale_check"], x["chain_lines"]), ("train-gate", []))
+        self.assertTrue(x["train_gate_lines"][0].startswith("[swap] stale-ok rule (B232): read 1 swap 1.00 GB"))
+        code, e = self.read(free_gib=400, swap_gb=1.0, pageouts=10, swapouts=5, second={"swapouts": 9})
+        self.assertEqual(code, 8)
+        x = self.last()
+        self.assertEqual((x["train_gate_rc"], x["stale_check"], x["chain_lines"]), (2, None, []))
+        self.assertIn("REFUSED (Swapouts moved)", x["train_gate_lines"][0])
+        self.assertNotIn("W182 (2)", e.why)                                        # train-gate's own refusal
 
 
 if __name__ == "__main__":

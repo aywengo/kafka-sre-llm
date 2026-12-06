@@ -1162,14 +1162,58 @@ def split_final(asker, gate, q, terms, want_sha, first, retry_sha, retry):
 
 
 # ---------------------------------------------------------------- the Studio job (5.5, 5.6)
+def chain_stale_check(lay, need):
+    """W182 (2), the conductor's ruling of 6 Dec: the W116 stale-swap check on every M9 Studio item, whatever the swap. train-gate
+    (stale-ok) does it only with swap of 1 GB or more; below that the chain does it here, through scripts/m8_night3_lib.py's own
+    readers (imported, not copied, not changed): read_status and check_room for the room as train-gate computes it (its [room]
+    line), machine_memory for read 1's free figure and swap, then stale_swap (vm_stat's Pageouts and Swapouts at read 1, the 30 s
+    wait, read 2; refused when a counter moved, the swap grew or the room is under the need plus 30 GiB; its [swap] line). Stub
+    mode reads the chain's stub files and does not sleep. -> (ok, why, lines): the [room] and [swap] lines it printed."""
+    import contextlib
+    import io
+    from types import SimpleNamespace
+    sys.path[:0] = [p for p in (str(ROOT), str(SCRIPTS)) if p not in sys.path]
+    import m8_night3_lib as N3
+    st = (lay.stub or {}).get("status") or {}
+    stub = lay.stub is not None
+    a = SimpleNamespace(url=None, models_dir=None, no_sleep=stub, swap_quiet_s=N3.STALE_QUIET_S,
+                        stub_status=str(lay.p(st["stub_status"])) if stub else None,
+                        stub_mem=str(lay.p(st["stub_mem"])) if stub else None,
+                        stub_room=str(lay.p(st["stub_room"])) if stub else None)
+    g = N3.Gate(a)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            sv = N3.L.read_status(g)
+            free, swap = N3.L.machine_memory(g)
+            verdict, rep = N3.L.check_room(g, sv, need)
+            if verdict == "unknown":
+                why = "a loaded model's size is unknown: the room cannot be computed (fails closed)"
+                print(f"[swap] W182 (2) check by the chain: swap {swap:.2f} GB; {why}; outcome: REFUSED", flush=True)
+                ok = False
+            else:
+                ok, why, _room = N3.stale_swap(a, g, free, swap, rep["room"], need)
+    except N3.L.Unreadable as e:
+        why = f"{e} (fails closed)"
+        buf.write(f"[swap] W182 (2) check by the chain: a read failed: {why}; outcome: REFUSED\n")
+        ok = False
+    lines = [ln.strip() for ln in buf.getvalue().splitlines() if ln.lstrip().startswith(("[room]", "[swap]"))]
+    return ok, why, lines
+
+
 def status_read(lay, build):
     """The server and memory gate through scripts/m8_night3_lib.py train-gate (fail closed), and no other guarded job. Stub
     mode passes train-gate its own stub files; the reader used is logged (status_reads.jsonl). Busy, unreadable or short of
     room: exit 8. The Owner's W182 (2): the W116 stale-swap check is the rule for every M9 Studio item, so train-gate runs
     with --swap-rule stale-ok (B232: with swap of 1 GB or more, two reads 30 s apart, Pageouts and Swapouts unchanged, room at
-    least the need plus 30 GiB). Its [swap] and [server] stdout lines go into status_reads.jsonl with every read."""
+    least the need plus 30 GiB). Its [swap] and [server] stdout lines go into status_reads.jsonl with every read. The
+    conductor's ruling of 6 Dec (the literal reading): when train-gate went ahead without a [swap] line (swap under 1 GB), the
+    chain does the two reads and the room check itself (chain_stale_check); its [room] and [swap] lines are logged as
+    chain_lines, and a refusal exits 8 like train-gate's. With a [swap] line, train-gate's line is the log and nothing is
+    repeated. stale_check records which one did it (null when train-gate refused first)."""
     st = (lay.stub or {}).get("status")
-    cmd = [lay.py(), str(SCRIPTS / "m8_night3_lib.py"), "train-gate", "--need-free-gib", str(NEED_FREE_GIB[build]),
+    need = NEED_FREE_GIB[build]
+    cmd = [lay.py(), str(SCRIPTS / "m8_night3_lib.py"), "train-gate", "--need-free-gib", str(need),
            "--busy-polls", str(BUSY_POLLS), "--busy-interval", str(BUSY_INTERVAL_S), "--swap-rule", SWAP_RULE]
     oth = [lay.py(), str(SCRIPTS / "m8_night3_lib.py"), "others", "--wait-min", str(OTHERS_WAIT_MIN)]
     reader = "train-gate"
@@ -1181,19 +1225,29 @@ def status_read(lay, build):
         oth += ["--stub-others", st.get("others", ""), "--no-sleep"]
         reader = "stub"
     r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=7200)
-    r2 = subprocess.run(oth, cwd=str(ROOT), capture_output=True, text=True, timeout=7200) if r.returncode == 0 else None
+    tg_lines = [ln.strip() for ln in r.stdout.splitlines() if ln.lstrip().startswith(("[swap]", "[server]"))]
+    stale_by, stale_ok, stale_why, chain_lines = None, None, "", []
+    if r.returncode == 0:
+        if any(ln.startswith("[swap]") for ln in tg_lines):
+            stale_by, stale_ok = "train-gate", True
+        else:
+            stale_by = "chain"
+            stale_ok, stale_why, chain_lines = chain_stale_check(lay, need)
+    r2 = subprocess.run(oth, cwd=str(ROOT), capture_output=True, text=True, timeout=7200) if stale_ok else None
     lay.status_reads.parent.mkdir(parents=True, exist_ok=True)
     with open(lay.status_reads, "a", encoding="utf-8") as f:
         f.write(canon({"at": iso(), "build": build, "reader": reader, "swap_rule": SWAP_RULE, "train_gate_rc": r.returncode,
-                       "train_gate_lines": [ln.strip() for ln in r.stdout.splitlines()
-                                            if ln.lstrip().startswith(("[swap]", "[server]"))],
+                       "train_gate_lines": tg_lines, "stale_check": stale_by, "chain_lines": chain_lines,
                        "others_rc": None if r2 is None else r2.returncode}) + "\n")
     if r.returncode != 0:
         tail = (r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["?"])[-1][:200]
         raise Refusal(EXIT_WAITING, f"the server or memory gate refused: {tail}", "the Owner")
+    if not stale_ok:
+        raise Refusal(EXIT_WAITING, f"the stale-swap check (W182 (2), by the chain under 1 GB of swap) refused: {stale_why[:200]}",
+                      "the Owner")
     if r2.returncode != 0:
         raise Refusal(EXIT_WAITING, "another guarded job, trainer or generation job runs", "the Owner")
-    say(f"STATUS build={build} reader={reader} go")
+    say(f"STATUS build={build} reader={reader} stale_check={stale_by} go")
 
 
 def backend_versions(lay, py):
