@@ -456,11 +456,19 @@ class TestStreaming(unittest.TestCase):
         out, a, n = st.end_attempt()
         return out, marks
 
+    # M9P-UG: commands written on plain-text lines (a list item, a wrapped command, a heredoc) are command units
+    PLAIN = ("Replace the volume:\n\n1. kubectl -n kafka delete pvc data-0-my-cluster-broker-0\n"
+             "kubectl delete \\\n  pvc data-0-my-cluster-broker-1\ncat <<EOF | kubectl apply -f -\nkind: Secret\n"
+             "metadata:\n  name: my-cluster-cluster-ca-cert\nEOF\n"
+             "The kubectl delete pvc command removes the claim.\nEnd.")
+
     def test_streamed_equals_non_streamed(self):
-        want, _, _ = sg.render(G(), Q, self.TEXT)
-        for step in (1, 3, 7, 50):
-            out, _ = self.stream(self.TEXT, step)
-            self.assertEqual(out, want, step)
+        for text in (self.TEXT, self.PLAIN):
+            want, _, _ = sg.render(G(), Q, text)
+            for step in (1, 3, 7, 50):
+                out, _ = self.stream(text, step)
+                self.assertEqual(out, want, step)
+        self.assertEqual(want.count(sv.INLINE_WITHHELD.split("%s")[0]), 3)
 
     def test_prose_is_emitted_at_once_and_inline_commands_wait_for_the_line_end(self):
         got = []
