@@ -36,8 +36,9 @@ The harness never uses your default kubeconfig or its current context. `cluster.
 cluster's context into the harness's own file `work/mcp_harness/kubeconfig` (git-ignored, mode 600; for a cluster
 created earlier, `cluster.sh kubeconfig` writes it), and every kubectl call names that file and the context
 `kind-kafka-sre-mcp`. The harness (`mcp_harness/harness.py run`) drives the tool loop itself and refuses to start
-without the harness kubeconfig and its context. The `python -m kafka_sre_rag diagnose` command is not in v4.0.0; it may return in a later
-version, after Qwen's T1 arm and the diagnosis judge step.
+without the harness kubeconfig and its context. The `python -m kafka_sre_rag diagnose` command was not in v4.0.0;
+M9-3 restores it with capability-scoped read-only collectors and guards (`kafka_sre_rag/tools/diagnose.py`), and
+it too needs an explicit `--kubeconfig` and `--kube-context`. Its development scenarios live in `m9_dev/`.
 
 `scenarios.jsonl` (built by `scenarios.py`) has 30 scenarios of 13 fault kinds; each has inject, verify and
 revert commands (`faults/<kind>.sh`), the symptom the engineer reports, the reference cause, the reference

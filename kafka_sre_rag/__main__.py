@@ -215,6 +215,10 @@ def build_parser():
     v = sub.add_parser("verify", help="check the index sha256 and the prompt hashes against frozen.json; "
                                       "reports the catalogue hash")
     v.add_argument("--catalogues", metavar="DIR", default=None, help="default: work/m4/catalogues")
+    # EXPERIMENTAL (M9-3): diagnose with capability-scoped read-only tools. Listed here only; main() hands `diagnose ...`
+    # to kafka_sre_rag.tools.diagnose before this parser runs, so no other command imports the tools package.
+    sub.add_parser("diagnose", help="EXPERIMENTAL: diagnose a live problem with capability-scoped read-only tools "
+                                    "(see python -m kafka_sre_rag diagnose --help)")
     return ap
 
 
@@ -508,6 +512,10 @@ def run_one(question, gen, cfg, a, checker=None):
 
 def main(argv=None):
     from . import safety_gate as safety_mod
+    raw = sys.argv[1:] if argv is None else list(argv)
+    if raw[:1] == ["diagnose"]:  # EXPERIMENTAL (M9-3): the tools package is imported for this command only
+        from .tools import diagnose as diagnose_mod
+        return diagnose_mod.main(raw[1:])
     a = build_parser().parse_args(argv)
     if a.cmd in ("ask", "chat", "serve"):  # before anything imports huggingface_hub, transformers or sentence-transformers
         offline.apply()
