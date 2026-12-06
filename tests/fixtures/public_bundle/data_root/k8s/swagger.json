@@ -1,0 +1,59 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "fixture",
+    "version": "v0"
+  },
+  "paths": {},
+  "definitions": {
+    "io.k8s.api.core.v1.Root": {
+      "type": "object",
+      "x-kubernetes-group-version-kind": [
+        {
+          "group": "",
+          "kind": "Root",
+          "version": "v1"
+        }
+      ],
+      "properties": {
+        "child": {
+          "$ref": "#/definitions/io.k8s.api.core.v1.Child"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/io.k8s.api.core.v1.Other"
+          }
+        }
+      }
+    },
+    "io.k8s.api.core.v1.Child": {
+      "type": "object",
+      "properties": {
+        "leaf": {
+          "$ref": "#/definitions/io.k8s.api.core.v1.Leaf"
+        }
+      }
+    },
+    "io.k8s.api.core.v1.Leaf": {
+      "type": "string",
+      "description": "a leaf"
+    },
+    "io.k8s.api.core.v1.Other": {
+      "type": "object",
+      "properties": {
+        "leaf": {
+          "$ref": "#/definitions/io.k8s.api.core.v1.Leaf"
+        }
+      }
+    },
+    "io.k8s.api.core.v1.Unrelated": {
+      "type": "object",
+      "properties": {
+        "z": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

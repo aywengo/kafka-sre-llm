@@ -1,0 +1,20 @@
+{
+ "catalogue": "kafka_config",
+ "entries": [
+  {
+   "key": "log.retention.ms"
+  },
+  {
+   "key": "min.insync.replicas"
+  },
+  {
+   "key": "num.partitions"
+  },
+  {
+   "key": "retention"
+  },
+  {
+   "key": "unused.key.here"
+  }
+ ]
+}

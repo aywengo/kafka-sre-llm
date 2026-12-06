@@ -1,0 +1,37 @@
+# Rule table for the field required_collector of a fact frame (scripts/export_public_bundle.py).
+#
+# required_collector is the read-only ontology collector whose output shows whether the frame's
+# condition holds on a live cluster. It is null when the frame has no condition, and null when no
+# rule here matches. A collector cannot prove the absence of something outside what it inspects, so
+# no rule names a collector for a condition that says something is NOT present or NOT managed.
+#
+# This is a rule table, not a verified property of each frame, and a contract with very small
+# coverage so far (3 of the 880 conditional frames match). A pattern is a case-insensitive regular
+# expression matched against the condition text only (never the title or the claim). The first
+# matching rule wins. A wrong collector is worse than null, so the rules are few and precise: a rule
+# stays only where the collector clearly observes the condition. A condition that no collector
+# observes (a client setting, a field of a resource spec, a mode that no collector reports, an
+# upgrade path, the absence of something) stays null.
+#
+# Each collector is checked at export time against the ontology's collectors.yaml (its hash is
+# checked against PROVENANCE.json). An unknown collector, an invalid pattern or a repeated rule
+# id is refused. Changing this file changes the bundle: it needs a new bundle_version.
+
+# inspect-isr-status reports under-replicated partitions, ISR shrinkage and partition leader status.
+- id: isr-in-sync-replicas
+  collector: ksre:collector/inspect-isr-status
+  pattern: '\b(in-sync replicas?|under-?replicated)\b'
+
+# inspect-resource-ownership reports ownerReferences and the reconciling controller, which show that
+# the Cluster Operator deployed and manages a resource. It cannot show that nothing manages a
+# cluster (such a cluster is often outside Kubernetes), so there is no "not managed by" branch.
+- id: ownership-managed-by-strimzi
+  collector: ksre:collector/inspect-resource-ownership
+  pattern: '\bkafka pods? (were|are) deployed by (the )?(strimzi|cluster operator)\b'
+
+# inspect-storage-status reports PVC capacity and the StorageClass expansion flag, so it shows
+# whether a cluster uses persistent-claim volumes. A bare type=persistent-claim is a field of the
+# resource spec, not something the collector is the authority on, so it does not match.
+- id: storage-persistent-claim
+  collector: ksre:collector/inspect-storage-status
+  pattern: '\bpersistent-claim\s+(volumes?|storage)\b'
