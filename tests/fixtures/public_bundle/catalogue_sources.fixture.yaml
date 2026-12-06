@@ -1,0 +1,27 @@
+# Trimmed copy of the tracked catalogue_sources.yaml, for the exporter tests.
+sources:
+  - name: strimzi-install
+    repo: https://github.com/strimzi/strimzi-kafka-operator.git
+    ref: 1.3.1
+    commit: 555c3e0f07c203911bc3cb7d13ac085bfaa81b50
+    license: Apache-2.0
+  - name: apache-kafka-tools
+    repo: https://github.com/apache/kafka.git
+    ref: 4.3.2
+    commit: 0a6c96d3b61167f1141df2032f25f10fd6e118fe
+    license: Apache-2.0
+  - name: kubernetes-api
+    repo: https://github.com/kubernetes/kubernetes.git
+    ref: v1.37.2
+    commit: c50e5395f1ae2d4a2c05f28fdcc38c0916cc1a32
+    license: Apache-2.0
+  - name: argocd-crds
+    repo: https://github.com/argoproj/argo-cd.git
+    ref: v3.6.1
+    commit: 94037c4d4e1af4bd0651d37a179fbd9e347e668c
+    license: Apache-2.0
+  - name: kafka-config-pages
+    repo: https://github.com/apache/kafka-site.git
+    ref: cd727c4dd8664857751a87cd0442e51a3d3aca8f
+    commit: cd727c4dd8664857751a87cd0442e51a3d3aca8f
+    license: Apache-2.0

@@ -176,6 +176,10 @@ weights are not what the v3 result is about: the v3 number is for the base model
   [aywengo/kafka-sre-docs-index-v3](https://huggingface.co/datasets/aywengo/kafka-sre-docs-index-v3),
   published with v3.0.0 and unchanged in v3.1.0.
 
+A public offline bundle of config catalogues, schema slices and model-written conditional fact
+frames (with a knowledge-base index) can be exported and verified with
+`scripts/export_public_bundle.py`; see [docs/public_bundle.md](docs/public_bundle.md).
+
 Feedback and review are welcome.
 
 ## Run with retrieval

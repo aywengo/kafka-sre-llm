@@ -1,0 +1,105 @@
+# Fixture spec of the exporter tests: same shape as configs/public_bundle/bundle.yaml,
+# pointing at the tiny files under data_root/.
+#
+# This file is the allowlist: the exporter reads only the files named here, each as a path
+# relative to the data root (given on the command line) with a sha256 pin. It refuses a
+# missing file, a changed file, an absolute path, a '..' component and a symlink that leaves
+# the data root. The upstream commits and refs below are cross-checked against the tracked
+# catalogue_sources.yaml at every run.
+format: kafka-sre-public-bundle/1
+name: kafka-sre-public-bundle
+bundle_version: 0.1.0
+
+upstream:
+  kafka:
+    source: apache-kafka-tools
+    version: 4.3.2
+    repo: https://github.com/apache/kafka.git
+    commit: 0a6c96d3b61167f1141df2032f25f10fd6e118fe
+  strimzi:
+    source: strimzi-install
+    version: 1.3.1
+    repo: https://github.com/strimzi/strimzi-kafka-operator.git
+    commit: 555c3e0f07c203911bc3cb7d13ac085bfaa81b50
+  argocd:
+    source: argocd-crds
+    version: v3.6.1
+    repo: https://github.com/argoproj/argo-cd.git
+    commit: 94037c4d4e1af4bd0651d37a179fbd9e347e668c
+  kubernetes:
+    source: kubernetes-api
+    version: v1.37.2
+    repo: https://github.com/kubernetes/kubernetes.git
+    commit: c50e5395f1ae2d4a2c05f28fdcc38c0916cc1a32
+
+# Pinned as well because it feeds the Kafka config catalogue (kafka_config_history).
+extra_sources:
+  kafka-config-pages:
+    source: kafka-config-pages
+    version: cd727c4dd8664857751a87cd0442e51a3d3aca8f
+    repo: https://github.com/apache/kafka-site.git
+    commit: cd727c4dd8664857751a87cd0442e51a3d3aca8f
+
+# Catalogues, copied byte for byte.
+catalogues:
+  - {name: alpha, set: main, path: work/m4/catalogues/alpha.json, sha256: 277bca2e10417fd7bbb3d8e834e546ae7e5b94de01c8cd1db17f56c906fb44e2}
+  - {name: beta, set: main, path: work/m4/catalogues/beta.json, sha256: 024e537cec70547aef539ff879dba6cc4cd840af7717c3772bbd214fd6c12449}
+  - {name: kafka_config, set: main, path: work/m4/catalogues/kafka_config.json, sha256: 00e5c665705e4d89ed30a60b562ab6c3d192150a2ced4a49ded98bc7ac36c104}
+  - {name: gamma, set: a3, path: work/m4/catalogues_a3/gamma.json, sha256: f83fed2198be7dc76bf24b4ae61449e2d60b4dfa5e626e5ec88a1ed11d634a0d}
+
+# Hash of the main catalogue pins (the runtime's formula, see the tracked spec).
+catalogue_hash: b8b6b48e989948f856c706781cf4f87c24c5f8e48f9a8302edac21f0305aa654
+
+schema_sources:
+  crds:
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/040-Crd-kafka.yaml, source_path: packaging/install/cluster-operator/040-Crd-kafka.yaml, sha256: e738da3f1639368ed69686da10182b285b9a2d51df8c6cff2cd7784018307948}
+    - {component: argocd, path: raw_catalogue/argocd-crds/manifests/crds/application-crd.yaml, source_path: manifests/crds/application-crd.yaml, sha256: c5257999af83233d0af206488ceba99c42a55f54444186e66d6ee53e6a851944}
+  kubernetes:
+    path: raw_catalogue/kubernetes-api/api/openapi-spec/swagger.json
+    source_path: api/openapi-spec/swagger.json
+    sha256: 4b18d0fa4137782feeebc68512fa4dfe96b6a061f58bb66107a8796ad9f2431e
+  kubernetes_roots:
+    - io.k8s.api.core.v1.Root
+
+# Upstream NOTICE of the fixture.
+notices:
+  apache-kafka:
+    project: Apache Kafka
+    path: raw/apache-kafka/NOTICE
+    sha256: 955b062735a81d04be3cc483f629a7cce7ad977116c3e249fabb2655faba0941
+
+# Fact frames of the fixture: 8 entries in data_root/facts/entries_index.jsonl (copied to the real layout by the tests).
+facts:
+  entries:
+    path: work/m7/kb/entries_index.jsonl
+    sha256: a9bdcd0df017a35bf362dca454c8280c6a5664577e6ebe7649eb4094be43ba8b
+  dataset:
+    repo: example/fact-entries-fixture
+    revision: 0123456789abcdef0123456789abcdef01234567
+  products:
+    Apache Kafka: kafka
+    Strimzi: strimzi
+  audit:
+    entries_written_by: Writer model (prompt kbe/5)
+    entries_checked_by: Checker model (prompt kbc/4)
+    sample_size: 200
+    rated_ok: 178
+    rated_partial: 22
+    rated_wrong: 0
+    ok_share_percent: 89.0
+    interval_90_percent: [84.7, 92.4]
+    second_rater_rerated: 50
+    second_rater_agreed: 50
+    bar_fixed_beforehand: 190
+    bar_met: false
+    bar_after_result_percent: 80
+  models:
+    - role: writer
+      name: Writer model
+      licence: MIT
+      url: https://example.org/models/writer
+    - role: checker
+      name: Checker model
+      licence: Apache-2.0
+      url: https://example.org/models/checker
+  models_note: The fixture models ran locally.

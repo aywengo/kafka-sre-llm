@@ -1,0 +1,25 @@
+{
+ "catalogue": "kafka_config",
+ "sources": {
+  "kafka-config-pages": {
+   "license": "Apache-2.0"
+  }
+ },
+ "entries": [
+  {
+   "key": "log.retention.ms"
+  },
+  {
+   "key": "min.insync.replicas"
+  },
+  {
+   "key": "num.partitions"
+  },
+  {
+   "key": "retention"
+  },
+  {
+   "key": "unused.key.here"
+  }
+ ]
+}

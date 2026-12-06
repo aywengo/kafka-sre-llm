@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fact frame of the public bundle",
+  "description": "One line of facts/fact_frames.<component>.jsonl in the kafka-sre public bundle. This is the bundle's own schema of a static frame derived from documentation. It is NOT the ontology's conditional-fact schema: that one describes facts observed on a running cluster, with observed_at and evidence_ref. A frame here says what a model-written entry states about Apache Kafka or Strimzi, under which condition, and where the documentation says it. condition, title and claim are restatements by a language model, not documentation text. required_collector comes from a rule table and names the read-only ontology collector whose output shows whether the condition holds on a live cluster; a collector cannot prove the absence of something outside what it inspects. It is null when the frame has no condition and when no rule matches.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "component",
+    "version",
+    "condition",
+    "title",
+    "claim",
+    "sources",
+    "required_collector",
+    "collector_rule"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Id of the entry in the entries dataset. Unique in the bundle."
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Kind of the entry, copied from the entry (for example fact, warning, value, procedure, cross)."
+    },
+    "component": {
+      "type": "string",
+      "enum": ["kafka", "strimzi"],
+      "description": "The bundle component the entry belongs to."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Upstream version the entry was written for. Equals the bundle's pinned version of the component."
+    },
+    "condition": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The applies_when text of the entry, verbatim. null when the entry has none. A text written by a model; it may be partial."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Title of the entry, verbatim."
+    },
+    "claim": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The statement of the entry, verbatim. Not documentation text."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The documentation chunks the entry restates.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "path", "commit", "repo"],
+        "properties": {
+          "source": {"type": "string", "minLength": 1, "description": "Name of the documentation source."},
+          "path": {"type": "string", "minLength": 1, "description": "Path of the source file in the upstream repository at commit. The project fetches each source to raw/<source>/<path>; the frame carries the path with that exact prefix removed."},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Upstream commit the source was read at."},
+          "repo": {"type": "string", "minLength": 1, "description": "Upstream repository of the source."}
+        }
+      }
+    },
+    "required_collector": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Id of the read-only ontology collector whose output shows whether the condition holds on a live cluster. A collector cannot prove the absence of something outside what it inspects. null when the frame has no condition and when no rule matches. Set by a rule table, not verified for each frame."
+    },
+    "collector_rule": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Id of the rule that set required_collector. null exactly when required_collector is null."
+    }
+  }
+}

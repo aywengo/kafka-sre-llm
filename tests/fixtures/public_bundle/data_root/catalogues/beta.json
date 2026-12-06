@@ -1,0 +1,5 @@
+{
+  "b": {"x": 1.5, "y": null},
+  "a": [3, 2, 1],
+  "origin": "raw_catalogue/strimzi-install/packaging/install/cluster-operator/040-Crd-kafka.yaml"
+}

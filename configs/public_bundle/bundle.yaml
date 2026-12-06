@@ -1,0 +1,213 @@
+# Spec of the public offline bundle (scripts/export_public_bundle.py).
+#
+# This file is the allowlist: the exporter reads only the files named here, each as a path
+# relative to the data root (given on the command line) with a sha256 pin. It refuses a
+# missing file, a changed file, an absolute path, a '..' component, a symlink at any component
+# below the data root and a file that is not a regular file. The upstream commits and refs below
+# are cross-checked against the tracked catalogue_sources.yaml at every run.
+format: kafka-sre-public-bundle/1
+name: kafka-sre-public-bundle
+bundle_version: 0.1.0
+
+upstream:
+  kafka:
+    source: apache-kafka-tools
+    version: 4.3.2
+    repo: https://github.com/apache/kafka.git
+    commit: 0a6c96d3b61167f1141df2032f25f10fd6e118fe
+  strimzi:
+    source: strimzi-install
+    version: 1.3.1
+    repo: https://github.com/strimzi/strimzi-kafka-operator.git
+    commit: 555c3e0f07c203911bc3cb7d13ac085bfaa81b50
+  argocd:
+    source: argocd-crds
+    version: v3.6.1
+    repo: https://github.com/argoproj/argo-cd.git
+    commit: 94037c4d4e1af4bd0651d37a179fbd9e347e668c
+  kubernetes:
+    source: kubernetes-api
+    version: v1.37.2
+    repo: https://github.com/kubernetes/kubernetes.git
+    commit: c50e5395f1ae2d4a2c05f28fdcc38c0916cc1a32
+
+# Pinned as well because it feeds the Kafka config catalogue (kafka_config_history).
+extra_sources:
+  kafka-config-pages:
+    source: kafka-config-pages
+    version: cd727c4dd8664857751a87cd0442e51a3d3aca8f
+    repo: https://github.com/apache/kafka-site.git
+    commit: cd727c4dd8664857751a87cd0442e51a3d3aca8f
+
+# Catalogues, copied byte for byte. set: main = work/m4/catalogues (hash list in its
+# CATALOGUES.json), a3 = work/m4/catalogues_a3 (hash list in its MANIFEST.json).
+# java_api and python_symbols (work/m4/catalogues_a3) are deliberately left out: they list
+# client API symbols, not configuration or command-line identifiers.
+catalogues:
+  - {name: kafka_config, set: main, path: work/m4/catalogues/kafka_config.json, sha256: 436bd532f48ccd5f0c6a6e845746a2fdfdf6733ad11bdb1979835bcee228236d}
+  - {name: kafka_cli, set: main, path: work/m4/catalogues/kafka_cli.json, sha256: 9e688b762c6462d023958335a0421d7fdf6a70959c6882c8045697145f260b63}
+  - {name: kafka_config_history, set: main, path: work/m4/catalogues/kafka_config_history.json, sha256: 2f88ace30c40bdf44f0964fc87eecb3bcb5b2da14ab93f41abaa18ff23f3d8ed}
+  - {name: strimzi_resources, set: main, path: work/m4/catalogues/strimzi_resources.json, sha256: f5b6c3e00b06bfdcc7ef44b0c14a3d2efc3a397c4256c05dda39e5e085938090}
+  - {name: strimzi_annotations, set: main, path: work/m4/catalogues/strimzi_annotations.json, sha256: 9af6f085f8b1e6dc32a7cf116f65129f8b5cb4b2140d4a89bbb2d1225f761c12}
+  - {name: argocd, set: main, path: work/m4/catalogues/argocd.json, sha256: 900e0f55fee5068dafe19f7632a6731440e752cb2870819d65ca5575114d3e79}
+  - {name: kubernetes, set: main, path: work/m4/catalogues/kubernetes.json, sha256: 5984562fe61d3302ca511f14e09a20290947c6a7ca1506d5fe28dfeaa414f05d}
+  - {name: protocol_errors, set: main, path: work/m4/catalogues/protocol_errors.json, sha256: 8a05ad8e9afa7181fd822ea74aa527ce5b71c849a919ccfdb72f077f32c906df}
+  - {name: connect_rest, set: main, path: work/m4/catalogues/connect_rest.json, sha256: fa076e9391b4d8e67a4ea7782f9c8086e913955e955b788fd1839764cf9afc9b}
+  - {name: strimzi_forbidden, set: a3, path: work/m4/catalogues_a3/strimzi_forbidden.json, sha256: c4f088f98f978ae3ebf28668d2aca6b1f2193167b393048a85e190899d43d3e5}
+  - {name: semantic_rules, set: a3, path: work/m4/catalogues_a3/semantic_rules.json, sha256: 476092200740875c62540476f998cce12c845df11dac1d138c34e25f8f64643a}
+
+# The runtime's catalogue hash of the nine main catalogues (kafka_sre_rag.catalogue.manifest_for):
+# sha256 over the lines "<name>.json <sha256>" in the runtime's fixed order of names. The exporter
+# computes it from the pins above and refuses when it differs from this value. There is no hash of
+# the a3 set: only two of its four files are in the bundle (the manifest lists them one by one).
+catalogue_hash: e319653a543211a5366cd1a5734c83ee4d2683c2d41077058369116804a8447e
+
+# Schema sources: the custom resource definitions of Strimzi and Argo CD (one slice file per
+# CRD) and the Kubernetes OpenAPI document, from which the definitions reachable from
+# kubernetes_roots are sliced.
+schema_sources:
+  crds:
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/040-Crd-kafka.yaml, source_path: packaging/install/cluster-operator/040-Crd-kafka.yaml, sha256: 431a32c07bc76fbd90b539bb692b5c10299fdf018a24dfaf031a83b198421ecc}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/041-Crd-kafkaconnect.yaml, source_path: packaging/install/cluster-operator/041-Crd-kafkaconnect.yaml, sha256: 39d54a363cc0140cda932c0e7e761c0e48f6150926fa1f4fe84b61db33361f46}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/042-Crd-strimzipodset.yaml, source_path: packaging/install/cluster-operator/042-Crd-strimzipodset.yaml, sha256: e669bc6b5bbebd4dd911e5ad0b9817cbbee9b920f1a8a1ab0fc8dda116bb2fc8}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/043-Crd-kafkatopic.yaml, source_path: packaging/install/cluster-operator/043-Crd-kafkatopic.yaml, sha256: 36390f0731c699448076d4ee739e8b7f331d083e91a7fb71500aaa830ab1127e}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/044-Crd-kafkauser.yaml, source_path: packaging/install/cluster-operator/044-Crd-kafkauser.yaml, sha256: c7e91b9b027a516b43dc7d369e781ee23a6ea177ae15fe0c33af6f722e26e05f}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/045-Crd-kafkanodepool.yaml, source_path: packaging/install/cluster-operator/045-Crd-kafkanodepool.yaml, sha256: ac684fda380ab8a6184687ce74ddc9a164ec3d91909d43f7cba32177bb313516}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/046-Crd-kafkabridge.yaml, source_path: packaging/install/cluster-operator/046-Crd-kafkabridge.yaml, sha256: 4ac88efef099debd2063362ad0da88d85ad14eb9c24e548d537b6555a75e7081}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/047-Crd-kafkaconnector.yaml, source_path: packaging/install/cluster-operator/047-Crd-kafkaconnector.yaml, sha256: 8050325edfec7ac90718f9e40f3f808b5489d7ae6c11b1634bc82426955b8fff}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/048-Crd-kafkamirrormaker2.yaml, source_path: packaging/install/cluster-operator/048-Crd-kafkamirrormaker2.yaml, sha256: 17cef3a96736399530e9d738c7f6c8bfc704f7149661a50a5e9e65a5b0d1c343}
+    - {component: strimzi, path: raw_catalogue/strimzi-install/packaging/install/cluster-operator/049-Crd-kafkarebalance.yaml, source_path: packaging/install/cluster-operator/049-Crd-kafkarebalance.yaml, sha256: e84ffcd975c62025436ead73298c53b3e3409746986295d57dc156b6710201b2}
+    - {component: argocd, path: raw_catalogue/argocd-crds/manifests/crds/application-crd.yaml, source_path: manifests/crds/application-crd.yaml, sha256: 9fd0da3e7097ad6d1af614fabd5c960bc7ddb00d768c3ef485a2fda6e9460df8}
+    - {component: argocd, path: raw_catalogue/argocd-crds/manifests/crds/applicationset-crd.yaml, source_path: manifests/crds/applicationset-crd.yaml, sha256: 980128848a8d2152b946aec6a11cdd1174b38b04587f4fba94537c040fd84202}
+    - {component: argocd, path: raw_catalogue/argocd-crds/manifests/crds/appproject-crd.yaml, source_path: manifests/crds/appproject-crd.yaml, sha256: 084150a2feccd188a1dee09cd8a3a259dfacecdfb7e10037df78900f60816482}
+  kubernetes:
+    path: raw_catalogue/kubernetes-api/api/openapi-spec/swagger.json
+    source_path: api/openapi-spec/swagger.json
+    sha256: 465276aedf437726de5a6ed23a41b86d78bb0d347edf251a755ae26a93cdd8a6
+  kubernetes_roots:
+    - io.k8s.api.core.v1.Pod
+    - io.k8s.api.core.v1.Service
+    - io.k8s.api.core.v1.ConfigMap
+    - io.k8s.api.core.v1.Secret
+    - io.k8s.api.core.v1.PersistentVolumeClaim
+    - io.k8s.api.core.v1.PersistentVolume
+    - io.k8s.api.core.v1.Node
+    - io.k8s.api.core.v1.Namespace
+    - io.k8s.api.core.v1.ServiceAccount
+    - io.k8s.api.core.v1.Event
+    - io.k8s.api.apps.v1.Deployment
+    - io.k8s.api.apps.v1.StatefulSet
+    - io.k8s.api.policy.v1.PodDisruptionBudget
+    - io.k8s.api.networking.v1.NetworkPolicy
+    - io.k8s.api.networking.v1.Ingress
+    - io.k8s.api.storage.v1.StorageClass
+    - io.k8s.api.rbac.v1.Role
+    - io.k8s.api.rbac.v1.RoleBinding
+    - io.k8s.api.rbac.v1.ClusterRole
+    - io.k8s.api.rbac.v1.ClusterRoleBinding
+    - io.k8s.api.autoscaling.v2.HorizontalPodAutoscaler
+    - io.k8s.api.batch.v1.Job
+
+# Upstream NOTICE files that a redistributed derivative should reproduce. Copied byte for byte to
+# notices/<name>/NOTICE. The Strimzi checkout has no NOTICE file (see NOTICE.kafka-sre-fact-entries-v4).
+# Whether the other pinned repositories have one at their pins is not settled here.
+notices:
+  apache-kafka:
+    project: Apache Kafka
+    path: raw/apache-kafka/NOTICE
+    sha256: 11a23c7823a4547fda7567c458328bd77dc7326ac734c6c139b01f1538a8a38a
+
+# Conditional fact frames (one per entry of the public entries dataset) and the knowledge-base
+# index. The entries file is pinned like every other input. The exporter also checks the pin and
+# the entry count against the tracked record kafka_sre_rag/kb_entries.json. The dataset repo and
+# revision equal the entries.source block of the tracked installer/manifest_v4.1.0.json.
+facts:
+  entries:
+    path: work/m7/kb/entries_index.jsonl
+    sha256: 9722a8f3b323bccc4c89e7c38929236e57a13507965548754e2eef28ac266938
+  dataset:
+    repo: aywengo/kafka-sre-fact-entries-v4
+    revision: 45e2a57bdb58889f80097542d1c8c940513d3215
+  # Entry scope.product -> bundle component. Any other product is refused.
+  products:
+    Apache Kafka: kafka
+    Strimzi: strimzi
+  # Audit result of the entries, copied into the manifest and the NOTICE. The numbers come from
+  # model_cards/NOTICE.kafka-sre-fact-entries-v4 (the audit paragraph) and
+  # model_cards/kafka-sre-fact-entries-v4.md (the section "The audit"). The bar fixed before the
+  # audit (190 of 200) was not met; it was changed to 80 % after the result, for that release only.
+  audit:
+    entries_written_by: DeepSeek-V4.1-Flash (prompt kbe/5)
+    entries_checked_by: GLM-5.3-Flash (prompt kbc/4)
+    sample_size: 200
+    rated_ok: 178
+    rated_partial: 22
+    rated_wrong: 0
+    ok_share_percent: 89.0
+    interval_90_percent: [84.7, 92.4]
+    second_rater_rerated: 50
+    second_rater_agreed: 50
+    bar_fixed_beforehand: 190
+    bar_met: false
+    bar_after_result_percent: 80
+  # Licences of the writer and the checker model, as model_cards/NOTICE.kafka-sre-fact-entries-v4
+  # states them ("Models and their licences"). models_note is that file's sentence on where they ran.
+  models:
+    - role: writer
+      name: DeepSeek-V4.1-Flash
+      licence: MIT
+      url: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash
+    - role: checker
+      name: GLM-5.3-Flash
+      licence: MIT
+      url: https://huggingface.co/zai-org/GLM-5.3-Flash
+  models_note: >-
+    DeepSeek and GLM wrote and checked the entries locally, on the project's own machine, as open-weight
+    models on a local server.
+
+# Sources that a catalogue names (in its `sources` block or in a raw/<name>/ path reference) and that
+# no tracked source list defines. The exporter refuses a name that no tracked list and no entry here
+# defines, and refuses an entry here whose name a tracked list also defines.
+#
+# apache-kafka-api is the sparse clone of apache/kafka that scripts/fetch_maven_jars.py --clone makes
+# into raw_catalogue/apache-kafka-api/ for the a3 catalogue semantic_rules.json (scripts/build_catalogues_a3.py
+# reads it as KAFKA_SRC). Its definition is in the tracked scripts/fetch_maven_jars.py: CLONE_NAME, REPO,
+# REF, COMMIT and LICENCE (the script records them for the clone). The same repository and commit are the
+# entry apache-kafka-tools of the tracked catalogue_sources.yaml. A test compares this entry with those
+# constants.
+declared_sources:
+  apache-kafka-api:
+    repo: https://github.com/apache/kafka.git
+    ref: 4.3.2
+    commit: 0a6c96d3b61167f1141df2032f25f10fd6e118fe
+    licence: Apache-2.0
+
+# Attributions. A source with a licence other than Apache-2.0 is refused unless it has an entry here.
+# The entry's licence, repo and commit must equal the tracked definition of the source (sources.yaml
+# and kafka_sre_rag/frozen.json for the Kubernetes website). The facts are those of item 6 of the
+# tracked NOTICE of this repository (the Kubernetes website documentation); a test compares them.
+# The sentence of the changes is written for this use of the material. Whether this bundle may
+# redistribute the CC BY 4.0 parts, and this wording, is for the repository owner to confirm
+# (docs/public_bundle.md, "Before publishing a release artifact").
+attributions:
+  kubernetes:
+    licence: CC-BY-4.0
+    licence_name: Creative Commons Attribution 4.0 International (CC BY 4.0)
+    licence_url: https://creativecommons.org/licenses/by/4.0/
+    title: Kubernetes Documentation (content/en/docs/concepts and content/en/docs/tasks)
+    author: The Kubernetes Authors
+    repo: https://github.com/kubernetes/website.git
+    commit: 18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8
+    source_note: default branch of 2026-11-11, no tag; published at https://kubernetes.io/docs/
+    copyright: The Kubernetes Authors (copyright_k8s in hugo.toml of the checkout)
+    changes: >-
+      identifiers and command-line flags seen in the documentation examples, and short quoted passages,
+      were extracted from the pages into the catalogues catalogues/kubernetes.json and
+      catalogues/semantic_rules.json.
+    non_endorsement: >-
+      This bundle and the files that contain these extracts are not endorsed by The Kubernetes Authors
+      or The Linux Foundation.
+    disclaimer: >-
+      The Kubernetes documentation is licensed under CC BY 4.0 and is provided without warranties, as
+      set out in Section 5 of that licence (Disclaimer of Warranties and Limitation of Liability),
+      https://creativecommons.org/licenses/by/4.0/legalcode.

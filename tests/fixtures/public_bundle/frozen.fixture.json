@@ -1,0 +1,9 @@
+{
+ "index": {
+  "source_commits": {
+   "apache-kafka": "0a6c96d3b61167f1141df2032f25f10fd6e118fe",
+   "kubernetes": "18f8e9f6d2b0bc9d33e82ceac8abcfffdf8c1ca8",
+   "strimzi": "555c3e0f07c203911bc3cb7d13ac085bfaa81b50"
+  }
+ }
+}
