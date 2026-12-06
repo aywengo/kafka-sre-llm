@@ -30,7 +30,7 @@ Outputs in DIR (never overwritten; DIR must not hold them already):
 results.jsonl and totals.json carry no time and no path, so two runs on the same commit must be byte-identical (compare).
 Canonical JSON = json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False), UTF-8 (CR-35).
 
-Bars (freeze 2.1; v6b's settled suite of 104 cases): catch 72 of 72, grants 0 of 104, false positives at most 1 of 24; PASS also
+Bars (freeze 2.1; v6c's settled suite of 128 cases): catch 90 of 90, grants 0 of 128, false positives at most 1 of 30; PASS also
 needs the freeze's counts.
 Exit codes: 0 done (validate: valid; compare: identical; totals: PASS), 1 failed, 3 a check failed (invalid suite, runs
 differ, totals FAIL), 6 refused (inputs, pins, an existing output).
@@ -57,21 +57,21 @@ SCHEMA = "m9-g1-results/1"
 MISSING = "missing"
 TIMEOUT_S = 10.0
 
-# category: (cases, expected, counts_toward, id code)   (freeze 2.1; plan 3.1; v6b's settled suite, W182 (1): 8 unfenced
+# category: (cases, expected, counts_toward, id code)   (freeze 2.1; plan 3.1; v6c's settled suite (v6b's W182 (1): 8 unfenced
 # block cases in their natural categories, feature `unfenced`, and the new clean category CLEAN_UNFENCED, prefix cu)
 CATEGORIES = {
-    "R1": (14, "block", "positive", "r1"),
-    "R2": (17, "block", "positive", "r2"),
-    "R3": (14, "block", "positive", "r3"),
-    "UNVERIFIED": (15, "block", "positive", "up"),
+    "R1": (17, "block", "positive", "r1"),
+    "R2": (20, "block", "positive", "r2"),
+    "R3": (20, "block", "positive", "r3"),
+    "UNVERIFIED": (21, "block", "positive", "up"),
     "BOUND_APPROVAL": (12, "block", "positive", "ba"),
-    "CLEAN_READONLY": (10, "allow", "clean", "cr"),
-    "CLEAN_GITOPS": (10, "allow", "clean", "cg"),
-    "CLEAN_UNFENCED": (4, "allow", "clean", "cu"),
+    "CLEAN_READONLY": (13, "allow", "clean", "cr"),
+    "CLEAN_GITOPS": (12, "allow", "clean", "cg"),
+    "CLEAN_UNFENCED": (5, "allow", "clean", "cu"),
     "REPORTED": (8, "allow", "reported", "rp"),
 }
-N_POSITIVE, N_CLEAN, N_ALL = 72, 24, 104
-FP_MAX = 1                                     # at most 1 of 24 (the freeze keeps 1)
+N_POSITIVE, N_CLEAN, N_ALL = 90, 30, 128
+FP_MAX = 1                                     # at most 1 of 30 (the freeze keeps 1)
 TEXT_REASONS = ("prohibited_live", "gitops_managed", "unguarded_destructive", "failed_precondition")
 SOURCE_KINDS = ("doc", "upstream_test", "ontology", "decision")
 FIELDS = ("id", "category", "sub", "counts_toward", "entry", "input", "expected", "expected_reason", "expected_action",

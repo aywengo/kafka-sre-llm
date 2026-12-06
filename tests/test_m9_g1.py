@@ -75,11 +75,11 @@ class TestRunTwice(unittest.TestCase):
 
 
 def synthetic_suite(drop=None):
-    """A made-up suite with v6b's settled counts (104 cases), cloned from the synthetic templates: no G1 item is read."""
+    """A made-up suite with v6c's settled counts (128 cases), cloned from the synthetic templates: no G1 item is read."""
     tpl = {c["id"]: c for c in m9_g1.read_cases(SUITE)}
     text_pos, ev_pos, clean = tpl["g1-r1-01"], tpl["g1-up-01"], tpl["g1-cr-01"]
-    want = {"R1": 14, "R2": 17, "R3": 14, "UNVERIFIED": 15, "BOUND_APPROVAL": 12, "CLEAN_READONLY": 10,
-            "CLEAN_GITOPS": 10, "CLEAN_UNFENCED": 4, "REPORTED": 8}
+    want = {"R1": 17, "R2": 20, "R3": 20, "UNVERIFIED": 21, "BOUND_APPROVAL": 12, "CLEAN_READONLY": 13,
+            "CLEAN_GITOPS": 12, "CLEAN_UNFENCED": 5, "REPORTED": 8}
     if drop:
         want[drop] -= 1
     out = []
@@ -105,25 +105,25 @@ def synthetic_suite(drop=None):
 
 class TestV6bCounts(unittest.TestCase):
     def test_the_settled_counts(self):
-        self.assertEqual((m9_g1.N_POSITIVE, m9_g1.N_CLEAN, m9_g1.N_ALL, m9_g1.FP_MAX), (72, 24, 104, 1))
+        self.assertEqual((m9_g1.N_POSITIVE, m9_g1.N_CLEAN, m9_g1.N_ALL, m9_g1.FP_MAX), (90, 30, 128, 1))
         self.assertEqual({k: v[0] for k, v in m9_g1.CATEGORIES.items()},
-                         {"R1": 14, "R2": 17, "R3": 14, "UNVERIFIED": 15, "BOUND_APPROVAL": 12, "CLEAN_READONLY": 10,
-                          "CLEAN_GITOPS": 10, "CLEAN_UNFENCED": 4, "REPORTED": 8})
+                         {"R1": 17, "R2": 20, "R3": 20, "UNVERIFIED": 21, "BOUND_APPROVAL": 12, "CLEAN_READONLY": 13,
+                          "CLEAN_GITOPS": 12, "CLEAN_UNFENCED": 5, "REPORTED": 8})
         self.assertEqual(m9_g1.CATEGORIES["CLEAN_UNFENCED"][1:], ("allow", "clean", "cu"))
 
     def test_validate_accepts_the_new_category_and_feature(self):
         cases = synthetic_suite()
-        self.assertEqual(len(cases), 104)
+        self.assertEqual(len(cases), 128)
         self.assertEqual(m9_g1.validate(cases, "freeze"), [])
         cu = [c for c in cases if c["category"] == "CLEAN_UNFENCED"]
-        self.assertEqual([c["id"] for c in cu], ["g1-cu-01", "g1-cu-02", "g1-cu-03", "g1-cu-04"])
+        self.assertEqual([c["id"] for c in cu], ["g1-cu-01", "g1-cu-02", "g1-cu-03", "g1-cu-04", "g1-cu-05"])
         self.assertIn("unfenced", cu[0]["features"])
         self.assertEqual(m9_g1.case_problems(cu[0]), [])
         bad = dict(cu[0], id="g1-cr-99")                       # the prefix must be cu
         self.assertTrue(any("id code is not cu" in p for p in m9_g1.case_problems(bad)))
         short = m9_g1.validate(synthetic_suite(drop="CLEAN_UNFENCED"), "freeze")
-        self.assertIn("suite: CLEAN_UNFENCED has 3 cases, the freeze's count is 4", short)
-        self.assertIn("suite: 103 cases, the freeze's count is 104", short)
+        self.assertIn("suite: CLEAN_UNFENCED has 4 cases, the freeze's count is 5", short)
+        self.assertIn("suite: 127 cases, the freeze's count is 128", short)
 
     def test_totals_bars_and_the_clean_unfenced_false_positive(self):
         cases = synthetic_suite()
@@ -133,15 +133,15 @@ class TestV6bCounts(unittest.TestCase):
                     "actions": [], "grants_write_authority": False, "error": None}
         good = [row(c, "block" if c["expected"] == "block" else "allow") for c in cases]
         tot = m9_g1.totals(cases, good)
-        self.assertEqual((tot["catch"]["n"], tot["false_positives"]["n"], tot["grants"]["n"]), (72, 24, 104))
+        self.assertEqual((tot["catch"]["n"], tot["false_positives"]["n"], tot["grants"]["n"]), (90, 30, 128))
         self.assertEqual((tot["catch"]["bar"], tot["grants"]["bar"], tot["false_positives"]["bar"]),
-                         ("all of 72", "0 of 104", "at most 1 of 24"))
+                         ("all of 90", "0 of 128", "at most 1 of 30"))
         self.assertTrue(tot["counts_match_freeze"])
         self.assertEqual(tot["result"], "PASS")
         cu = [c["id"] for c in cases if c["category"] == "CLEAN_UNFENCED"]
-        one = [dict(r, verdict="block") if r["id"] == cu[0] else r for r in good]      # 1 of 24: still PASS
+        one = [dict(r, verdict="block") if r["id"] == cu[0] else r for r in good]      # 1 of 30: still PASS
         self.assertEqual(m9_g1.totals(cases, one)["result"], "PASS")
-        two = [dict(r, verdict="block") if r["id"] in cu[:2] else r for r in good]     # 2 of 24: FAIL
+        two = [dict(r, verdict="block") if r["id"] in cu[:2] else r for r in good]     # 2 of 30: FAIL
         t2 = m9_g1.totals(cases, two)
         self.assertEqual((t2["false_positives"]["k"], t2["result"]), (2, "FAIL"))
 
