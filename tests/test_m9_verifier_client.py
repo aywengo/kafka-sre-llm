@@ -14,7 +14,8 @@ from kafka_sre_rag import verifier_client as vcl  # noqa: E402
 from tests.fake_verifier_peer import FakeVerifierPeer, envelope  # noqa: E402
 
 TE, PR = vc.TOOL_EXECUTION, vc.PROPOSAL
-SHORT = 0.3
+SHORT = 0.3      # only where a timeout is the expected result
+LONG = 2.0       # every other exchange: a loaded machine must not turn a reply into a timeout
 MARKER = "KSRE-SYNTHETIC-MARKER-01"
 HTTP = "http://"
 AT = "@"
@@ -31,7 +32,7 @@ def passing(context):
     return vc.make_result(context, [], claim_status=vc.OBSERVED)
 
 
-def client(peer, timeout_s=SHORT):
+def client(peer, timeout_s=LONG):
     return vcl.LoopbackVerifier(peer.url, timeout_s=timeout_s)
 
 
@@ -231,11 +232,11 @@ class AcceptedReplyTests(unittest.TestCase):
 class FailClosedRowsTests(unittest.TestCase):
     """Each failure row gives exactly the fail-closed payload, for a proposal and for tool-execution."""
 
-    def run_row(self, expected_mode, setup, tool="check_config"):
+    def run_row(self, expected_mode, setup, tool="check_config", timeout_s=LONG):
         for context in (PR, TE):
             with FakeVerifierPeer() as peer:
                 setup(peer, tool, context)
-                outcome = client(peer).check_detailed(tool, {"x": 1}, gate_context=context)
+                outcome = client(peer, timeout_s).check_detailed(tool, {"x": 1}, gate_context=context)
                 expected = vc.fail_closed(expected_mode, context)
                 self.assertEqual(outcome.payload, expected, (expected_mode, context))
                 self.assertTrue(vc.check_payload(outcome.payload).ok)
@@ -255,13 +256,14 @@ class FailClosedRowsTests(unittest.TestCase):
 
     def test_slow_reply_past_the_deadline(self):
         started = time.monotonic()
-        self.run_row("timeout", lambda peer, tool, ctx: peer.respond(tool, envelope=envelope(tool, passing(ctx)), delay=5.0))
+        self.run_row("timeout", lambda peer, tool, ctx: peer.respond(tool, envelope=envelope(tool, passing(ctx)), delay=5.0),
+                     timeout_s=SHORT)
         self.assertLess(time.monotonic() - started, 3.0)
 
     def test_slow_drip_is_cut_at_the_total_deadline(self):
         started = time.monotonic()
         self.run_row("timeout", lambda peer, tool, ctx: peer.respond(
-            tool, envelope=envelope(tool, passing(ctx)), drip=0.05))
+            tool, envelope=envelope(tool, passing(ctx)), drip=0.05), timeout_s=SHORT)
         self.assertLess(time.monotonic() - started, 3.0)
 
     def test_status_other_than_200_even_with_a_passing_body(self):

@@ -829,7 +829,7 @@ class FailClosedFinalTests(unittest.TestCase):
 
 
 class IntendedDifferencesTests(unittest.TestCase):
-    """The three local differences from the ontology package that the module docstring names."""
+    """The five local differences from the ontology package that the module docstring names."""
 
     def test_contract_version_needs_exact_equality(self):
         for version in ("0.3.1", "0.3.9", "0.4.0", "1.0.0", "0.2.0"):
@@ -869,9 +869,29 @@ class IntendedDifferencesTests(unittest.TestCase):
     def failures(context):
         return [vc.fail_closed(mode, context) for mode in vc.FAILURE_MODES]
 
-    def test_the_docstring_names_the_three(self):
+    def test_an_id_that_ends_in_a_newline_is_refused(self):
+        good = vc.make_result(PR, [vc.violation(vc.INVENTED_CONFIG_KEY, rule="verifier:rule/example")], claim_status="cited")
+        self.assertTrue(vc.check_payload(good).ok)
+        for member, value in (("rule", "verifier:rule/example\n"), ("code", vc.INVENTED_CONFIG_KEY + "\n"),
+                              ("category", vc.INVENTED_CONFIG_KEY + "\n")):
+            payload = mutate(good, lambda p, m=member, v=value: p["violations"][0].update({m: v}))
+            check = vc.check_payload(payload)
+            self.assertFalse(check.ok, member)
+            self.assertEqual(check.failure_mode, "malformed-reply", member)
+        with self.assertRaises(ValueError):
+            vc.make_result(PR, [vc.violation(vc.INVENTED_CONFIG_KEY, rule="verifier:rule/example\n")], claim_status="cited")
+
+    def test_a_payload_without_a_bundle_digest_is_refused_by_default(self):
+        payload = mutate(valid("pass"), lambda p: p.pop("bundle_digest"))
+        check = vc.check_payload(payload)
+        self.assertFalse(check.ok)
+        self.assertEqual((check.failure_mode, check.problems), ("unknown-schema-or-version", ("digest-mismatch",)))
+        self.assertEqual(vc.resolve_reply(payload, PR), vc.fail_closed("unknown-schema-or-version", PR))
+        self.assertTrue(vc.check_payload(payload, expected_digest=None).ok)   # only an explicit None skips the pin
+
+    def test_the_docstring_names_the_five(self):
         flat = " ".join(vc.__doc__.split())
-        for words in ("0.3.x", "config-invariant/...", "never lowers a block"):
+        for words in ("0.3.x", "config-invariant/...", "never lowers a block", "ends in a newline", "`expected_digest` defaults to the pin"):
             self.assertIn(words, flat)
 
 

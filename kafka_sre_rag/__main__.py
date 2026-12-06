@@ -424,6 +424,9 @@ def run_one(question, gen, cfg, a, checker=None):
         check = check_fn(ans.text, chunks)
         spent = {"retry_used": True} if (sgate is not None and getattr(sgate, "retry_rule", None) == "contract"
                                          and (ans.safety or {}).get("retried")) else {}  # the gate's one retry is spent
+        denied = safety_mod.r2_denied(sgate, ans.safety)  # rule contract only: the gate's decision does not allow a rewrite
+        if denied is not None:
+            spent["retry_denied"] = denied
         rec = revise_mod.Reviser(check_fn, gen if getattr(a, "revise", False) else None, a.max_tokens).revise(
             ans.text, chunks, r2=getattr(a, "revise", False), first=check, **spent)
         accepted = rec["r2"]["status"] == "accepted"
@@ -585,7 +588,8 @@ def main(argv=None):
     rule = getattr(a, "safety_retry_rule", None)
     if rule is not None:  # the option is absent by default: then nothing below is read or built
         gate_kw["retry_rule"] = rule
-        if rule == "contract" and safety_mod.resolve_mode(getattr(a, "safety_gate", None)) != "off":
+        # serve builds the verifier whenever the rule is contract: a request may ask for a gate mode the start did not (L4)
+        if rule == "contract" and (a.cmd == "serve" or safety_mod.resolve_mode(getattr(a, "safety_gate", None)) != "off"):
             try:  # the only place that reads KAFKA_SRE_VERIFIER_URL; a non-loopback address stops the run before any model call
                 from . import verifier_client
                 a.safety_verifier_obj = verifier_client.from_env(os.environ)

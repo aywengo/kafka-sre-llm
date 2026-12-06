@@ -476,8 +476,18 @@ def corrections_block(patches: List[Dict[str, Any]]) -> str:
     return "\n".join(out)
 
 
+def _denied_word(denied: str) -> str:
+    """The reason word of a static denial sentence of safety_gate.r2_denied; a sentence that is not one of its words is the
+    failed-verification word (fail closed)."""
+    from . import safety_gate as sg
+    for word, sentence in sg.CONTRACT_WHY.items():
+        if sentence == denied:
+            return word
+    return "verifier_failure"
+
+
 def contract_view(first: Dict[str, Any], after: Optional[Dict[str, Any]], accepted: bool, used: bool,
-                  retry_used: bool) -> Dict[str, Any]:
+                  retry_used: bool, denied: Optional[str] = None) -> Dict[str, Any]:
     """rec["contract"] of one revision: the checker's findings as verdict payloads (answer_contract.checker_payload). The
     answer ends with the re-check's payload when the R2 patch was accepted, else with the first check's payload failed
     closed (verdict_contract.fail_closed_final). The one retry is the R2 model call; retry_used means the gate had spent it."""
@@ -488,6 +498,8 @@ def contract_view(first: Dict[str, Any], after: Optional[Dict[str, Any]], accept
     shown = p_after if accepted and p_after is not None else p_first
     final = vc.fail_closed_final(shown)
     r = decision["retry"]
+    if denied:   # the gate's decision does not allow a rewrite: R2 was not asked for
+        r = {"permitted": False, "reason": _denied_word(denied), "take": False}
     return {"first": vc.summary(p_first), "after": None if p_after is None else vc.summary(p_after),
             "final": vc.summary(final),
             "retry": {"permitted": r["permitted"], "reason": r["reason"], "take": r["take"], "used": 1 if used else 0,
@@ -505,9 +517,11 @@ class Reviser:
         self.max_tokens = max_tokens or REVISE_MAX_TOKENS
 
     def revise(self, text: str, chunks, *, r2: bool = False, first: Optional[Dict[str, Any]] = None,
-               retry_used: bool = False) -> Dict[str, Any]:
+               retry_used: bool = False, retry_denied: Optional[str] = None) -> Dict[str, Any]:
         """retry_used: the safety gate already used the one retry of this answer (retry rule "contract"); R2 then makes no
-        model call and the R1 marks stand. False (the default): as before."""
+        model call and the R1 marks stand. retry_denied: a static sentence (safety_gate.r2_denied) saying why the gate's
+        decision does not allow a rewrite; R2 then makes no model call, `r2` is off with that reason and the R1 marks stand.
+        False and None (the defaults): as before."""
         if r2 and self.gen is None:
             raise ValueError("R2 needs a model")
         t0 = time.monotonic()
@@ -521,7 +535,9 @@ class Reviser:
             "revised_text": text, "check_after": None, "revise_prompt_sha256": prompt_sha256(), "revise_layout": LAYOUT,
             "timings": {"check_s": t_first, "r2_s": 0.0, "recheck_s": 0.0}}
         accepted, r2_called = False, False
-        if r2 and bad and retry_used:
+        if r2 and bad and retry_denied:
+            rec["r2"] = {"status": "off", "reasons": [retry_denied]}
+        elif r2 and bad and retry_used:
             rec["r2"] = {"status": "off", "reasons": ["the one retry was already used by the safety gate"]}
         elif r2 and bad:
             r2_called = True
@@ -535,8 +551,11 @@ class Reviser:
             rec["final_text"] = "\n".join(render_range(text.split("\n"), marks)) if len(marks) else text
         t = rec["timings"]
         t["total_s"] = time.monotonic() - t0
-        try:   # the contract's view of this answer; it can never break the revision
-            rec["contract"] = contract_view(first, rec["check_after"], accepted, r2_called, retry_used)
+        t_view = time.monotonic()
+        try:   # the contract's view of this answer, after the timings above; it can never break the revision
+            rec["contract"] = contract_view(first, rec["check_after"], accepted, r2_called, retry_used,
+                                            retry_denied if (r2 and bad and retry_denied) else None)
+            rec["contract"]["seconds"] = time.monotonic() - t_view
         except Exception as e:
             rec["contract"] = {"error": type(e).__name__}
         return rec

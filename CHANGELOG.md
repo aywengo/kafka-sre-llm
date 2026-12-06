@@ -5,17 +5,19 @@ tune the assistant; the harness prints totals only. The longer description is in
 
 ## Unreleased
 
-The contract retry rule for the safety gate, as an option that is off by default (issue 16). The default path is that of
-the measured gate: its control flow, its text, its notes and every record key it had are unchanged (checked on 736 gate
-runs and 192 reviser runs over the fixture answers: 0 differences; the counts are over synthetic fixtures, no benchmark
-was run).
+The contract retry rule for the safety gate, as an option that is off by default (issue 16). The default path is unchanged:
+its control flow, its text, its notes, its model calls and every record key it had stay as they were, and the option
+adds only a `contract` block to the records. `tests/test_m9_crag_retry.py` (the measured-rule tests and the pinned
+`end_note` strings) and the existing gate and reviser tests cover it; no benchmark was run.
 
 ### Added
 
 - `--safety-retry-rule {measured,contract}` (`ask`, `chat`, `serve`; default `measured`). Under `contract` the gate retries
   only when the verdict contract's decision takes the retry (a repair with something concrete to feed back), never on a hard
   block, a credential hit, an escalate or a failed verification; the gate and `--revise` share one retry (`Reviser.revise`
-  gains `retry_used`); and what stays unverified is labelled "Unverified — blocked by deterministic gate" in the note.
+  gains `retry_used` and `retry_denied`: the reviser's model patch makes no call after the gate refused or used the retry);
+  and what stays unverified is labelled "Unverified — blocked by deterministic gate" in the note, with every added line
+  tagged as the gate's.
 - An optional loopback verifier under the same option: `KAFKA_SRE_VERIFIER_URL` (a loopback `http` address; anything else
   stops the start) and `KAFKA_SRE_VERIFIER_TIMEOUT_MS`. Nothing reads them unless the option is `contract`.
 - Every gate record and every revise record gains a `contract` block (the contract verdict, the violation codes, the claim

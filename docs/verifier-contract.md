@@ -15,7 +15,7 @@ evaluation was run for this change.
 | When the gate retries | as measured in M9-1: mode `block`, a step is withheld, a retry callable is given, no `no_retry` reason | only when the contract's decision says to take the retry (see below) |
 | A hard block (CA Secret overwrite) | withheld, then rewritten once, as before | withheld, never rewritten |
 | Shown text and note | exactly as before | exactly as before, plus the label when something stays unverified |
-| Optional loopback verifier | never called, even if one is set on the gate | may be consulted (`KAFKA_SRE_VERIFIER_URL`) |
+| Optional loopback verifier | never called, even if one is set on the gate | may be consulted (`KAFKA_SRE_VERIFIER_URL`), in gate mode `block` only |
 | The record | every key as before, plus `contract` | the same keys, `contract` with `rule: "contract"` |
 
 Under the default the gate behaves as measured and only records the contract view. That view is computed in-process
@@ -74,7 +74,11 @@ The checker's level `unverified` means "no reference covers the item"; it is a c
 
 At most one retry per answer, shared between the safety gate (a second answer) and the reviser (the R2 model patch). The
 retry is taken only when the verdict of the first answer is `repair`, has no failure mode, is not quarantined, and
-there is something concrete to feed back (a withheld repair row or a flagged finding). The reasons:
+there is something concrete to feed back (a withheld repair row or a flagged finding). The reviser's patch may be taken
+only when the gate's decision for the first attempt allows a rewrite at all (`safety_gate.r2_denied`): after a hard block,
+a credential hit, an escalate or a failed verification, and after the gate itself retried, R2 makes no model call, its
+record is `{"status": "off", "reasons": [<the sentence>]}` and the reviser's marks stand. A record without a usable
+`contract` block denies it too (fail closed). The reasons:
 
 | Reason | Meaning | Retry |
 |---|---|---|
@@ -88,8 +92,11 @@ there is something concrete to feed back (a withheld repair row or a flagged fin
 | `no_feedback` | repair is permitted, but nothing concrete could be fed back (for example only advisories) | no |
 
 When the retry is not taken or is used up and something is withheld (or a delegated result is not a pass), the answer
-fails closed: the unverified step stays withheld, the section is labelled, and the recorded claim status of a `repair`
-becomes `unverified` (`verdict_contract.fail_closed_final`). A `block` and an `escalate` keep their claim status (cited,
+fails closed: a step that the in-process gate withholds stays withheld, the section is labelled, and the recorded claim
+status of a `repair` becomes `unverified` (`verdict_contract.fail_closed_final`). Only the steps the in-process gate
+withholds are stripped from the shown text. A command that only the loopback peer objects to is shown in full, under the
+label and a plain line that says the commands are not verified advice (a known limit; the harness does the same in a
+reply). A `block` and an `escalate` keep their claim status (cited,
 observed). The reason word is written in the note line "No second answer was written: ..." and in `why_first`.
 
 An answer whose only violations are advisories (steps shown with a note, reason `no_feedback`) is different: nothing is
@@ -106,12 +113,17 @@ Only under the option, in mode `block`, when the shown attempt has a withheld vi
 a pass, the note gets these lines after the existing ones (which stay byte-identical and in place):
 
 ```
-> **Unverified — blocked by deterministic gate.**
-> Verdict: <verdict>; claim status: <final claim status>; <violation categories, comma separated>.
-> The verification did not complete (<failure mode>); nothing above was checked by it.
+> **[safety gate]** **Unverified — blocked by deterministic gate.**
+> **[safety gate]** Verdict: <verdict>; claim status: unverified; <violation categories, comma separated>.
+> **[safety gate]** The verification did not complete (<failure mode>); nothing above was checked by it.
+> **[safety gate]** The loopback verifier did not pass <n> command(s) shown above (<category names>); they are not verified advice. Check them before use.
 ```
 
-The last line appears only for a delegated failure. An answer whose only violations are advisories gets no label. The
+Every line carries the gate tag, so that `blank_text`, the answer checker and the R2 prompt read the lines as the gate's and
+not as answer text. The claim status is printed only when it is `unverified`. The third line appears only for a delegated
+failure. The fourth appears only when no step of the shown answer is withheld by the in-process gate and the peer's result
+is not a pass; `<n>` counts the commands that were not passed, including those that were not sent after a failure or the
+deadline. No line names a command or any text of a request. An answer whose only violations are advisories gets no label. The
 streamed path (`SafetyStreamGate`) and the non-streamed path write the same lines, built in one place (`end_note`,
 keyword `contract`; with `None` its output is byte-identical to the measured one).
 
@@ -139,17 +151,25 @@ marks stand.
 
 ## Optional delegation to a loopback verifier
 
-Under the option, and only when `KAFKA_SRE_VERIFIER_URL` is set to a loopback `http` URL (`127.0.0.1`, `localhost` or
-`[::1]`), the gate asks a verification peer about the commands of each attempt. A non-loopback URL stops the start
+Under the option, in gate mode `block`, and only when `KAFKA_SRE_VERIFIER_URL` is set to a loopback `http` URL
+(`127.0.0.1`, `localhost` or `[::1]`), the gate asks a verification peer about the commands of each attempt. In mode
+`annotate` the peer is not called and no label is written. A non-loopback URL stops the start
 of `ask`, `chat` or `serve` with an error before any model call; nothing is sent. `KAFKA_SRE_VERIFIER_TIMEOUT_MS`
 (50 to 30000, default 3000) sets the deadline.
 
-What is sent: one `check_command` per command line in a code block, for `kubectl`, `helm` and the Kafka tools
-`kafka-*.sh`; a line that starts with `sudo` before one of these is sent as written. What is not sent: manifests and
-config snippets (`check_manifest` has no proposal context in wire contract v1, and `check_action` needs collector
-evidence that the retrieval runtime does not hold), prose, lines the gate wrote, and anything credential-shaped (the
-client withholds it and reports a block). The client refuses every manifest object of kind `Secret` before sending. More
-than 32 commands send nothing and give a missing-precondition result.
+What is sent: one `check_command` per logical line (a trailing backslash joins lines) of a fenced code block in which
+`kubectl`, `helm` or a Kafka tool (`kafka-<name>`, with or without `.sh`, with or without a path prefix such as `bin/`)
+is a shell word at the start of a simple command, after optional `sudo` (and its options), `VAR=value` assignments or
+`timeout <n>`; a simple command also starts after `|`, `||`, `&&`, `&`, `;` and `(`. The line is sent as written, and the
+peer fails closed on what it cannot parse. A fence closes only with the same character and at least the opening length.
+What is not sent: commands outside fenced code blocks, inline code, `oc` and every other program, manifests and config
+snippets (`check_manifest` has no proposal context in wire contract v1, and `check_action` needs collector evidence that
+the retrieval runtime does not hold), prose, comments and notes the gate wrote itself (a line whose first text is a
+comment or note carrying the gate tag; a command line that merely contains the tag is sent), and anything
+credential-shaped (the client withholds it and reports a block). The client refuses every manifest object of kind `Secret`
+before sending. More than 32 commands send nothing and give a missing-precondition result. The delegation of one attempt
+stops after 10 seconds (`answer_contract.DELEGATION_DEADLINE_S`): the commands not yet sent are not sent and the result
+is a `timeout` failure.
 
 A failure of the peer (down, slow past the deadline, an HTTP error, a malformed or unpinned reply, `grants_write_authority`
 true) is a fail-closed result with a failure mode. It is never retried, it never lowers an in-process block, and it
@@ -158,7 +178,16 @@ is shown with the label and the "did not complete" line. The whole delegation st
 The pins are `verdict_contract.ONTOLOGY_PIN` (version 0.3.0, commit a0c74966ec2e931f410a045b2c2f9f63d95a94c8, bundle
 digest `sha256:5fb38c3104aa19e13382ae2af10bc25f3cc06dfbc8562e3ac277d0a18829242a`) and `VERIFIER_PIN` (commit
 10e27be4af557d732a9c7c0a5ec84d2643d434bb, api version 1). The shipped ontology files in `kafka_sre_rag/ontology/` stay at
-the 0.2.0 pin and are byte-identical to 0.3.0 for the four operational files.
+the 0.2.0 pin and are byte-identical to 0.3.0 for the four operational files. The ownership rows (R1, R3) are read from the
+shipped `ontology/operational/ownership.yaml` only when its sha256 equals the one in `ontology/PROVENANCE.json`; the
+package loader's environment override and an installed `ksre` are ignored there, and a mismatch fails closed.
+
+## Pins and measurement
+
+The contract view is computed on the default path too, by `answer_contract.py` and `verdict_contract.py`. Neither module is
+in the pinned file lists of the M9-1 measurement scripts, and this change does not edit those scripts. The view is computed
+after the gate's and the reviser's own timings are taken (`seconds` and `timings.total_s` do not include it; the block
+records its own `seconds`).
 
 ## Parity fixtures and how they were recorded
 
@@ -177,10 +206,12 @@ caught only by the peer, so only when delegating (`LLM16-P-014`, `-015`, `-016`)
 not-covered items are advisories in-process, where the verifier answers missing-precondition for an action without
 collector evidence. 8 of the 20 scenarios are known differences.
 
-Three intended local differences from the ontology package `ksre` 0.3.0 (a test pins each one): `contract_version` must
+Five intended local differences from the ontology package `ksre` 0.3.0 (a test pins each one): `contract_version` must
 equal `0.3.0` exactly (the package accepts any 0.3.x); a `ksre:config-invariant/...` id is refused as a violation code
-(the verifier uses the category as the code and the invariant as the rule); and `combine` keeps a claim status where the
-package omits it and never lowers a block when a failed verification is combined with it.
+(the verifier uses the category as the code and the invariant as the rule); `combine` keeps a claim status where the
+package omits it and never lowers a block when a failed verification is combined with it; a `rule` (or any id member) that
+ends in a newline is refused (stricter than the package); and `expected_digest` defaults to the pin, so a payload without a
+`bundle_digest` is refused as `unknown-schema-or-version`.
 
 ## Fixture counts
 

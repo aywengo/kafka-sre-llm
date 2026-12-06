@@ -18,8 +18,8 @@ A violation code in this repository is always the full id of a violation categor
 (`ksre:violation-category/<name>`) and equals its category. Any other code, including the id of a
 config-invariant rule used as a code, is unknown here, and a reply that carries one is malformed.
 
-Intended local differences from the ontology package `ksre` 0.3.0 (the differential check against the
-package reports them, and a test pins each one):
+Intended local differences from the ontology package `ksre` 0.3.0 (stricter than the package, or different; the
+differential check against the package reports them, and a test pins each one):
 
 * `contract_version` must equal `CONTRACT_VERSION` exactly. The package accepts any 0.3.x; this module
   refuses another patch version as `unknown-schema-or-version`.
@@ -28,6 +28,10 @@ package reports them, and a test pins each one):
   accepting them would need the ontology's rule list in this repository. The `rule` member may name one.
 * `combine` keeps a claim status where the package omits it (see its docstring), and it never lowers a
   block: a failed verification that is combined with a block stays a block.
+* A `rule` (or any id member) that ends in a newline is refused: the patterns are matched in full here, and the
+  package's `$` also accepts one trailing newline.
+* `expected_digest` defaults to the pin (`BUNDLE_DIGEST`), so a payload without a `bundle_digest` is refused as
+  `unknown-schema-or-version`; the package checks a digest only when one is present.
 
 Every function here is standard library only, never raises on odd payloads unless its docstring
 says so, and never puts text taken from a payload into a result or a message.

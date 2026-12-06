@@ -7,7 +7,8 @@ compared with a verification peer. The tests are in `tests/test_m9_verifier_pari
 ## Licence and what is copied
 
 The questions, the answer texts and the expectations were written for this repository and are licensed
-Apache-2.0 like the rest of it. Each `envelope` in a `peer` entry is the recorded reply of
+Apache-2.0 like the rest of it. The recorded replies in the `peer` entries are output of kafka-sre-verifier-mcp
+(Apache-2.0) at the pinned commit 10e27be4af557d732a9c7c0a5ec84d2643d434bb and contain its static message strings. Each `envelope` in a `peer` entry is the recorded reply of
 kafka-sre-verifier-mcp (Apache-2.0) for the request shown beside it. Such a reply contains that project's static
 message strings, and nothing else of it: no source file of the verifier or of the ontology is copied here.
 Every name in the fixtures is synthetic (`example-cluster`, namespace `kafka`).

@@ -375,6 +375,11 @@ class Service:
         reviser = revise_mod.Reviser(check_fn, _Locked(self.gen, self.lock) if revise else None, self.max_tokens)
         spent = {"retry_used": True} if (sgate is not None and getattr(sgate, "retry_rule", None) == "contract"
                                          and (r.get("safety_gate") or {}).get("retried")) else {}  # the gate's one retry is spent
+        if sgate is not None:  # rule contract only: the gate's decision may not allow a rewrite (None otherwise)
+            from . import safety_gate as sg
+            denied = sg.r2_denied(sgate, r.get("safety_gate"))
+            if denied is not None:
+                spent["retry_denied"] = denied
         rec = reviser.revise(r["text"], check_chunks, r2=revise, first=first, **spent)
         accepted = rec["r2"]["status"] == "accepted"
         if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected

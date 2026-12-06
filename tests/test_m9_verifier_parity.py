@@ -50,7 +50,8 @@ TOP_KEYS = {"suite", "ontology", "verifier_commit", "cases"}
 GATE_TOOLS = ("check_action", "check_config", "check_command")
 NUMBER_OF_CASES = 20
 NUMBER_OF_KNOWN_DIFFERENCES = 8
-SHORT = 0.3
+SHORT = 0.3   # only where a timeout is the expected result
+LONG = 2.0    # every other exchange
 R1_IN_PROCESS = "ksre:ownership-invariant/R1"
 
 
@@ -477,6 +478,8 @@ def start_failure(name, peer):
     tool = "check_command"
     good = vc.make_result(PR, [], claim_status=vc.CITED)
     if name == "peer down":
+        # The port is freed by closing the peer. (A socket that is bound and never listens does not give a refusal on this
+        # platform: the connect times out, which is a different failure mode, so that way is not used.)
         port = peer.port
         peer.close()
         return vcl.LoopbackVerifier("http://127.0.0.1:%d" % port, timeout_s=1.0)
@@ -504,7 +507,7 @@ def start_failure(name, peer):
         peer.respond(tool, envelope=envelope(tool, vc.fail_closed("timeout", PR)), status=504)
     else:
         raise AssertionError(name)
-    return vcl.LoopbackVerifier(peer.url, timeout_s=SHORT)
+    return vcl.LoopbackVerifier(peer.url, timeout_s=SHORT if name == "slow past the deadline" else LONG)
 
 
 class TransportFailureTests(ParityTestCase):
@@ -553,7 +556,7 @@ class TransportFailureTests(ParityTestCase):
         assessment, check = in_process_inputs(case)
         with FakeVerifierPeer() as peer:
             peer.respond("check_command", body=b"junk", status=500)
-            verifier = vcl.LoopbackVerifier(peer.url, timeout_s=SHORT)
+            verifier = vcl.LoopbackVerifier(peer.url, timeout_s=LONG)
             decision = ac.decide(assessment, check, verifier=verifier, text=case["answer"])
             self.assertEqual(len(peer.requests), 1)
         self.assertEqual(decision["payload"]["failure_mode"], "malformed-reply")

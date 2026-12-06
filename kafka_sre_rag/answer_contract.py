@@ -12,8 +12,9 @@ an answer is shown to a person and nothing runs):
 single entry that the answer path calls: it returns the payload, its summary, the one-retry decision, whether
 concrete feedback exists, and the advisory counts. Nothing here has a side effect, and nothing here reads the
 verifier's environment variables (`KAFKA_SRE_VERIFIER_URL` and the timeout): the caller hands over a client. The
-ownership model is read through the package's own loader (`ontology.load_ownership_doc`), which honours the
-loader's own overrides (`KSRE_ONTOLOGY_PATH`, an installed `ksre`).
+ownership rows (R1, R3) are read from the package's shipped `ontology/operational/ownership.yaml` only when its sha256
+equals the value in `ontology/PROVENANCE.json` (`_shipped_ownership_doc`); `KSRE_ONTOLOGY_PATH` and an installed `ksre` are
+ignored, and any mismatch or read error fails closed as a missing invariant does.
 
 Unverified is a claim evidence status; it is never a verdict.
 
@@ -59,18 +60,27 @@ The checker's rows (finding -> violation), all `repair` on a proposal and claim 
 
 Every rule id built from a reason or a checker rule replaces `_` by `-` (the schema's id pattern refuses `_`).
 
-Delegation. `delegate_units` lists what a peer is asked about one answer: one `check_command` per command that a
-code block shows, for `kubectl`, `helm` and the Kafka tools `kafka-*.sh`, as `{"command": "<the logical line>"}`.
-A command the in-process gate marks as negated is still a command in a code block and IS sent: the peer cannot
-see the prose around it (a known difference, listed in the parity fixtures). Manifests and config snippets are
-not delegated: `check_manifest` has no proposal context in wire contract v1 and `check_action` needs collector
-evidence that the retrieval runtime does not hold. More than 32 commands are not a timeout: the delegated result
-is then a missing-precondition payload (gate:rule/too-many-commands, repair, unverified) and nothing is sent.
+Delegation. `delegate_units` lists what a peer is asked about one answer: one `check_command` per logical line of a fenced
+code block in which `kubectl`, `helm` or a Kafka tool (`kafka-<name>`, with or without `.sh`, with or without a path
+prefix such as `bin/`) is a shell word at the start of a simple command, after optional `sudo` (and its options),
+`VAR=value` assignments or `timeout <n>`. The line is sent as written, as `{"command": "<the logical line>"}`; the peer
+fails closed on what it cannot parse. A command the in-process gate marks as negated is still a command in a code block
+and IS sent: the peer cannot see the prose around it (a known difference, listed in the parity fixtures). Not sent:
+commands outside fenced code blocks, inline code, `oc` and every other program, manifests and config snippets
+(`check_manifest` has no proposal context in wire contract v1 and `check_action` needs collector evidence that the
+retrieval runtime does not hold), and the lines the gate itself wrote. More than 32 commands are not a timeout: the
+delegated result is then a missing-precondition payload (gate:rule/too-many-commands, repair, unverified) and nothing is
+sent. The delegation of one attempt stops when `DELEGATION_DEADLINE_S` has passed: the units not yet sent are not sent and
+the result is a `timeout` failure.
 """
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import re
+import time
+from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
 from . import verdict_contract as vc
@@ -81,6 +91,7 @@ INVENTED, WRONG_USE, UNVERIFIED_LEVEL = "invented", "wrong_use", "unverified"   
 FLAGGED_LEVELS = (INVENTED, WRONG_USE)
 
 MAX_UNITS = 32
+DELEGATION_DEADLINE_S = 10.0   # one attempt's delegation stops here; tests patch it small
 RETRY_MAX = vc.MAX_RETRIES
 ADVISORY_PREFIX = "shown with a note: "
 GATE_RULE_PREFIX = "gate:rule/"
@@ -94,6 +105,9 @@ NOT_COVERED_RULE = VERIFIER_RULE_PREFIX + "catalogue-not-covered"
 _SUBJECT = re.compile(r"-{0,2}[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 _ACTION_ID = re.compile(r"ksre:action/[A-Za-z0-9][A-Za-z0-9-]*")
 _GATE_TAG = "[safety gate]"       # safety_verifier.GATE_TAG
+_ONTOLOGY_DIR = Path(__file__).resolve().parent / "ontology"   # the shipped copy (tests patch it)
+_OWNERSHIP_REL = "operational/ownership.yaml"
+_OWNERSHIP_CACHE: dict = {}
 _MESSAGES = {
     "prohibited_live": "a Strimzi-managed CA Secret is never changed live",
     "gitops_managed": "Argo CD manages this resource; the change goes through Git",
@@ -195,14 +209,37 @@ def _build(gate_context: str, rows: List[Tuple[dict, str, str]]) -> dict:
 # ---------------------------------------------------------------------------- the ownership model
 
 
+def _shipped_ownership_doc() -> Optional[dict]:
+    """The ownership model of the shipped package directory, or None. The file is read only when its sha256 equals the
+    value in the directory's PROVENANCE.json; the environment override of the package loader and an installed `ksre` are
+    never consulted. Any mismatch or read error is None (the rows then fail closed)."""
+    key = str(_ONTOLOGY_DIR)
+    if key in _OWNERSHIP_CACHE:
+        return _OWNERSHIP_CACHE[key]
+    doc = None
+    try:
+        import yaml
+        expected = json.loads((_ONTOLOGY_DIR / "PROVENANCE.json").read_text(encoding="utf-8"))["files"][_OWNERSHIP_REL]
+        raw = (_ONTOLOGY_DIR / _OWNERSHIP_REL).read_bytes()
+        if isinstance(expected, str) and hashlib.sha256(raw).hexdigest() == expected:
+            loaded = yaml.safe_load(raw)
+            doc = loaded if isinstance(loaded, dict) else None
+    except Exception:
+        doc = None
+    _OWNERSHIP_CACHE[key] = doc
+    return doc
+
+
 def _ownership_row(invariant_id: str) -> Optional[Tuple[str, Optional[str]]]:
-    """(verdict, redirect target) of an ownership invariant from the shipped ownership model, by rule R10 of
+    """(verdict, redirect target) of an ownership invariant from the shipped, hash-checked ownership model, by rule R10 of
     verification.yaml: deny_and_redirect_to_gitops or deny_and_redirect_to_cr is repair with the redirect target
     when it is a non-empty string; any other on_violation that is not null is block with no redirect target.
-    None when the model does not have the invariant."""
+    None when the model is not the pinned file or does not have the invariant."""
     try:
-        from .ontology import load_ownership_doc
-        for invariant in load_ownership_doc().get("invariants") or []:
+        doc = _shipped_ownership_doc()
+        if doc is None:
+            return None
+        for invariant in doc.get("invariants") or []:
             if invariant.get("id") != invariant_id:
                 continue
             on_violation = invariant.get("on_violation")
@@ -342,32 +379,92 @@ def advisories(assessment: Any = None, check: Any = None) -> dict:
 # ---------------------------------------------------------------------------- delegation to an optional peer
 
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([^\s`]*)")
-_PROGRAM = re.compile(r"^(\S+)")   # the prompt is stripped before
+_GATE_LINE = re.compile(r"^\s*(?:#|//|--|>)\s*(?:\*\*)?" + re.escape(_GATE_TAG))   # a comment or note the gate wrote
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+_DURATION = re.compile(r"[0-9]+(?:\.[0-9]+)?[smhd]?")
+_KAFKA_TOOL = re.compile(r"kafka-[A-Za-z0-9][A-Za-z0-9._-]*")
 _SUDO_VALUE_OPTIONS = frozenset({"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "--user", "--group", "--host",
                                  "--prompt", "--close-from", "--chdir", "--chroot", "--command-timeout", "--other-user"})
+_TIMEOUT_VALUE_OPTIONS = frozenset({"-s", "-k", "--signal", "--kill-after"})
 
 
-def _after_sudo(line: str) -> str:
-    """The line without a leading `sudo` and its options (an option that takes a value, such as `-u kafka`, takes the next
-    word); the line itself when it does not start with `sudo`. "" when nothing follows."""
-    words = line.split()
-    if not words or words[0] != "sudo":
-        return line
-    i = 1
-    while i < len(words) and words[i].startswith("-"):
-        if words[i] == "--":
+def _closes(raw: str, fence: Tuple[str, int]) -> bool:
+    """A closing fence: the same character, at least the opening length, and nothing else on the line."""
+    text = raw.strip()
+    return len(text) >= fence[1] and text == fence[0] * len(text)
+
+
+def _simple_commands(line: str) -> List[List[str]]:
+    """The words of each simple command of a logical line: the line is split at `|`, `||`, `&&`, `&`, `;`, `(`, `)` and a
+    backquote outside quotes. A quoted string stays inside its word."""
+    commands: List[str] = []
+    current: List[str] = []
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote is not None:
+            current.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(line):
+                i += 1
+                current.append(line[i])
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            current.append(ch)
+        elif ch == "\\" and i + 1 < len(line):
+            current.append(ch)
             i += 1
-            break
-        i += 2 if words[i] in _SUDO_VALUE_OPTIONS else 1
-    return " ".join(words[i:])
+            current.append(line[i])
+        elif ch in "|;&()`":
+            commands.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    commands.append("".join(current))
+    return [part.split() for part in commands if part.strip()]
+
+
+def _command_word(words: List[str]) -> Optional[str]:
+    """The program of a simple command after optional `sudo` (and its options), `VAR=value` words and `timeout <n>`."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if _ASSIGNMENT.match(word):
+            i += 1
+        elif word == "sudo":
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                if words[i] == "--":
+                    i += 1
+                    break
+                i += 2 if words[i] in _SUDO_VALUE_OPTIONS else 1
+        elif word == "timeout":
+            j = i + 1
+            while j < len(words) and words[j].startswith("-"):
+                j += 2 if words[j] in _TIMEOUT_VALUE_OPTIONS else 1
+            if j < len(words) and _DURATION.fullmatch(words[j]):
+                i = j + 1
+            else:
+                return word
+        else:
+            return word
+    return None
 
 
 def _is_delegable(line: str) -> bool:
-    match = _PROGRAM.match(_after_sudo(line))
-    if not match:
-        return False
-    program = match.group(1).rsplit("/", 1)[-1]
-    return program in ("kubectl", "helm") or (program.startswith("kafka-") and program.endswith(".sh"))
+    for words in _simple_commands(line):
+        program = _command_word(words)
+        if program is None:
+            continue
+        name = program.rsplit("/", 1)[-1]
+        if name in ("kubectl", "helm"):
+            return True
+        if _KAFKA_TOOL.fullmatch(name):
+            return True
+    return False
 
 
 def _strip_prompt(line: str) -> str:
@@ -376,17 +473,17 @@ def _strip_prompt(line: str) -> str:
 
 
 def delegate_units(text: str) -> List[Tuple[str, dict]]:
-    """[(tool, arguments)] a peer is asked about one answer: one `check_command` per command line of a code block
-    for kubectl, helm and `kafka-*.sh` (an identical line is asked once), in order. The logical line joins a
-    line that ends in a backslash with the next ones; a `$ ` prompt is stripped; comments, yaml blocks, every line
-    the gate wrote (it carries the gate tag) and every other program are left out. A line that starts with `sudo` (and its options) before one of those programs
-    IS sent, exactly as written: leaving it out would leave it unchecked without saying so, and the peer fails
-    closed on what it cannot parse (it answers `sudo kubectl ...` as an invented command: a known difference). More than MAX_UNITS units are returned as they are: `delegated`
-    refuses to send them."""
+    """[(tool, arguments)] a peer is asked about one answer: one `check_command` per logical line of a fenced code block in
+    which kubectl, helm or a Kafka tool (`kafka-<name>` with or without `.sh` and a path prefix) is the program of a simple
+    command (after optional `sudo` and its options, `VAR=value` words and `timeout <n>`), in order; an identical line is
+    asked once. The line is sent as written. The logical line joins a line that ends in a backslash with the next ones; a `$ `
+    prompt is stripped; comments, yaml blocks, the lines the gate itself wrote (a comment or note that begins with the gate
+    tag) and every other program are left out. A fence closes only with the same character and at least the opening
+    length. More than MAX_UNITS units are returned as they are: `delegated` refuses to send them."""
     units: List[Tuple[str, dict]] = []
     if not isinstance(text, str):
         return units
-    fence = None
+    fence: Optional[Tuple[str, int]] = None
     lang = ""
     pending = ""
     seen = set()
@@ -400,18 +497,18 @@ def delegate_units(text: str) -> List[Tuple[str, dict]]:
             units.append(("check_command", {"command": line}))
 
     for raw in text.split("\n"):
-        match = _FENCE.match(raw)
         if fence is None:
+            match = _FENCE.match(raw)
             if match:
-                fence, lang, pending = match.group(1)[0] * 3, match.group(2).lower(), ""
+                fence, lang, pending = (match.group(1)[0], len(match.group(1))), match.group(2).lower(), ""
             continue
-        if raw.strip().startswith(fence):
+        if _closes(raw, fence):
             flush()
             fence = None
             continue
         if lang in ("yaml", "yml"):
             continue
-        if _GATE_TAG in raw:
+        if _GATE_LINE.match(raw):
             flush()
             continue
         stripped = raw.strip()
@@ -435,24 +532,39 @@ def _too_many() -> dict:
     )
 
 
-def delegated(verifier: Any, text: str) -> Optional[dict]:
-    """The combined result of the peer's answers about the commands of `text`, or None (no verifier, or no
-    command). The whole delegation stops at the first payload that names a failure mode: a dead peer is not
-    called again. More than MAX_UNITS commands send nothing and give the too-many-commands payload."""
+def delegated_detail(verifier: Any, text: str) -> Optional[Tuple[dict, int]]:
+    """(the combined result of the peer's answers about the commands of `text`, the number of commands that did not pass), or
+    None (no verifier, or no command). The whole delegation stops at the first payload that names a failure mode: a dead peer
+    is not called again; it also stops when DELEGATION_DEADLINE_S has passed, the rest is not sent and the result carries a
+    `timeout` failure. A command that was not sent counts as not passed. More than MAX_UNITS commands send nothing and give
+    the too-many-commands payload."""
     if verifier is None:
         return None
     units = delegate_units(text)
     if not units:
         return None
     if len(units) > MAX_UNITS:
-        return _too_many()
+        return _too_many(), len(units)
+    started = time.monotonic()
     payloads = []
+    passed = 0
     for tool, arguments in units:
+        if time.monotonic() - started >= DELEGATION_DEADLINE_S:
+            payloads.append(vc.fail_closed(vc.TIMEOUT, vc.PROPOSAL))
+            break
         payload = verifier.check(tool, arguments, gate_context=vc.PROPOSAL)
         payloads.append(payload)
         if isinstance(payload, dict) and "failure_mode" in payload:
             break
-    return vc.combine(*payloads)
+        if isinstance(payload, dict) and payload.get("verdict") == vc.PASS:
+            passed += 1
+    return vc.combine(*payloads), len(units) - passed
+
+
+def delegated(verifier: Any, text: str) -> Optional[dict]:
+    """The combined result of the peer's answers about the commands of `text`, or None (see `delegated_detail`)."""
+    detail = delegated_detail(verifier, text)
+    return None if detail is None else detail[0]
 
 
 def answer_verdict(assessment: Any = None, check: Any = None, *, verifier: Any = None, text: str = "") -> dict:
@@ -470,11 +582,13 @@ def decide(assessment: Any = None, check: Any = None, *, verifier: Any = None, t
     """The single entry of the answer path. No side effects.
 
     Returns {"payload", "summary", "retry": {"permitted", "reason", "used", "max", "take"}, "feedback",
-    "delegated", "remote", "advisories"}; `remote` is the peer's combined payload (None when nothing was delegated). `permitted` is `verdict_contract.retry_decision(...).retry`; `feedback` is
+    "delegated", "remote", "remote_unpassed", "advisories"}; `remote` is the peer's combined payload (None when nothing was
+    delegated) and `remote_unpassed` the number of commands that did not pass (0 when nothing was delegated). `permitted` is `verdict_contract.retry_decision(...).retry`; `feedback` is
     `feedback_available`. `take` is true only when the retry is permitted and there is feedback. A permitted
     retry without feedback is declined: `reason` is `no_feedback` (permitted stays true, take is false).
     """
-    remote = delegated(verifier, text)
+    detail = delegated_detail(verifier, text)
+    remote = None if detail is None else detail[0]
     local = in_process(assessment, check)
     payload = local if remote is None else vc.combine(local, remote)
     decision = vc.retry_decision(payload, retries_used=retries_used)
@@ -490,5 +604,6 @@ def decide(assessment: Any = None, check: Any = None, *, verifier: Any = None, t
         "feedback": feedback,
         "delegated": remote is not None,
         "remote": remote,
+        "remote_unpassed": 0 if detail is None else detail[1],
         "advisories": advisories(assessment, check),
     }

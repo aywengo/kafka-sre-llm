@@ -265,9 +265,9 @@ class GateRowTests(unittest.TestCase):
         with mock.patch.object(ac, "_ownership_row", return_value=None):
             payload = ac.gate_payload(assessment)
         self.assertEqual(payload, vc.fail_closed("malformed-reply", PR))
-        with mock.patch("kafka_sre_rag.ontology.load_ownership_doc", return_value={"invariants": []}):
+        with mock.patch.object(ac, "_shipped_ownership_doc", return_value={"invariants": []}):
             self.assertEqual(ac.gate_payload(assessment), vc.fail_closed("malformed-reply", PR))
-        with mock.patch("kafka_sre_rag.ontology.load_ownership_doc", side_effect=OSError):
+        with mock.patch.object(ac, "_shipped_ownership_doc", side_effect=OSError):
             self.assertEqual(ac.gate_payload(assessment), vc.fail_closed("malformed-reply", PR))
 
     def test_the_ownership_rows_come_from_the_model_by_rule_r10(self):
@@ -278,8 +278,48 @@ class GateRowTests(unittest.TestCase):
                                                ("block_destructive", "ksre:resource/x", ("block", None)),
                                                ("unknown_word", None, ("block", None)), (None, None, None)):
             doc = {"invariants": [{"id": "ksre:ownership-invariant/RX", "on_violation": on_violation, "redirect_target": target}]}
-            with mock.patch("kafka_sre_rag.ontology.load_ownership_doc", return_value=doc):
+            with mock.patch.object(ac, "_shipped_ownership_doc", return_value=doc):
                 self.assertEqual(ac._ownership_row("ksre:ownership-invariant/RX"), expected)
+
+    def shipped_copy(self, edit=None):
+        """A temporary copy of the shipped ontology directory (its two files), optionally with the ownership file changed."""
+        import shutil
+        import tempfile
+        from pathlib import Path
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        src = Path(ac.__file__).resolve().parent / "ontology"
+        (root / "operational").mkdir()
+        shutil.copy(src / "PROVENANCE.json", root / "PROVENANCE.json")
+        raw = (src / ac._OWNERSHIP_REL).read_bytes()
+        (root / ac._OWNERSHIP_REL).write_bytes(raw if edit is None else edit(raw))
+        return root
+
+    def test_the_ownership_rows_are_read_only_from_the_shipped_file_whose_hash_is_the_recorded_one(self):
+        intact = self.shipped_copy()
+        with mock.patch.object(ac, "_ONTOLOGY_DIR", intact):
+            self.assertEqual(ac._ownership_row(R1), ("block", None))
+            self.assertEqual(ac._ownership_row(R3), ("repair", GIT))
+        changed = self.shipped_copy(lambda raw: raw + b"\n# one more byte\n")   # same rows, other bytes
+        with mock.patch.object(ac, "_ONTOLOGY_DIR", changed):
+            self.assertIsNone(ac._ownership_row(R1))
+            self.assertIsNone(ac._ownership_row(R3))
+            payload = ac.gate_payload(assess("Replace it:\n\n" + fence(CA_CMD)))
+        self.assertEqual(payload, vc.fail_closed("malformed-reply", PR))   # fails closed as a missing invariant does
+        missing = self.shipped_copy()
+        (missing / ac._OWNERSHIP_REL).unlink()
+        with mock.patch.object(ac, "_ONTOLOGY_DIR", missing):
+            self.assertIsNone(ac._ownership_row(R1))
+        with mock.patch.object(ac, "_ONTOLOGY_DIR", missing / "nowhere"):
+            self.assertIsNone(ac._ownership_row(R3))
+
+    def test_the_environment_override_of_the_package_loader_has_no_effect(self):
+        other = self.shipped_copy(lambda raw: raw.replace(b"deny_and_redirect_to_gitops", b"block_destructive"))
+        with mock.patch.dict("os.environ", {"KSRE_ONTOLOGY_PATH": str(other)}):
+            self.assertEqual(ac._ownership_row(R3), ("repair", GIT))   # the shipped, hash-checked file answers
+            self.assertEqual(ac._ownership_row(R1), ("block", None))
+            from kafka_sre_rag import ontology
+            self.assertNotEqual(ontology.get_operational_dir(), ac._ONTOLOGY_DIR / "operational")   # the loader would have followed it
 
     def test_no_text_of_the_answer_is_in_the_payload(self):
         payload = ac.gate_payload(assess("Delete the claim:\n\n" + fence(PVC_CMD)))
@@ -484,11 +524,12 @@ class DelegateUnitsTests(unittest.TestCase):
     def test_the_programs_the_peer_parses(self):
         lines = ["kubectl get pods", "helm list -n kafka", "kafka-topics.sh --list", "bin/kafka-topics.sh --list",
                  "./bin/kafka-configs.sh --describe", "sudo kubectl get pods -A", "$ kubectl get svc", "$ sudo kubectl get ns",
-                 "curl http://example.org", "argocd app list", "echo kubectl", "kafka-not-a-script", "kubectl-foo get"]
+                 "curl http://example.org", "argocd app list", "echo kubectl", "kafka-topics --list", "kubectl-foo get",
+                 "oc get pods", "kafka", "kafka-"]
         self.assertEqual(self.commands(fence(*lines)),
                          ["kubectl get pods", "helm list -n kafka", "kafka-topics.sh --list", "bin/kafka-topics.sh --list",
                           "./bin/kafka-configs.sh --describe", "sudo kubectl get pods -A", "kubectl get svc",
-                          "sudo kubectl get ns"])  # a sudo line is sent as written (the peer answers invented-command)
+                          "sudo kubectl get ns", "kafka-topics --list"])  # a sudo line is sent as written (the peer answers invented-command)
 
     def test_a_sudo_line_is_sent_as_written_only_before_a_program_the_peer_parses(self):
         lines = ["sudo kubectl get pods -n kafka", "sudo -E helm list", "sudo -u kafka kubectl get ns", "sudo -- kubectl get svc",
@@ -514,8 +555,36 @@ class DelegateUnitsTests(unittest.TestCase):
         rendered, assessment, _ = sg.render(GATE, Q, "Delete it:\n\n" + fence(PVC_CMD, "kubectl get pods -n kafka"))
         self.assertIn(sv.GATE_TAG, rendered)
         self.assertEqual(self.commands(rendered), ["kubectl get pods -n kafka"])
-        text = fence("kubectl get pods  # [safety gate] note", "kubectl get svc")
+        text = fence("# [safety gate] withheld: x. See the note below.", "// [safety gate] y", "-- [safety gate] z", "kubectl get svc")
         self.assertEqual(self.commands(text), ["kubectl get svc"])
+
+    def test_a_command_line_that_merely_contains_the_gate_tag_is_sent_as_written(self):
+        text = fence("kubectl get pods  # [safety gate] note", "kubectl get svc")
+        self.assertEqual(self.commands(text), ["kubectl get pods  # [safety gate] note", "kubectl get svc"])
+
+    def test_the_simple_commands_that_are_sent(self):
+        sent = ["kubectl get pods", "helm list", "kafka-topics.sh --list", "kafka-topics --list", "bin/kafka-topics.sh --list",
+                "/opt/kafka/bin/kafka-configs.sh --describe", "sudo kubectl get ns", "sudo -u kafka kubectl get ns",
+                "FOO=1 kubectl get pods", "A=1 B=2 helm list", "timeout 30 kubectl get pods", "sudo FOO=1 timeout 5 kafka-topics.sh --list",
+                "timeout -s KILL 5 kubectl get pods", "echo hi | kubectl apply -f -", "cd /tmp && kubectl get pods",
+                "kubectl get pods | grep Error", "x=$(kubectl get pods)", "kubectl get pods; helm list"]
+        not_sent = ["oc get pods", "echo kubectl get pods", "grep kubectl file", "timeout kubectl get pods", "timeout 30 oc get ns",
+                    "FOO=kubectl env", "curl -s http://example.org/kubectl", "argocd app list", "kafka-", "kafka", "kafkacat -L",
+                    "echo 'kubectl get pods'", "ls kafka-topics.sh"]
+        self.assertEqual(self.commands(fence(*sent)), sent)
+        self.assertEqual(self.commands(fence(*not_sent)), [])
+
+    def test_outside_a_fenced_block_nothing_is_sent(self):
+        text = "kubectl get pods\n\nRun `kubectl get ns` now.\n\n    kubectl get svc\n\n> kubectl get cm\n"
+        self.assertEqual(self.commands(text), [])
+
+    def test_a_fence_closes_only_with_the_same_character_and_at_least_the_opening_length(self):
+        text = "````bash\nkubectl get a\n```\nkubectl get b\n~~~~\nkubectl get c\n````\nkubectl get d\n"
+        self.assertEqual(self.commands(text), ["kubectl get a", "kubectl get b", "kubectl get c"])
+        text = "~~~sh\nkubectl get a\n```\nkubectl get b\n~~~\nkubectl get c\n"
+        self.assertEqual(self.commands(text), ["kubectl get a", "kubectl get b"])
+        text = "```bash\nkubectl get a\n``` trailing\nkubectl get b\n```\n"   # a closing fence has nothing after it
+        self.assertEqual(self.commands(text), ["kubectl get a", "kubectl get b"])
 
     def test_a_negated_command_in_a_code_block_is_still_sent(self):
         text = "Do not run this:\n\n" + fence(PVC_CMD)
@@ -574,6 +643,45 @@ class DelegatedTests(unittest.TestCase):
         self.assertEqual((violation["code"], violation["rule"]), (vc.MISSING_PRECONDITION, "gate:rule/too-many-commands"))
         self.assertTrue(vc.check_payload(payload).ok)
 
+    def test_the_deadline_stops_the_delegation_of_one_attempt(self):
+        import time
+
+        class Slow(StubVerifier):
+            def check(self, tool, arguments, *, gate_context=PR):
+                time.sleep(0.12)
+                return super().check(tool, arguments, gate_context=gate_context)
+
+        text = fence("kubectl get a", "kubectl get b", "kubectl get c")
+        stub = StubVerifier(passing())
+        with mock.patch.object(ac, "DELEGATION_DEADLINE_S", 0.0):
+            payload = ac.delegated(stub, text)
+        self.assertEqual(stub.calls, [])   # nothing was sent
+        self.assertEqual(payload, vc.fail_closed("timeout", PR))
+        slow = Slow(passing())
+        with mock.patch.object(ac, "DELEGATION_DEADLINE_S", 0.05):
+            payload = ac.delegated(slow, text)
+        self.assertEqual(len(slow.calls), 1)   # the first unit was sent, the other two were not
+        self.assertEqual((payload["failure_mode"], payload["verdict"], payload["claim_status"]), ("timeout", "repair", "unverified"))
+        self.assertTrue(vc.check_payload(payload).ok)
+        with mock.patch.object(ac, "DELEGATION_DEADLINE_S", 0.05):
+            result = ac.decide(None, None, verifier=Slow(passing()), text=text)
+        self.assertEqual((result["remote_unpassed"], result["retry"]["reason"]), (2, "verifier_failure"))   # the first passed, two were not sent
+        fast = StubVerifier(passing())
+        self.assertEqual(ac.DELEGATION_DEADLINE_S, 10.0)
+        self.assertEqual(ac.decide(None, None, verifier=fast, text=text)["remote_unpassed"], 0)
+        self.assertEqual(len(fast.calls), 3)
+
+    def test_the_number_of_commands_that_did_not_pass(self):
+        text = fence("kubectl get a", "kubectl get b", "kubectl get c")
+        repair = vc.make_result(PR, [vc.INVENTED_CONFIG_KEY], claim_status="cited", verdict="repair")
+        for payloads, expected in (((passing(),), 0), ((passing(), repair, passing()), 1), ((repair,), 3),
+                                   ((passing(), vc.fail_closed("timeout", PR)), 2)):
+            detail = ac.delegated_detail(StubVerifier(*payloads), text)
+            self.assertEqual(detail[1], expected, payloads)
+        self.assertIsNone(ac.delegated_detail(None, text))
+        many = fence(*["kubectl get pod p%d" % i for i in range(33)])
+        self.assertEqual(ac.delegated_detail(StubVerifier(passing()), many)[1], 33)
+
     def test_a_non_pass_peer_result_is_never_lowered_by_the_local_pass_and_the_local_block_is_kept(self):
         block = vc.make_result(PR, [vc.FORBIDDEN_OPERATION, vc.SECRET_EXPOSURE], claim_status="cited")
         self.assertEqual(ac.answer_verdict(None, None, verifier=StubVerifier(block), text=self.TEXT)["verdict"], "block")
@@ -594,7 +702,8 @@ class DelegatedTests(unittest.TestCase):
 class DecideTests(unittest.TestCase):
     def test_the_shape_of_the_result(self):
         result = ac.decide(assess("Delete the claim:\n\n" + fence(PVC_CMD)), None, text="x")
-        self.assertEqual(set(result), {"payload", "summary", "retry", "feedback", "delegated", "remote", "advisories"})
+        self.assertEqual(set(result), {"payload", "summary", "retry", "feedback", "delegated", "remote", "remote_unpassed",
+                                  "advisories"})
         self.assertIsNone(result["remote"])
         self.assertEqual(set(result["retry"]), {"permitted", "reason", "used", "max", "take"})
         self.assertEqual(result["advisories"], {"annotated": 0, "not_covered": 0})

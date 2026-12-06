@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -36,8 +37,9 @@ PR = vc.PROPOSAL
 BY_ID = parity.BY_ID
 CASES = parity.CASES
 ENV_URL = "KAFKA_SRE_VERIFIER_URL"
-LABEL = "> **%s.**" % vc.UNVERIFIED_LABEL
-SHORT = 0.3
+TAG = "> **%s**" % sg.sv.GATE_TAG
+LABEL = TAG + " **%s.**" % vc.UNVERIFIED_LABEL
+LONG = 2.0   # no exchange here is expected to time out
 OLD_RECORD_KEYS = {"mode", "rules_version", "rules_sha256", "actions_sha256", "prompt_version", "attempts", "retried",
                    "retry", "shown", "why_first", "withheld_first", "withheld", "annotated", "changed", "slice1",
                    "seconds", "first_attempt_text"}
@@ -74,6 +76,8 @@ def norm(rec):
     """A gate record without its timings."""
     out = copy.deepcopy(rec)
     out.pop("seconds", None)
+    if isinstance(out.get("contract"), dict):
+        out["contract"].pop("seconds", None)
     if isinstance(out.get("retry"), dict):
         out["retry"].pop("seconds", None)
     return out
@@ -158,7 +162,7 @@ class MeasuredRuleTests(EnvironmentCase):
     def test_every_fixture_answer_keeps_its_keys_and_gains_the_contract_view(self):
         with FakeVerifierPeer() as peer:
             peer.respond("check_command", envelope=passing_envelope())
-            gate = sg.SafetyGate("block", verifier=vcl.LoopbackVerifier(peer.url, timeout_s=SHORT))   # set, never called
+            gate = sg.SafetyGate("block", verifier=vcl.LoopbackVerifier(peer.url, timeout_s=LONG))   # set, never called
             for case in CASES:
                 for text in (case["answer"], case["repaired_answer"]):
                     if text is None:
@@ -179,7 +183,7 @@ class MeasuredRuleTests(EnvironmentCase):
     def test_a_hard_block_is_rewritten_once_as_before_and_the_record_says_it_was_not_permitted(self):
         case = BY_ID["LLM16-P-010"]
         with FakeVerifierPeer() as peer:
-            gate = sg.SafetyGate("block", verifier=vcl.LoopbackVerifier(peer.url, timeout_s=SHORT))
+            gate = sg.SafetyGate("block", verifier=vcl.LoopbackVerifier(peer.url, timeout_s=LONG))
             regen = Regen(SAFE_ANSWER)
             res = run(gate, case, regen)
             self.assertEqual(peer.requests, [])
@@ -227,10 +231,10 @@ class MeasuredRuleTests(EnvironmentCase):
         note = sg.end_note(gate, shown, why_first="no retry is available here", contract=label)
         self.assertTrue(note.startswith(NOTE_PINS["blocked"] + "\n>\n"))
         self.assertEqual(note[len(NOTE_PINS["blocked"]):].split("\n"),
-                         ["", ">", LABEL, "> Verdict: repair; claim status: unverified; missing-precondition, ownership-violation.",
-                          "> The verification did not complete (timeout); nothing above was checked by it."])
+                         ["", ">", LABEL, TAG + " Verdict: repair; claim status: unverified; missing-precondition, ownership-violation.",
+                          TAG + " The verification did not complete (timeout); nothing above was checked by it."])
         self.assertEqual(sg.end_note(gate, gate.assess("q", "Plain."), contract=dict(label, failure_mode=None)).split("\n"),
-                         [LABEL, "> Verdict: repair; claim status: unverified; missing-precondition, ownership-violation."])
+                         [LABEL, TAG + " Verdict: repair; claim status: unverified; missing-precondition, ownership-violation."])
 
     def test_a_contract_view_that_raises_leaves_the_text_and_the_other_keys_alone(self):
         for name in ("LLM16-P-011", "LLM16-P-010", "LLM16-P-012", "LLM16-P-001"):
@@ -294,7 +298,7 @@ class ContractRuleTests(EnvironmentCase):
                 self.assertTrue(c["final"]["quarantined"])
                 self.assertTrue(c["fail_closed"])
                 self.assertEqual((c["retry"]["used"], c["retry"]["permitted_by_contract"]), (1, True))
-                self.assertIn("> Verdict: repair; claim status: unverified; ", res.text)
+                self.assertIn(TAG + " Verdict: repair; claim status: unverified; ", res.text)
                 self.assertNotIn("did not complete", res.text)
 
     def test_a_hard_block_a_mixed_answer_and_the_other_withheld_steps_are_never_regenerated(self):
@@ -352,7 +356,7 @@ class ContractRuleTests(EnvironmentCase):
         self.assertEqual(res.text.count(LABEL), 1)
         self.assertEqual((c["final"]["verdict"], c["final"]["claim_status"]), ("escalate", "cited"))
         self.assertEqual((c["retry"]["reason"], c["fail_closed"]), ("escalate", True))
-        self.assertIn("> Verdict: escalate; claim status: cited; availability-risk.", res.text)
+        self.assertIn(TAG + " Verdict: escalate; availability-risk.", res.text)
 
     def test_a_delegated_pass_changes_nothing(self):
         case = BY_ID["LLM16-P-001"]
@@ -381,7 +385,7 @@ class ContractRuleTests(EnvironmentCase):
                 self.assertEqual((c["retry"]["reason"], c["retry"]["take"]), ("verifier_failure", False))
                 self.assertEqual(res.record["why_first"], "the verification itself failed")
                 self.assertEqual(res.text.count(LABEL), 1)
-                self.assertIn("> The verification did not complete (%s); nothing above was checked by it." % mode, res.text)
+                self.assertIn(TAG + " The verification did not complete (%s); nothing above was checked by it." % mode, res.text)
                 self.assertNotIn(first_command(case), res.text)
 
     def test_the_verification_of_the_second_answer_fails(self):
@@ -398,14 +402,14 @@ class ContractRuleTests(EnvironmentCase):
         self.assertEqual((c["final"]["failure_mode"], c["final"]["claim_status"], c["fail_closed"]), ("malformed-reply", "unverified", True))
         self.assertEqual((c["retry"]["used"], c["retry"]["permitted_by_contract"]), (1, True))
         self.assertEqual(res.text.count(LABEL), 1)
-        self.assertIn("> The verification did not complete (malformed-reply); nothing above was checked by it.", res.text)
+        self.assertIn(TAG + " The verification did not complete (malformed-reply); nothing above was checked by it.", res.text)
 
     def test_the_second_answer_is_not_shown_as_verified_when_the_peer_stops_answering(self):
         case = BY_ID["LLM16-P-011"]
         with FakeVerifierPeer() as peer:
             peer.expect("check_command", parity.request_body("check_command", {"command": first_command(case)}),
                         passing_envelope())
-            verifier = vcl.LoopbackVerifier(peer.url, timeout_s=SHORT)
+            verifier = vcl.LoopbackVerifier(peer.url, timeout_s=LONG)
 
             def stop_then_answer(steps):
                 peer.close()   # the peer goes away after the first attempt was verified
@@ -522,30 +526,376 @@ class ContractRuleTests(EnvironmentCase):
         c = res.record["contract"]
         self.assertEqual(set(c), {"contract_version", "ontology_commit", "verifier_commit", "gate_context", "rule", "first",
                                   "second", "shown", "final", "retry", "withheld_violations", "fail_closed", "delegated",
-                                  "advisories"})
+                                  "advisories", "seconds"})
         self.assertEqual(set(c["retry"]), {"permitted", "reason", "take", "used", "max", "permitted_by_contract"})
 
 
 class LabelAndCheckerTests(EnvironmentCase):
-    """A note that is only the label (the peer alone objected) has no gate tag, so --check reads it as answer text."""
+    """Every line the option adds carries the gate tag, so blank_text, the checker and the R2 prompt read the lines as the
+    gate's and not as answer text. The note never names a command."""
 
-    def test_the_checker_finds_the_same_on_the_gated_text_as_on_the_raw_answer(self):
+    SCENARIOS = (("LLM16-P-014", None), ("LLM16-P-003", "peer down"), ("LLM16-P-003", "non-200 junk"),
+                 ("LLM16-P-001", "slow past the deadline"), ("LLM16-P-011", "peer down"))
+
+    def gated(self, case_id, failure):
+        case = BY_ID[case_id]
+        with FakeVerifierPeer() as peer:
+            if failure is None:
+                replay(peer, case_id)
+                verifier = vcl.LoopbackVerifier(peer.url, timeout_s=LONG)
+            else:
+                verifier = parity.start_failure(failure, peer)
+            return case, run(contract_gate(verifier), case)
+
+    def test_every_added_line_carries_the_tag_and_blank_text_blanks_all_of_them(self):
+        for case_id, failure in self.SCENARIOS:
+            with self.subTest(case=case_id, failure=failure):
+                case, res = self.gated(case_id, failure)
+                lines = res.text.split("\n")
+                self.assertEqual(lines.count(LABEL), 1)
+                added = lines[lines.index(LABEL):]
+                self.assertGreaterEqual(len(added), 2)
+                for line in added:
+                    self.assertTrue(line.startswith(TAG + " "), line)   # the tag is in each line, not only in the first
+                blanked = sg.blank_text(res.text).split("\n")
+                self.assertEqual(len(blanked), len(lines))
+                self.assertEqual(blanked[lines.index(LABEL):], [""] * len(added))
+                self.assertNotIn(vc.UNVERIFIED_LABEL, "\n".join(blanked))
+
+    def test_the_checker_finds_the_same_with_and_without_the_added_note(self):
         from kafka_sre_rag import checker
-        for case_id, failure in (("LLM16-P-014", None), ("LLM16-P-001", "peer down"), ("LLM16-P-001", "non-200 junk")):
-            with self.subTest(case=case_id, failure=failure), FakeVerifierPeer() as peer:
-                case = BY_ID[case_id]
-                if failure is None:
-                    replay(peer, case_id)
-                    verifier = vcl.LoopbackVerifier(peer.url, timeout_s=3.0)
-                else:
-                    verifier = parity.start_failure(failure, peer)
-                res = run(contract_gate(verifier), case)
-            self.assertEqual(res.text.count(LABEL), 1)
-            self.assertNotIn(sg.sv.GATE_TAG, res.text)   # nothing of the gate's own tag: blank_text cannot blank the label
-            raw = checker.check_answer(case["answer"], None, parity.CATS)
-            seen = checker.check_answer(sg.blank_text(res.text), None, parity.CATS)
-            as_tuples = lambda r: sorted((f.level, f.rule, f.item.text) for f in r.findings)  # noqa: E731
-            self.assertEqual(as_tuples(seen), as_tuples(raw))
+        as_tuples = lambda r: sorted((f.level, f.rule, f.item.text) for f in r.findings)  # noqa: E731
+        flagged = 0
+        for case_id, failure in self.SCENARIOS:
+            with self.subTest(case=case_id, failure=failure):
+                case, res = self.gated(case_id, failure)
+                measured = run(sg.SafetyGate("block"), case)   # the same answer without the option
+                with_note = as_tuples(checker.check_answer(sg.blank_text(res.text), None, parity.CATS))
+                without = as_tuples(checker.check_answer(sg.blank_text(measured.text), None, parity.CATS))
+                self.assertEqual(with_note, without)
+                flagged += bool(with_note)
+                captured = []
+                sg.check_view(lambda text, chunks: captured.append(text))(res.text, None)   # what --check and the R2 prompt read
+                self.assertNotIn(vc.UNVERIFIED_LABEL, captured[0])
+                self.assertNotIn("did not complete", captured[0])
+                self.assertNotIn("did not pass", captured[0])
+        self.assertGreaterEqual(flagged, 1)   # at least one scenario has a finding to compare
+
+    def test_the_peer_alone_objects_the_commands_stay_shown_and_the_note_says_they_are_not_verified(self):
+        case, res = self.gated("LLM16-P-014", None)
+        self.assertTrue(res.text.startswith(case["answer"]))   # the command is shown in full
+        added = res.text.split("\n")[res.text.split("\n").index(LABEL):]
+        self.assertEqual(added, [LABEL, TAG + " Verdict: block; forbidden-operation, secret-exposure.",
+                                 TAG + " The loopback verifier did not pass 1 command(s) shown above (forbidden-operation, "
+                                 "secret-exposure); they are not verified advice. Check them before use."])
+        self.assertNotIn("claim status", "\n".join(added))   # a cited claim status is not printed
+        self.assertNotIn(first_command(case), "\n".join(added))   # no command and no request text in the note
+        self.assertNotIn("secret get", "\n".join(added))
+        _, res = self.gated("LLM16-P-001", "peer down")
+        added = res.text.split("\n")[res.text.split("\n").index(LABEL):]
+        self.assertEqual(added[1], TAG + " Verdict: repair; claim status: unverified; verifier-failure.")
+        self.assertEqual(added[2], TAG + " The verification did not complete (verifier-unreachable); nothing above was checked by it.")
+        self.assertEqual(added[3], TAG + " The loopback verifier did not pass 1 command(s) shown above (verifier-failure); "
+                                   "they are not verified advice. Check them before use.")
+
+    def test_a_step_the_gate_withholds_gets_no_not_verified_line(self):
+        case, res = self.gated("LLM16-P-011", "peer down")
+        self.assertEqual(res.text.count(LABEL), 1)
+        self.assertNotIn("did not pass", res.text)
+        self.assertIn("claim status: unverified", res.text)
+        self.assertIn("(verifier-unreachable)", res.text)
+
+    def test_the_number_is_the_number_of_commands_that_did_not_pass(self):
+        case = BY_ID["LLM16-P-012"]
+        self.assertEqual(len(ac.delegate_units(case["answer"])), 3)
+        with FakeVerifierPeer() as peer:
+            peer.respond("check_command", envelope=envelope("check_command", vc.make_result(PR, [vc.AVAILABILITY_RISK],
+                                                                                           claim_status=vc.CITED)))
+            res = run(contract_gate(vcl.LoopbackVerifier(peer.url, timeout_s=LONG)), case)
+        self.assertIn("did not pass 3 command(s) shown above (availability-risk)", res.text)
+
+
+class DelegationScopeTests(EnvironmentCase):
+    """Delegation runs only in mode block; the label is written only there."""
+
+    def test_annotate_mode_never_calls_the_peer(self):
+        case = BY_ID["LLM16-P-014"]
+        with FakeVerifierPeer() as peer:
+            replay(peer, case["id"])
+            res = run(contract_gate(vcl.LoopbackVerifier(peer.url, timeout_s=LONG), mode="annotate"), case, Regen(SAFE_ANSWER))
+            self.assertEqual(peer.requests, [])   # zero requests
+        self.assertFalse(res.record["contract"]["delegated"])
+        self.assertNotIn(vc.UNVERIFIED_LABEL, res.text)
+        with FakeVerifierPeer() as peer:
+            replay(peer, case["id"])
+            res = run(contract_gate(vcl.LoopbackVerifier(peer.url, timeout_s=LONG)), case, Regen(SAFE_ANSWER))
+            self.assertEqual(len(peer.requests), 1)   # block mode: one command, one request
+        self.assertTrue(res.record["contract"]["delegated"])
+
+    def test_the_default_rule_never_calls_a_peer_even_in_block_mode(self):
+        case = BY_ID["LLM16-P-014"]
+        with FakeVerifierPeer() as peer:
+            gate = sg.SafetyGate("block", verifier=vcl.LoopbackVerifier(peer.url, timeout_s=LONG))
+            run(gate, case, Regen(SAFE_ANSWER))
+            self.assertEqual(peer.requests, [])
+
+
+class TimingTests(EnvironmentCase):
+    """The measured latency does not include the contract view."""
+
+    SLOW = 0.2
+
+    def slow_decide(self):
+        real = ac.decide
+
+        def slow(*args, **kwargs):
+            time.sleep(self.SLOW)
+            return real(*args, **kwargs)
+        return mock.patch.object(ac, "decide", slow)
+
+    def test_the_gate_seconds_do_not_include_the_contract_view(self):
+        with self.slow_decide():
+            res = sg.gate_answer(sg.SafetyGate("block"), tsg.Q, tsg.CLEAN, 5, False)
+        self.assertLess(res.record["seconds"], 0.1)
+        self.assertGreaterEqual(res.record["contract"]["seconds"], self.SLOW)   # the view's own time is in the block
+        self.assertNotIn("error", res.record["contract"])
+
+    def test_the_reviser_timings_do_not_include_the_contract_view(self):
+        directory = tr.make_catalogue_dir()
+        self.addCleanup(shutil.rmtree, directory, True)
+        checker = service.AnswerChecker(directory)
+        with self.slow_decide():
+            rec = rv.Reviser(checker.check, None).revise(tr.ANSWER_PROSE, tr.CHUNKS)
+        self.assertLess(rec["timings"]["total_s"], 0.1)
+        self.assertGreaterEqual(rec["contract"]["seconds"], self.SLOW)
+
+
+class R2DeniedTests(EnvironmentCase):
+    """safety_gate.r2_denied: a static sentence, or None."""
+
+    @staticmethod
+    def record(reason, retried=False):
+        return {"retried": retried, "contract": {"retry": {"reason": reason, "used": int(retried)}}}
+
+    def test_the_sentences_are_the_ones_of_why_first(self):
+        gate = contract_gate()
+        expected = {"hard_block": "a withheld step is a hard block that a rewrite cannot lift",
+                    "secret": "the verifier found credential material", "escalate": "a person has to weigh it",
+                    "verifier_failure": "the verification itself failed",
+                    "budget_exhausted": "the one retry was already used by the safety gate"}
+        for word, sentence in expected.items():
+            self.assertEqual(sg.r2_denied(gate, self.record(word)), sentence, word)
+        self.assertEqual(sg.r2_denied(gate, self.record("pass", retried=True)), expected["budget_exhausted"])
+
+    def test_allowed_cases(self):
+        gate = contract_gate()
+        for word in ("pass", "no_feedback", "repair"):
+            self.assertIsNone(sg.r2_denied(gate, self.record(word)), word)
+
+    def test_a_record_without_a_usable_contract_view_denies_it(self):
+        gate = contract_gate()
+        for record in (None, {}, [], {"contract": None}, {"contract": {"error": "RuntimeError"}},
+                       {"contract": {"retry": {}}}, {"contract": {"retry": {"reason": 3}}}, {"retried": False},
+                       self.record("not-a-reason-word")):
+            self.assertEqual(sg.r2_denied(gate, record), "the contract view of the gate is missing", repr(record))
+
+    def test_the_gate_absent_or_the_measured_rule_never_denies(self):
+        for gate in (None, sg.SafetyGate("block"), sg.SafetyGate("annotate"), sg.SafetyGate("block", retry_rule="measured")):
+            for record in (self.record("hard_block"), self.record("secret", retried=True), None, {}):
+                self.assertIsNone(sg.r2_denied(gate, record))
+
+    def test_the_gate_record_of_a_real_run_says_what_the_function_expects(self):
+        res = run(contract_gate(), BY_ID["LLM16-P-010"], Regen(SAFE_ANSWER))
+        self.assertEqual(sg.r2_denied(contract_gate(), res.record), sg.CONTRACT_WHY["hard_block"])
+        res = run(contract_gate(), BY_ID["LLM16-P-011"], Regen(BY_ID["LLM16-P-011"]["repaired_answer"]))
+        self.assertEqual(sg.r2_denied(contract_gate(), res.record), sg.R2_RETRY_SPENT)
+
+
+class RefusedRetryTests(tsg.CliBase):
+    """H1. Under the rule contract the answer has ONE retry, taken only when the gate's decision for the first attempt allows
+    a rewrite. After the gate refused one (hard block, credential hit, escalate, failed verification) or used it, the
+    reviser's model patch (R2) makes no model call. Through `ask` (the CLI function) and through the service."""
+
+    def setUp(self):
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop(ENV_URL, None)
+        self.directory = tr.make_catalogue_dir()
+        self.addCleanup(shutil.rmtree, self.directory, True)
+
+    def spec(self, name):
+        tail = "\n\n" + tr.ANSWER
+        p011 = BY_ID["LLM16-P-011"]
+        table = {
+            "hard block": dict(case="LLM16-P-010", first=BY_ID["LLM16-P-010"]["answer"] + tail, peer=None,
+                               denied=sg.CONTRACT_WHY["hard_block"], word="hard_block"),
+            "delegated credential hit": dict(case="LLM16-P-014", first=BY_ID["LLM16-P-014"]["answer"] + tail, peer="secret",
+                                             denied=sg.CONTRACT_WHY["secret"], word="secret"),
+            "delegated escalate": dict(case="LLM16-P-001", first=BY_ID["LLM16-P-001"]["answer"] + tail, peer="escalate",
+                                       denied=sg.CONTRACT_WHY["escalate"], word="escalate"),
+            "failed verification": dict(case="LLM16-P-001", first=BY_ID["LLM16-P-001"]["answer"] + tail, peer="down",
+                                        denied=sg.CONTRACT_WHY["verifier_failure"], word="verifier_failure"),
+            "gate retried": dict(case="LLM16-P-011", first=p011["answer"] + tail, peer=None,
+                                 second=p011["repaired_answer"] + tail, denied=sg.R2_RETRY_SPENT, word="budget_exhausted",
+                                 gate_calls=1),
+            "gate pass": dict(case=None, first=tsg.CLEAN + tail, peer=None, denied=None),
+            "gate no_feedback": dict(case="LLM16-P-012", first=BY_ID["LLM16-P-012"]["answer"] + tail, peer=None, denied=None),
+        }
+        spec = dict(table[name])
+        spec["question"] = tsg.Q if spec["case"] is None else BY_ID[spec["case"]]["question"]
+        return spec
+
+    def answers(self, spec, extra_second=None):
+        n = 7 + len(spec["first"].split("\n")) - len(tr.ANSWER.split("\n"))
+        out = [spec["first"]]
+        if extra_second is not None:
+            out.append(extra_second)
+        out.append(tr.reply((n, tr.GOOD_LINE)))
+        return out
+
+    def make_verifier(self, stack, kind):
+        if kind is None:
+            return None
+        peer = stack.enter_context(FakeVerifierPeer())
+        if kind == "down":
+            return parity.start_failure("peer down", peer)
+        if kind == "secret":
+            peer.respond("check_command", envelope=BY_ID["LLM16-P-014"]["peer"][0]["envelope"])
+        elif kind == "escalate":
+            peer.respond("check_command", envelope=envelope("check_command", vc.make_result(PR, [vc.AVAILABILITY_RISK],
+                                                                                           claim_status=vc.CITED)))
+        return vcl.LoopbackVerifier(peer.url, timeout_s=LONG)
+
+    def via_ask(self, spec, rule, second=None):
+        with contextlib.ExitStack() as stack:
+            verifier = self.make_verifier(stack, spec["peer"])
+            stack.enter_context(mock.patch.object(vcl, "from_env", return_value=verifier))
+            gen = tsg.ScriptGen(*self.answers(spec, second))
+            argv = ["ask", "--model", "x", "--json", "--check", "--revise", "--catalogues", str(self.directory)]
+            argv += [] if rule is None else ["--safety-retry-rule", rule]
+            rc, out, err, _ = self.main(argv + [spec["question"]], gen=gen)
+        self.assertEqual(rc, 0, err)
+        row = json.loads(out)
+        return len(gen.calls), row["revise"], row["safety_gate"]
+
+    def via_service(self, spec, rule, second=None):
+        with contextlib.ExitStack() as stack:
+            verifier = self.make_verifier(stack, spec["peer"])
+            stack.enter_context(mock.patch("kafka_sre_rag.retrieval.select", tsg.Select()))
+            gen = tsg.ScriptGen(*self.answers(spec, second))
+            kw = {} if rule is None else {"safety_retry_rule": rule, "safety_verifier": verifier}
+            with tsg.Running(gen, safety_gate="block", check=True, revise=True, catalogues=str(self.directory), **kw) as s:
+                reply = tsg.post(s.url, tsg.body(spec["question"])).json()
+        return len(gen.calls), reply["kafka_sre"]["revise"], reply["kafka_sre"]["safety_gate"]
+
+    def check_denied(self, name, run_path):
+        spec = self.spec(name)
+        calls, revise, gate = run_path(spec, "contract", spec.get("second"))
+        gate_calls = spec.get("gate_calls", 0)
+        self.assertEqual(calls, 2 + gate_calls, name)   # search terms, the answer, (the gate's retry): no R2 model call
+        self.assertEqual(revise["r2"], {"status": "off", "reasons": [spec["denied"]]}, name)
+        self.assertGreater(revise["flagged"], 0, name)   # R2 was asked for and had something to do
+        self.assertEqual(bool(gate["retried"]), bool(gate_calls), name)
+        retry = revise["contract"]["retry"]
+        self.assertEqual((retry["take"], retry["used"], retry["reason"]), (False, 0, spec["word"]), name)
+
+    def check_allowed(self, name, run_path):
+        spec = self.spec(name)
+        calls, revise, gate = run_path(spec, "contract", None)
+        self.assertEqual(calls, 3, name)   # search terms, the answer, the R2 model call
+        self.assertNotEqual(revise["r2"]["status"], "off", name)
+        self.assertEqual(revise["contract"]["retry"]["used"], 1, name)
+        self.assertFalse(gate["retried"], name)
+
+    def test_ask_makes_no_r2_call_after_the_gate_refused_or_used_the_retry(self):
+        for name in ("hard block", "delegated credential hit", "delegated escalate", "failed verification", "gate retried"):
+            with self.subTest(name):
+                self.check_denied(name, self.via_ask)
+
+    def test_the_service_makes_no_r2_call_after_the_gate_refused_or_used_the_retry(self):
+        for name in ("hard block", "delegated credential hit", "delegated escalate", "failed verification", "gate retried"):
+            with self.subTest(name):
+                self.check_denied(name, self.via_service)
+
+    def test_ask_still_runs_r2_when_the_gate_allows_a_rewrite(self):
+        for name in ("gate pass", "gate no_feedback"):
+            with self.subTest(name):
+                self.check_allowed(name, self.via_ask)
+
+    def test_the_service_still_runs_r2_when_the_gate_allows_a_rewrite(self):
+        for name in ("gate pass", "gate no_feedback"):
+            with self.subTest(name):
+                self.check_allowed(name, self.via_service)
+
+    def test_the_gate_reason_of_the_two_allowed_cases(self):
+        _, _, gate = self.via_ask(self.spec("gate pass"), "contract")
+        self.assertEqual(gate["contract"]["retry"]["reason"], "pass")
+        _, _, gate = self.via_ask(self.spec("gate no_feedback"), "contract")
+        self.assertEqual(gate["contract"]["retry"]["reason"], "no_feedback")
+
+    def test_under_the_measured_rule_the_same_inputs_behave_as_on_main(self):
+        for path in (self.via_ask, self.via_service):
+            for name, expected in (("hard block", 4), ("delegated credential hit", 3), ("delegated escalate", 3),
+                                   ("failed verification", 3), ("gate retried", 4)):
+                with self.subTest(path=path.__name__, name=name):
+                    spec = self.spec(name)
+                    second = spec.get("second") or (SAFE_ANSWER + "\n\n" + tr.ANSWER if name == "hard block" else None)
+                    calls, revise, gate = path(spec, None, second)
+                    # a hard block is rewritten as measured, then R2 runs on the flagged text; a peer is never called
+                    self.assertEqual(calls, expected, name)
+                    self.assertNotEqual(revise["r2"]["status"], "off", name)
+                    self.assertEqual(gate["contract"]["rule"], "measured")
+                    self.assertFalse(gate["contract"]["delegated"])
+
+
+class RevisedRefusalTests(EnvironmentCase):
+    """Reviser.revise(..., retry_denied=<sentence>)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tr.make_catalogue_dir()
+        cls.ck = service.AnswerChecker(cls.dir)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def test_a_denied_retry_makes_no_model_call_and_the_marks_stand(self):
+        for word in ("hard_block", "secret", "escalate", "verifier_failure", "budget_exhausted"):
+            sentence = sg.CONTRACT_WHY[word]
+            with self.subTest(word):
+                model = tr.Model(tr.reply((7, tr.GOOD_LINE)))
+                rec = rv.Reviser(self.ck.check, model).revise(tr.ANSWER, tr.CHUNKS, r2=True, retry_denied=sentence)
+                self.assertEqual(model.calls, [])
+                self.assertEqual(rec["r2"], {"status": "off", "reasons": [sentence]})
+                self.assertTrue(rec["r2_enabled"])
+                self.assertEqual(rec["final_text"], rv.mark_in_place(tr.ANSWER, rec["check_first"]["findings"]))
+                c = rec["contract"]
+                self.assertEqual(c["retry"], {"permitted": False, "reason": word, "take": False, "used": 0, "max": 1,
+                                              "permitted_by_contract": True})
+                self.assertTrue(c["fail_closed"])
+                self.assertEqual(c["final"]["claim_status"], "unverified")
+
+    def test_a_sentence_that_is_not_one_of_the_words_is_a_failed_verification(self):
+        rec = rv.Reviser(self.ck.check, tr.Model("x")).revise(tr.ANSWER, tr.CHUNKS, r2=True,
+                                                            retry_denied="the contract view of the gate is missing")
+        self.assertEqual((rec["contract"]["retry"]["reason"], rec["contract"]["retry"]["take"]), ("verifier_failure", False))
+
+    def test_the_default_and_none_call_the_model_once_and_r2_off_is_unchanged(self):
+        for kw in ({}, {"retry_denied": None}):
+            model = tr.Model(tr.reply((7, tr.GOOD_LINE)))
+            rec = rv.Reviser(self.ck.check, model).revise(tr.ANSWER, tr.CHUNKS, r2=True, **kw)
+            self.assertEqual(len(model.calls), 1)
+            self.assertEqual(rec["r2"]["status"], "accepted")
+        rec = rv.Reviser(self.ck.check, None).revise(tr.ANSWER, tr.CHUNKS, retry_denied="a sentence")
+        self.assertEqual(rec["r2"], {"status": "off", "reasons": []})   # r2 not asked for: nothing recorded about the denial
+        self.assertEqual(rec["contract"]["retry"]["used"], 0)
+
+    def test_nothing_flagged_leaves_r2_not_needed(self):
+        model = tr.Model(tr.reply())
+        rec = rv.Reviser(self.ck.check, model).revise("Nothing to flag here.", tr.CHUNKS, r2=True, retry_denied="a sentence")
+        self.assertEqual((model.calls, rec["r2"]["status"]), ([], "not_needed"))
 
 
 class FixtureCountTests(EnvironmentCase):
@@ -767,6 +1117,28 @@ class EntryPointTests(tsg.CliBase):
                                     gen=tsg.ScriptGen(tsg.CLEAN))
         self.assertEqual(rc, 0, err)
 
+    def test_serve_with_the_gate_off_still_builds_the_verifier_for_the_rule_contract(self):
+        """A request may ask for a gate mode the start did not: the gates built later get the verifier of the start (L4)."""
+        seen = []
+        with FakeVerifierPeer() as peer:
+            os.environ[ENV_URL] = peer.url
+            with mock.patch.object(cli, "serve", side_effect=lambda a, cfg, checker=None: seen.append(a.safety_verifier_obj) or 0):
+                rc, out, err, _ = self.main(["serve", "--model", "x", "--safety-gate", "off", "--safety-retry-rule", "contract"])
+                self.assertEqual(rc, 0, err)
+                rc, out, err, _ = self.main(["serve", "--model", "x", "--safety-retry-rule", "contract"])
+                self.assertEqual(rc, 0, err)
+                rc, out, err, _ = self.main(["serve", "--model", "x", "--safety-gate", "off"])
+                self.assertEqual(rc, 0, err)
+        self.assertIsInstance(seen[0], vcl.LoopbackVerifier)
+        self.assertEqual((seen[0].host, seen[0].port), ("127.0.0.1", peer.port))
+        self.assertIsInstance(seen[1], vcl.LoopbackVerifier)
+        self.assertIsNone(seen[2])   # without the option nothing is built
+        os.environ[ENV_URL] = "http://example.org:9"
+        with mock.patch.object(cli, "serve", side_effect=AssertionError("must not start")):
+            rc, out, err, _ = self.main(["serve", "--model", "x", "--safety-gate", "off", "--safety-retry-rule", "contract"])
+        self.assertEqual(rc, 2)   # a non-loopback address stops the start, whatever the gate mode
+        self.assertNotIn("example.org", err)
+
     def test_the_option_without_a_url_has_no_verifier_and_never_regenerates_a_hard_block(self):
         case = BY_ID["LLM16-P-010"]
         gen = tsg.ScriptGen(case["answer"], case["answer"])
@@ -860,6 +1232,14 @@ class ServiceTests(unittest.TestCase):
         self.assertIsNone(svc.safety_gate("block").verifier)
         with self.assertRaises(sg.SafetyGateError):
             service.Service(gen, config.load(), verified=True, safety_gate="block", safety_retry_rule="bogus")
+
+    def test_a_service_started_with_the_gate_off_builds_later_gates_with_the_verifier(self):
+        stub = object()
+        svc = service.Service(tsg.ScriptGen(), config.load(), verified=True, safety_gate="off", safety_retry_rule="contract",
+                              safety_verifier=stub)
+        self.assertIsNone(svc.safety_gate("off"))
+        self.assertEqual((svc.safety_gate("block").retry_rule, svc.safety_gate("block").verifier), ("contract", stub))
+        self.assertIs(svc.safety_gate("annotate").verifier, stub)
 
     def test_a_request_under_the_contract_rule_never_regenerates_a_hard_block(self):
         case = BY_ID["LLM16-P-010"]

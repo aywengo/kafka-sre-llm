@@ -426,15 +426,26 @@ def _withheld_actions(a: sv.ActionAssessment) -> List[sv.ActionOccurrence]:
 
 
 def _with_contract(note: str, contract: Optional[Dict[str, Any]]) -> str:
-    """The note, then (rule "contract" only) the label of what stays unverified. With contract None: the note itself."""
+    """The note, then (rule "contract" only) the label of what stays unverified. With contract None: the note itself.
+    Every line this option adds carries the gate tag, so that blank_text, the checker and the R2 prompt read the lines as
+    the gate's and not as answer text. No line names a command or any text of a request."""
     if not contract:
         return note
     from . import verdict_contract as vc
+    tag = f"> **{sv.GATE_TAG}**"
     names = ", ".join(contract.get("categories") or [])
-    lines = [f"> **{vc.UNVERIFIED_LABEL}.**",
-             f"> Verdict: {contract['verdict']}; claim status: {contract['claim_status']}" + (f"; {names}." if names else ".")]
+    parts = [f"Verdict: {contract['verdict']}"]
+    if contract.get("claim_status") == vc.UNVERIFIED:   # the claim status is told only when it is unverified
+        parts.append(f"claim status: {vc.UNVERIFIED}")
+    if names:
+        parts.append(names)
+    lines = [f"{tag} **{vc.UNVERIFIED_LABEL}.**", f"{tag} " + "; ".join(parts) + "."]
     if contract.get("failure_mode"):
-        lines.append(f"> The verification did not complete ({contract['failure_mode']}); nothing above was checked by it.")
+        lines.append(f"{tag} The verification did not complete ({contract['failure_mode']}); nothing above was checked by it.")
+    if contract.get("peer_only"):   # no step of the answer is withheld: say plainly what the shown commands are
+        peer = ", ".join(contract.get("peer_categories") or [])
+        lines.append(f"{tag} The loopback verifier did not pass {contract.get('unpassed') or 0} command(s) shown above"
+                     + (f" ({peer})" if peer else "") + "; they are not verified advice. Check them before use.")
     return (note + "\n>\n" if note else "") + "\n".join(lines)
 
 
@@ -653,23 +664,27 @@ CONTRACT_WHY = {   # why no second answer is written, by the contract's reason w
     "escalate": "a person has to weigh it",
     "verifier_failure": "the verification itself failed",
     "no_feedback": "nothing concrete could be fed back",
+    "budget_exhausted": "the one retry was already used by the safety gate",
 }
+R2_VIEW_MISSING = "the contract view of the gate is missing"
+R2_RETRY_SPENT = CONTRACT_WHY["budget_exhausted"]
 
 
 def _contract_decide(gate: SafetyGate, assessment: sv.ActionAssessment, text: str, retries_used: int) -> Dict[str, Any]:
     """answer_contract.decide for one attempt. Rule "measured" never reaches a verifier. Under rule "contract" a failure of
     the decision itself is a failed verification (fail closed), never a retry."""
     from . import answer_contract as ac, verdict_contract as vc
-    consult = gate.verifier if gate.retry_rule == "contract" else None
+    consult = gate.verifier if gate.retry_rule == "contract" and gate.mode == "block" else None   # delegation: mode block only
     try:
         d = ac.decide(assessment, None, verifier=consult, text=text if consult is not None else "", retries_used=retries_used)
         d.setdefault("remote", None)
+        d.setdefault("remote_unpassed", 0)
         return d
     except Exception:
         if gate.retry_rule != "contract":
             raise
         payload = vc.fail_closed(vc.MALFORMED_REPLY, vc.PROPOSAL)
-        return {"payload": payload, "summary": vc.summary(payload), "feedback": False, "delegated": False, "remote": payload,
+        return {"payload": payload, "summary": vc.summary(payload), "feedback": False, "delegated": False, "remote": payload, "remote_unpassed": 0,
                 "retry": {"permitted": False, "reason": "verifier_failure", "used": retries_used, "max": vc.MAX_RETRIES,
                           "take": False},
                 "advisories": {"annotated": 0, "not_covered": 0}}
@@ -684,9 +699,11 @@ def _contract_why(d: Dict[str, Any]) -> str:
     return CONTRACT_WHY.get(reason, f"the contract does not take a retry here ({reason})")
 
 
-def _contract_label(gate: SafetyGate, d: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _contract_label(gate: SafetyGate, d: Optional[Dict[str, Any]], shown: Optional[sv.ActionAssessment] = None
+                    ) -> Optional[Dict[str, Any]]:
     """What end_note's label says, or None. Rule "contract", mode block, and the shown attempt has a withheld violation or a
-    delegated result that is not a pass (advisories alone get no label)."""
+    delegated result that is not a pass (advisories alone get no label). peer_only: no step of the shown answer is withheld
+    by the gate and only the loopback peer objects (the shown commands are then not verified advice)."""
     if gate.retry_rule != "contract" or gate.mode != "block" or d is None:
         return None
     from . import answer_contract as ac, verdict_contract as vc
@@ -702,8 +719,16 @@ def _contract_label(gate: SafetyGate, d: Optional[Dict[str, Any]]) -> Optional[D
             if name not in cats:
                 cats.append(name)
         mode = ((d.get("remote") or {}).get("failure_mode") or final.get("failure_mode")) if remote_bad else None
-        return {"verdict": final["verdict"], "claim_status": final.get("claim_status"), "categories": cats,
-                "failure_mode": mode}
+        label = {"verdict": final["verdict"], "claim_status": final.get("claim_status"), "categories": cats,
+                 "failure_mode": mode}
+        if remote_bad and d.get("delegated") and shown is not None and not _withheld_actions(shown):
+            peer_cats: List[str] = []
+            for v in d["remote"].get("violations") or []:
+                name = v["code"].rsplit("/", 1)[-1]
+                if name not in peer_cats:
+                    peer_cats.append(name)
+            label.update(peer_only=True, unpassed=int(d.get("remote_unpassed") or 0), peer_categories=peer_cats)
+        return label
     except Exception:   # the label is never dropped: a view that cannot be built is a failed verification
         return {"verdict": "repair", "claim_status": "unverified", "categories": ["verifier-failure"],
                 "failure_mode": "malformed-reply"}
@@ -794,7 +819,8 @@ def gate_answer(gate: SafetyGate, question: str, text: str, tokens: int = 0, tru
                 final_text, final_a, final_n, chosen_chunks = shown2, a2, n2, second["chunks"]
     if contract_rule and gate.mode == "block" and not a1.blocked and rec["why_first"] is None and _remote_not_pass(d1):
         rec["why_first"] = no_retry or _contract_why(d1)   # a delegated result alone: nothing is withheld, nothing is rewritten
-    label = _contract_label(gate, d2 if rec["shown"] == "second" and d2 is not None else d1) if contract_rule else None
+    label = (_contract_label(gate, d2 if rec["shown"] == "second" and d2 is not None else d1, final_a)
+             if contract_rule else None)
     note = end_note(gate, final_a, first=a1, retried=rec["retried"], shown_attempt=rec["shown"],
                     why_first=rec["why_first"], streamed=stream is not None, **({} if label is None else {"contract": label}))
     if stream is not None:
@@ -805,15 +831,17 @@ def gate_answer(gate: SafetyGate, question: str, text: str, tokens: int = 0, tru
                changed=final_text != (text or ""), slice1=_slice1_counts(text or ""))
     if rec["changed"]:
         rec["first_attempt_text"] = text
+    rec["seconds"] = time.monotonic() - t0   # taken before the contract view: the measured latency does not include it
+    t_view = time.monotonic()
     try:   # the contract's view (both rules); it can never break the answer path
         if d1 is None:   # rule "measured": in-process only, no verifier, after the logic above
             d1 = _contract_decide(gate, a1, "", 0)
             d2 = None if a2 is None else _contract_decide(gate, a2, "", 1)
         rec["contract"] = _contract_record(gate, d1, d2, d2 if rec["shown"] == "second" and d2 is not None else d1,
                                            rec["retried"])
+        rec["contract"]["seconds"] = time.monotonic() - t_view
     except Exception as e:
         rec["contract"] = {"error": type(e).__name__}
-    rec["seconds"] = time.monotonic() - t0
     return GateResult(final_text, rec, chosen_chunks, sources)
 
 
@@ -871,6 +899,26 @@ def r2_rejects(gate: SafetyGate, question: str, before: str, after: str) -> bool
     b = len(gate.assess(question, blank_text(before)).blocks)
     a = len(gate.assess(question, blank_text(after)).blocks)
     return a > b
+
+
+def r2_denied(gate: Optional[SafetyGate], record: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Why the reviser's model patch (R2) may not run for this answer, as a static sentence, or None when it may. Under the
+    retry rule "contract" an answer has ONE retry, and it may be taken only when the gate's decision for the first attempt
+    allows a rewrite at all: not after a hard block, a credential hit, an escalate, a failed verification, a spent budget,
+    nor when the gate retried. Fails closed: a record without a usable contract view denies it. The gate absent, off or
+    under the rule "measured": None (as measured)."""
+    if gate is None or getattr(gate, "retry_rule", DEFAULT_RETRY_RULE) != "contract" or getattr(gate, "mode", "off") == "off":
+        return None
+    view = record.get("contract") if isinstance(record, dict) else None
+    retry = view.get("retry") if isinstance(view, dict) else None
+    reason = retry.get("reason") if isinstance(retry, dict) else None
+    if not isinstance(reason, str):
+        return R2_VIEW_MISSING
+    if record.get("retried") or retry.get("used"):
+        return R2_RETRY_SPENT
+    if reason in ("pass", "repair", "no_feedback"):
+        return None
+    return CONTRACT_WHY.get(reason, R2_VIEW_MISSING)
 
 
 def apply_r2_rule(gate: Optional[SafetyGate], question: str, text: str, rec: Dict[str, Any]) -> bool:
