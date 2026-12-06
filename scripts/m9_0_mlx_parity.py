@@ -16,8 +16,9 @@ Order of work (nothing is loaded before the checks pass):
      git blob ids; then the content tree hash (`runs/m9/M9_1_PREP.md` 5.7: the sha256 of the sorted "<relative path> <sha256>"
      lines of every regular file; symbolic links refused), which is printed. Any mismatch: exit 6. --check-only stops here
      with exit 0 and loads nothing.
-     --allow-blob-mismatch NAME accepts a blob-id mismatch of that one small file (recorded in the output); without it
-     the check is strict. The shards and tokenizer.json can never be waived.
+     --allow-blob-mismatch NAME (once per exact name) accepts a blob-id mismatch of that one small file (recorded in the
+     output); for LICENSE, NOTICE and README.md it also accepts the file's absence (recorded with reason "missing").
+     Any other missing file is refused, waiver or not. The shards and tokenizer.json can never be waived.
   3. The load check (the conductor's ruling D11): mlx-lm loads the folder in process, as the text model, and one short
      greedy generation runs from the first prompt's first 64 ids. It is written to <out>/load_check.jsonl. On any failure
      the job stops with exit 3 and reports; there is no fallback to another folder.
@@ -121,6 +122,11 @@ BLOB_IDS = {
 }
 
 
+# files that no loader reads: a waiver also covers their absence (README.md is not pinned by Appendix C: it differs
+# between the two revisions, so there is no blob id to compare, and an absent one is only recorded when waived)
+MISSING_WAIVABLE = ("LICENSE", "NOTICE", "README.md")
+
+
 class Refused(Exception):
     pass
 
@@ -210,7 +216,7 @@ def check_prompts(path):
             raise Refused(f"{i}: n_prompt_tokens {r.get('n_prompt_tokens')} != {len(ids)} ids")
         if r.get("ids_sha256") != ids_sha(ids):
             raise Refused(f"{i}: ids_sha256 does not match its prompt_ids")
-    say(f"PARITY PROMPTS ok rows={len(rows)} sha256={got[:12]} messages_sha256=40/40")
+    say(f"PARITY PROMPTS ok rows={len(rows)} sha256={got[:12]} messages_sha256={len(rows)}/{N_ROWS}")
     return rows
 
 
@@ -237,8 +243,8 @@ def check_model_folder(model_dir, allow_blob=()):
     if not root.is_dir():
         raise Refused(f"model folder not found: {root}")
     files = walk_files(root)
-    for name in allow_blob:
-        if name not in BLOB_IDS:
+    for name in allow_blob:  # the waivers are known before any file is looked at
+        if name not in BLOB_IDS and name not in MISSING_WAIVABLE:
             raise Refused(f"--allow-blob-mismatch {name}: only the small files of Appendix C can be waived")
     hashes, mismatches, waived = {}, [], []
     for name, want in sorted(SHARD_SHA256.items()):
@@ -250,15 +256,23 @@ def check_model_folder(model_dir, allow_blob=()):
         say(f"PARITY MODEL sha256 {'OK' if ok else 'MISMATCH'} {name} ({time.monotonic() - t:.0f}s)")
         if not ok:
             raise Refused(f"{name}: sha256 {hashes[name]} != Appendix C {want}")
-    for name, want in sorted(BLOB_IDS.items()):
+    for name in sorted(set(BLOB_IDS) | (set(allow_blob) & set(MISSING_WAIVABLE))):
+        want = BLOB_IDS.get(name)
         if name not in files:
+            if name in allow_blob and name in MISSING_WAIVABLE:
+                say(f"PARITY MODEL blob WAIVED {name} missing")
+                waived.append({"name": name, "file": name, "want": want, "got": None, "reason": "missing"})
+                continue
             raise Refused(f"Appendix C file missing: {name}")
+        if want is None:  # README.md, present: nothing is pinned
+            say(f"PARITY MODEL blob not pinned {name}")
+            continue
         got = blob_id(root / name)
         if got == want:
             say(f"PARITY MODEL blob OK {name}")
         elif name in allow_blob:
             say(f"PARITY MODEL blob WAIVED {name} got={got} want={want}")
-            waived.append({"file": name, "got": got, "want": want})
+            waived.append({"name": name, "file": name, "got": got, "want": want, "reason": "mismatch"})
         else:
             say(f"PARITY MODEL blob MISMATCH {name}")
             mismatches.append({"file": name, "got": got, "want": want})
@@ -270,7 +284,7 @@ def check_model_folder(model_dir, allow_blob=()):
     tree = tree_hash_from(hashes)
     say(f"PARITY MODEL tree_hash={tree} files={len(files)}")
     return {"tree_hash": tree, "n_files": len(files), "shards_sha256_ok": len(SHARD_SHA256),
-            "blobs_ok": len(BLOB_IDS) - len(waived), "blobs_waived": waived}
+            "blobs_ok": len(BLOB_IDS) - sum(w["name"] in BLOB_IDS for w in waived), "blobs_waived": waived}
 
 
 # ---------------------------------------------------------------- engines
@@ -496,7 +510,8 @@ def parse(argv):
     ap.add_argument("--stub-load-fail", action="store_true", help="--stub: the load check fails")
     ap.add_argument("--stub-step-s", type=float, default=0.0, help="--stub: seconds per prompt")
     ap.add_argument("--allow-blob-mismatch", action="append", metavar="NAME",
-                    help="accept a git blob id mismatch of this small file (recorded); the shards can never be waived")
+                    help="accept a git blob id mismatch of this small file, or the absence of LICENSE, NOTICE or README.md "
+                         "(recorded); the shards can never be waived")
     return ap.parse_args(argv)
 
 
