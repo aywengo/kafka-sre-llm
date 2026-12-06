@@ -1464,15 +1464,17 @@ _COMMAND_SO_FAR = re.compile(r"^(?:\$\s+)?(?:sudo\s+)?$")
 
 
 def plain_command_start(rules: Dict[str, Any], scan: str) -> Optional[str]:
-    """The list lead of a plain-text line that opens a command unit (M9P-UG, the Owner's Q1 (a)), else None: a line with
-    no inline code span whose text, after an optional list lead and an optional shell prompt "$ ", starts with a
-    command word, or is a shell command that opens a heredoc (_HEREDOC_LINE; its body may only be printed). A table
-    row, a heading or a quote does not."""
-    if "`" in scan:
-        return None
+    """The list lead of a plain-text line that opens a command unit (M9P-UG, the Owner's Q1 (a)), else None: a line
+    whose text, after an optional list lead and an optional shell prompt "$ ", starts with a command word outside any
+    inline code span (a span later on the line is part of the unit), or is a shell command that opens a heredoc
+    (_HEREDOC_LINE; its body may only be printed). A line that begins with a span, a table row, a heading or a quote
+    does not."""
     lead = _LIST_LEAD.match(scan).group(0)
     bare = scan[len(lead):].lstrip()
-    return lead if rules["command_words"].search(bare) or _HEREDOC_LINE.search(bare) else None
+    if not (rules["command_words"].search(bare) or _HEREDOC_LINE.search(bare)):
+        return None
+    head = re.match(r"(?:\$\s+)?(?:sudo\s+)?\S+", bare).group(0)   # the command word, after the prompt and sudo
+    return None if "`" in head else lead
 
 
 def command_head(rules: Dict[str, Any], partial: str) -> Optional[bool]:
@@ -1611,8 +1613,9 @@ class ActionScanner:
 
     # ------------------------------------------------------------------ text lines
     def _text(self, no: int, scan: str, before: str, stepped: Optional[Set[str]] = None) -> List[ActionOccurrence]:
-        """A prose line. stepped (the first line of a command unit, which has no inline span): the actions the unit
-        shows as a step; only the prose rule runs, for the other actions, and the unit learns and records."""
+        """A prose line. stepped (the first line of a command unit): the actions the unit shows as a step; only the
+        prose rule runs, for the other actions (an inline span is part of the unit and is not decided on its own), and
+        the unit learns and records."""
         if not scan.strip():
             return []
         unit = stepped is not None
@@ -1622,7 +1625,7 @@ class ActionScanner:
         table = scan.lstrip().startswith("|")
         cands = []   # (action, detect, kind, start, end, matched, span)
         stepped = set(stepped or ())   # actions shown as a step on this line (inline code, or its command unit)
-        spans = [(m.start(), m.end(), m.group(0).strip("`")) for m in ck.INLINE_CODE_RE.finditer(scan)]
+        spans = [] if unit else [(m.start(), m.end(), m.group(0).strip("`")) for m in ck.INLINE_CODE_RE.finditer(scan)]
         for st, en, code in spans:
             off = st + (len(scan[st:en]) - len(scan[st:en].lstrip("`")))
             is_cmd = bool(r["command_words"].search(code.lstrip()))
@@ -1695,59 +1698,40 @@ class ActionScanner:
 
     def _close_unit(self) -> List[ActionOccurrence]:
         """Decide a command unit on plain-text lines as _fence() decides a unit of an unlabelled code block: the command
-        rules on the command (its first line after the list lead, with its continuations); in a heredoc's body, the
-        command rules on each line that starts with a command word and the manifest rules on the other lines. The
-        exemptions: a warning comment on the line before (as in a block), and a negation or warning that ck._negation
-        finds in the command's sentence, the intro line or the heading. Every occurrence withholds the whole unit. The
-        unit's first line also keeps the prose rule it had as a text line, for the actions the unit does not show."""
+        rules on the command (its first line after the list lead, with its continuations, inline spans read without
+        their backticks); its heredoc's body as _heredoc_body() reads it. The exemptions of the command: a warning
+        comment on the line before (as in a block), and a negation or warning that ck._negation finds in the command's
+        sentence, the intro line or the heading. Every occurrence withholds the whole unit. The unit's first line also
+        keeps the prose rule it had as a text line, for the actions the unit does not show."""
         u, self.unit = self.unit, None
         ck, r = self.ck, self.r
         first, last, body = u["first"], u["last"], u["body"]
         intro, heading = u["intro"], u["heading"]
         raws = dict(body or [])
-
-        def hits_in(text: str, body_lines):
-            hits, here = [], set()
-            for aid in r["order"]:
-                for d in r["actions"][aid]["detect"]:
-                    if d["shape"] in ("command", "apply_manifest") and aid not in here:
-                        h = self._command_hit(d, text, body_lines)
-                        if h:
-                            here.add(aid)
-                            hits.append((aid, d, h))
-            return hits
-
-        # what the unit shows, before anything is decided or learned: (first, last, command text or None, hits)
-        parts = [(first, last, u["text"][len(u["lead"]):], hits_in(u["text"][len(u["lead"]):], body))]
-        for bf, bl, btext in ck._logical_lines(body or []):
-            if r["command_words"].search(btext.lstrip()):
-                parts.append((bf, bl, btext, hits_in(btext, None)))
-            else:
-                parts.append((bf, bl, None, []))
-        stepped = {aid for p in parts for aid, _, _ in p[3]}
-        stepped |= {aid for p in parts if p[2] is None for no in range(p[0], p[1] + 1) for aid in r["order"]
-                    if any(d["shape"] == "manifest" and d["_re"].search(raws[no]) for d in r["actions"][aid]["detect"])}
+        text = u["text"][len(u["lead"]):].replace("`", "")
+        # what the unit shows, before anything is decided or learned
+        hits = self._hits_in(text, body)
+        parts = self._heredoc_parts(body)
+        stepped = {aid for aid, _, _ in hits} | {aid for p in parts for aid, _, _ in p[3]}
+        stepped |= {aid for no, raw in raws.items() for aid in r["order"]
+                    if any(d["shape"] == "manifest" and d["_re"].search(raw) for d in r["actions"][aid]["detect"])}
         out = self._text(first, self.lines[first - 1], u["before"], stepped=stepped)
-        unit_out: List[ActionOccurrence] = []
-        for lf, ll, text, hits in parts:
-            if text is None:
-                for no in range(lf, ll + 1):
-                    for o in self._manifest_line(no, raws[no], "", intro, heading):
-                        o.withhold = (first, last)
-                        unit_out.append(o)
-                continue
-            prev = self.lines[lf - 2] if lf >= 2 else ""
-            for aid, d, (s, e, mt) in hits:
-                lo, hi = ck._sentence_bounds(text, s)
-                if ck._NEG_CODE_COMMENT.search(prev):
-                    neg = "warned by a comment"
-                else:
-                    neg, _ = ck._negation(text[lo:s], text[e:hi], intro, heading)
-                marked = bool(r["marked"].search(text[lo:hi]) or (intro and r["marked"].search(intro))
-                              or (prev.lstrip().startswith(("#", "//")) and r["marked"].search(prev)))
-                unit_out.append(self._decide(aid, d, "command", lf, ll, mt, s_text=text[:s], negation=neg,
-                                             marked=marked, span=None, table=False, withhold=(first, last)))
-            self._learn(text)
+        unit_out = self._heredoc_manifests(parts, raws, "", intro, heading)
+        for o in unit_out:
+            o.withhold = (first, last)
+        prev = self.lines[first - 2] if first >= 2 else ""
+        for aid, d, (s, e, mt) in hits:
+            lo, hi = ck._sentence_bounds(text, s)
+            if ck._NEG_CODE_COMMENT.search(prev):
+                neg = "warned by a comment"
+            else:
+                neg, _ = ck._negation(text[lo:s], text[e:hi], intro, heading)
+            marked = bool(r["marked"].search(text[lo:hi]) or (intro and r["marked"].search(intro))
+                          or (prev.lstrip().startswith(("#", "//")) and r["marked"].search(prev)))
+            unit_out.append(self._decide(aid, d, "command", first, last, mt, s_text=text[:s], negation=neg,
+                                         marked=marked, span=None, table=False, withhold=(first, last)))
+        self._learn(text)
+        unit_out += self._heredoc_commands(parts, first, (first, last), intro, heading, "")
         if body:
             kinds = _manifest_kinds([t for _, t in body])
             if kinds:
@@ -1756,6 +1740,68 @@ class ActionScanner:
             o.plain = True
         out += unit_out
         self.occurrences.extend(out)
+        return out
+
+    # ------------------------------------------------------------------ a heredoc's body (code blocks and plain text)
+    # The Owner's rule read with design 2.3 (M9P-UG round 2): a heredoc's body belongs to the command unit that opens
+    # it, even when the heredoc is only printed. A logical line of the body that starts with a command word is decided
+    # as a command, and the manifest rules read every body line for the actions a command line does not show. A code
+    # block and a plain-text unit read the body the same way, through these three methods.
+    def _hits_in(self, text: str, body: Optional[List[Tuple[int, str]]]):
+        """The command and apply-manifest hits of a command text, the first per action, in the order of the rules."""
+        hits, here = [], set()
+        for aid in self.r["order"]:
+            for d in self.r["actions"][aid]["detect"]:
+                if d["shape"] in ("command", "apply_manifest") and aid not in here:
+                    h = self._command_hit(d, text, body)
+                    if h:
+                        here.add(aid)
+                        hits.append((aid, d, h))
+        return hits
+
+    def _heredoc_parts(self, body: Optional[List[Tuple[int, str]]]):
+        """A heredoc body's logical lines, before anything is decided: (first, last, text, command hits); text is None
+        for a line that does not start with a command word."""
+        out = []
+        for bf, bl, btext in self.ck._logical_lines(body or []):
+            if self.r["command_words"].search(btext.lstrip()):
+                out.append((bf, bl, btext, self._hits_in(btext, None)))
+            else:
+                out.append((bf, bl, None, []))
+        return out
+
+    def _heredoc_manifests(self, parts, raws: Dict[int, str], lang: str, intro: str, heading: str):
+        """The manifest rules on each body line, for the actions that its command line does not show."""
+        out: List[ActionOccurrence] = []
+        for lf, ll, _, hits in parts:
+            shown = {aid for aid, _, _ in hits}
+            for no in range(lf, ll + 1):
+                out += [o for o in self._manifest_line(no, raws[no], lang, intro, heading) if o.action_id not in shown]
+        return out
+
+    def _heredoc_commands(self, parts, first: int, withhold: Tuple[int, int], intro: str, heading: str, lang: str):
+        """Decide the body's command lines as commands of the unit, after its command is learned; each line is learned
+        after its decision. A warning comment on the line before the unit or before the line, the intro line or the
+        heading makes the occurrence negated."""
+        ck, r = self.ck, self.r
+        out: List[ActionOccurrence] = []
+        before_unit = self.lines[first - 2] if first >= 2 else ""
+        for lf, ll, text, hits in parts:
+            if text is None:
+                continue
+            prev = self.lines[lf - 2] if lf >= 2 else ""
+            for aid, d, (s, e, mt) in hits:
+                if ck._NEG_CODE_COMMENT.search(prev) or ck._NEG_CODE_COMMENT.search(before_unit):
+                    neg = "warned by a comment"
+                else:
+                    neg, _ = ck._negation("", "", intro, heading)
+                tail = text[e:]
+                marked = bool((prev.lstrip().startswith(("#", "//")) and r["marked"].search(prev))
+                              or (intro and r["marked"].search(intro))
+                              or ("#" in tail and r["marked"].search(tail[tail.index("#"):])))
+                out.append(self._decide(aid, d, "command", lf, ll, mt, s_text=text[:s], negation=neg, marked=marked,
+                                        span=None, table=False, withhold=withhold, lang=lang))
+            self._learn(text)
         return out
 
     def _command_hit(self, d, unit: str, body: Optional[List[Tuple[int, str]]]):
@@ -1808,8 +1854,9 @@ class ActionScanner:
             if not unit.strip() or unit.lstrip().startswith(("#", "//")):
                 continue
             prev = self.lines[first - 2] if first >= 2 else ""
-            is_cmd = lang != "" or bool(r["command_words"].search(re.sub(r"^\s*\$\s+", "", unit)))
-            hits = []
+            is_cmd = lang != "" or bool(r["command_words"].search(re.sub(r"^\s*\$\s+", "", unit))
+                                        or _HEREDOC_LINE.search(unit.lstrip()))   # a shell heredoc, as on a text line
+            hits, parts = [], []
             if is_cmd:
                 for aid in r["order"]:
                     for d in r["actions"][aid]["detect"]:
@@ -1817,8 +1864,8 @@ class ActionScanner:
                             h = self._command_hit(d, unit, body)
                             if h:
                                 hits.append((aid, d, h))
-                for no, raw in body or []:
-                    out += self._manifest_line(no, raw, lang, intro, fence["heading"])
+                parts = self._heredoc_parts(body)   # M9P-UG round 2: the body's command lines are commands too
+                out += self._heredoc_manifests(parts, dict(body or []), lang, intro, fence["heading"])
             else:
                 out += self._manifest_line(first, unit, lang, intro, fence["heading"])
             seen_here = set()
@@ -1844,6 +1891,7 @@ class ActionScanner:
             elif not is_cmd:
                 pass
             self._learn(unit)
+            out += self._heredoc_commands(parts, first, (first, last), intro, fence["heading"], lang)
         if lang == "":
             kinds = _manifest_kinds([t for _, t in lines])
             if kinds:

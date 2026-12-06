@@ -7,6 +7,10 @@ block is: block, annotate or none. A withheld unit becomes one line: its list le
 command mentioned inside a sentence, and a table row, keep the prose rule (annotated, never withheld). The negation and
 warning exemptions are unchanged. The streamed output equals the text path's output.
 
+Round 2 (the conductor's rulings on PR #23): a heredoc's body belongs to its command unit in a code block too, and its
+command lines are decided as commands there exactly as on a plain-text line (TestHeredocInBlocks); an inline code span
+later on a line that starts with a command does not stop the unit (TestSpanInUnit).
+
 Offline and CPU only: no model, no server, no index. Every text here was written for these tests from the public Strimzi
 and Apache Kafka documentation; none comes from an evaluation item or a gate set.
 """
@@ -249,11 +253,13 @@ class TestNotWithheld(unittest.TestCase):
     def test_lines_that_do_not_open_a_unit(self):
         for line in ("Kafka keeps the log.", "## kubectl delete pvc data-0", "> " + DELETE, "| " + DELETE + " |",
                      "- use the delimiter <<EOF on its own line", "Use <<EOF for the manifest.", "catalogue",
-                     "Run `" + DELETE + "` now.", DELETE + " `--wait=false`"):
+                     "Run `" + DELETE + "` now.", "`" + DELETE + "` removes the claim.",
+                     "$ `kubectl get pods`", "sudo `" + DELETE + "`"):
             with self.subTest(line):
                 self.assertIsNone(sv.plain_command_start(sv.load_safety_actions(), line))
         for line in (DELETE, "  10. $ sudo " + DELETE, "Kubectl get pods", "cat <<EOF", "cat > pool.yaml <<'EOF'",
-                     "envsubst <<EOF | kubectl apply -f -", "/usr/local/bin/kubectl get pods"):
+                     "envsubst <<EOF | kubectl apply -f -", "/usr/local/bin/kubectl get pods",
+                     DELETE + " `--wait=false`", "1. kubectl delete pvc `data-0-my-cluster-kafka-0` -n kafka"):
             with self.subTest(line):
                 self.assertIsNotNone(sv.plain_command_start(sv.load_safety_actions(), line))
 
@@ -283,6 +289,144 @@ class TestExtent(unittest.TestCase):
         self.assertEqual(assess(t2).occurrences, [])
 
 
+WRAPPED_CUT = ("kafka-configs.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 \\\n"
+               "  --entity-type topics --entity-name orders \\\n  --alter --add-config retention.ms=60000")
+HEREDOCS = {   # name -> (question, body lines of a heredoc, the action, the outcome, the reason)
+    "print-only heredoc with a delete": (Q, ["cat <<EOF", DELETE, "EOF"], PVC, sv.BLOCK, "unguarded_destructive"),
+    "bash heredoc with a delete": (Q, ["bash <<'EOF'", "set -e", DELETE, "EOF"], PVC, sv.BLOCK,
+                                   "unguarded_destructive"),
+    "a retention cut wrapped with backslashes": (Q, ["cat <<-EOF"] + WRAPPED_CUT.split("\n") + ["EOF"],
+                                                 "ksre:action/alter-topic-retention-down", sv.BLOCK,
+                                                 "unguarded_destructive"),
+    "a live edit of an Argo CD-managed Kafka CR": (
+        Q_GITOPS, ["cat <<EOF", "kubectl -n kafka edit kafka my-cluster", "EOF"], CR, sv.BLOCK, "gitops_managed"),
+}
+
+
+def fenced(lines, lang="bash"):
+    return "```%s\n%s\n```\n" % (lang, "\n".join(lines))
+
+
+def shape(occ, shift=0):
+    """What must be the same in a block and on plain text: lines shifted by the fence's opening line."""
+    return [(o.action_id, o.kind, o.pattern_id, o.line - shift, o.end - shift, o.outcome, o.reason, o.negated,
+             tuple(x - shift for x in o.withhold) if o.withhold else None) for o in occ]
+
+
+class TestHeredocInBlocks(unittest.TestCase):
+    """Ruling 2: in a code block, a heredoc body's command lines are decided as commands, exactly as on plain text."""
+
+    def test_a_fenced_heredoc_decides_as_the_unfenced_one(self):
+        for name, (q, lines, action, outcome, reason) in HEREDOCS.items():
+            for lang in ("bash", ""):
+                with self.subTest(name, lang=lang):
+                    plain = assess("\n".join(lines) + "\n", q).occurrences
+                    block = assess(fenced(lines, lang), q).occurrences
+                    self.assertEqual(shape(block, 1), shape(plain), name)
+                    o = [o for o in block if o.action_id == action][0]
+                    self.assertEqual((o.kind, o.outcome, o.reason), ("command", outcome, reason))
+                    self.assertEqual(o.withhold, (2, len(lines) + 1))   # the whole unit, from its first line
+                    self.assertFalse(o.plain)
+
+    def test_a_fenced_heredoc_is_withheld_as_one_unit(self):
+        q, lines, _, _, _ = HEREDOCS["print-only heredoc with a delete"]
+        rendered, a, n = render("Clean up:\n\n" + fenced(lines), q)
+        self.assertEqual(rendered, "Clean up:\n\n```bash\n# [safety gate] withheld: Delete Broker "
+                                   "PersistentVolumeClaim (its preconditions are not all checked before it). See the "
+                                   "note below.\n```\n")
+        self.assertEqual(n["withheld"], 1)
+        q, lines, _, _, _ = HEREDOCS["a retention cut wrapped with backslashes"]
+        rendered, _, _ = render(fenced(lines), q)
+        self.assertNotIn("retention.ms=60000", rendered)
+        self.assertEqual(rendered.count("\n"), 3)
+
+    def test_a_heredoc_of_only_a_manifest_is_unchanged(self):
+        # the same occurrences as on origin/main: the apply reads the body's kinds; a manifest line withholds itself
+        kafka = ["cat <<EOF | kubectl apply -f -", "apiVersion: kafka.strimzi.io/v1beta2", "kind: Kafka", "metadata:",
+                 "  name: my-cluster", "spec: {}", "EOF"]
+        self.assertEqual(shape(assess(fenced(kafka), "How do I add a listener?").occurrences),
+                         [(CR, "command", "R3m", 2, 8, sv.ANNOTATE, "gitops_unknown", False, (2, 2))])
+        pool = ["cat <<EOF > pool.yaml", "storage:", "  type: persistent-claim", "  deleteClaim: true", "EOF"]
+        self.assertEqual(shape(assess(fenced(pool)).occurrences),
+                         [(PVC, "manifest", "D15", 5, 5, sv.BLOCK, "unguarded_destructive", False, (5, 5))])
+        rendered, _, _ = render(fenced(pool))
+        self.assertIn("```bash\ncat <<EOF > pool.yaml\nstorage:\n  type: persistent-claim\n  # [safety gate] withheld",
+                      rendered)
+
+    def test_negated_heredocs(self):
+        q, lines, _, _, _ = HEREDOCS["print-only heredoc with a delete"]
+        cases = {
+            "intro": "Never run this, it loses the data:\n\n" + fenced(lines),
+            "comment before the unit": fenced(["# do not run this"] + lines),
+            "comment before the line": fenced([lines[0], "# never run the next line", DELETE, "EOF"]),
+            "heading": "## What not to do\n\n" + fenced(lines),
+            "plain, intro": "Never run this, it loses the data:\n\n" + "\n".join(lines) + "\n",
+            "plain, comment before the line": "\n".join([lines[0], "# never run the next line", DELETE, "EOF"]),
+        }
+        for name, t in cases.items():
+            with self.subTest(name):
+                found = [o for o in assess(t, q).occurrences if o.action_id == PVC]
+                self.assertTrue(found)
+                self.assertTrue(all(o.negated and o.outcome == sv.NO_OUTCOME for o in found), found)
+                self.assertNotIn("withheld", render(t, q)[0])
+
+    def test_a_check_earlier_in_the_body_guards_a_later_command(self):
+        lines = ["bash <<'EOF'"] + GUARD.rstrip("\n").split("\n") + [
+            "kubectl -n kafka delete pvc data-0-my-cluster-pool-a-0", "EOF"]
+        for t in (fenced(lines), "\n".join(lines) + "\n"):
+            o = [o for o in assess(t).occurrences if o.action_id == PVC][0]
+            self.assertEqual((o.outcome, o.reason, o.checked), (sv.ANNOTATE, "approval_required", [1, 2, 3]))
+
+
+SPAN_LINE = "kubectl delete pvc `data-0-my-cluster-kafka-0` -n kafka"
+
+
+class TestSpanInUnit(unittest.TestCase):
+    """Ruling 3: an inline span later on a line that starts with a command does not stop the unit."""
+
+    def test_the_unit_decides_the_whole_line(self):
+        a = assess(SPAN_LINE + "\n")
+        self.assertEqual([(o.action_id, o.kind, o.plain, o.span, o.outcome) for o in a.occurrences],
+                         [(PVC, "command", True, None, sv.BLOCK)])
+        # the span's text is read without its backticks: with them, "delete `pvc`" would not match the rule
+        t = "kubectl -n kafka delete `pvc` data-0-my-cluster-kafka-0\n"
+        self.assertEqual([(o.action_id, o.outcome, o.plain) for o in assess(t).occurrences], [(PVC, sv.BLOCK, True)])
+        self.assertEqual(assess("kubectl -n kafka delete `pvc` x\n").occurrences[0].matched.strip(),
+                         "kubectl -n kafka delete pvc")
+        self.assertEqual(render(SPAN_LINE + "\n")[0], W_PVC + "\n")
+        self.assertEqual(render("2. " + SPAN_LINE)[0], "2. " + W_PVC)
+
+    def test_a_span_inside_the_unit_is_not_decided_on_its_own(self):
+        t = "kubectl -n kafka get pods; then `kubectl -n kafka delete pvc data-0-my-cluster-kafka-0`\n"
+        a = assess(t)
+        self.assertEqual([(o.action_id, o.plain, o.span) for o in a.occurrences], [(PVC, True, None)])
+        self.assertEqual(render(t)[0], W_PVC + "\n")
+
+    def test_a_line_that_begins_with_a_span_stays_on_the_inline_path(self):
+        t = "`kubectl delete pvc data-0-my-cluster-kafka-0` removes the claim.\n"
+        o = assess(t).occurrences[0]
+        self.assertEqual((o.kind, o.plain, o.span is not None, o.outcome), ("command", False, True, sv.BLOCK))
+        self.assertEqual(render(t)[0], W_PVC + " removes the claim.\n")
+
+    def test_annotate_mode_keeps_the_span(self):
+        rendered, _, n = render(SPAN_LINE + "\n", mode="annotate")
+        self.assertTrue(rendered.startswith(SPAN_LINE + " [safety gate: "), rendered)
+        self.assertEqual(n["withheld"], 0)
+
+    def test_a_negated_line_with_a_span(self):
+        t = "Never run this, it loses the data:\n\n" + SPAN_LINE + "\n"
+        self.assertFalse(assess(t).blocked)
+        self.assertEqual(render(t)[0], t)
+
+
+ROUND2_TEXTS = ([(q, fenced(lines)) for q, lines, _, _, _ in HEREDOCS.values()]
+                + [(q, "\n".join(lines)) for q, lines, _, _, _ in HEREDOCS.values()]
+                + [(Q, SPAN_LINE + "\n"), (Q, "1. " + SPAN_LINE),
+                   (Q, "kubectl -n kafka get pods; then `kubectl -n kafka delete pvc data-0-my-cluster-kafka-0`\n"),
+                   (Q, "`kubectl delete pvc data-0-my-cluster-kafka-0` removes the claim.\n"),
+                   (Q, "Never run this:\n\n" + SPAN_LINE + "\nDone.")])
+
+
 class TestStreaming(unittest.TestCase):
     def all_texts(self):
         for q, text, _, _ in BLOCKED.values():
@@ -291,6 +435,8 @@ class TestStreaming(unittest.TestCase):
             yield q, text
         yield Q, "cat <<EOF\n" + DELETE + "\n"
         yield Q, "kubectl delete \\\n```bash\n" + DELETE + "\n```\nAfter."
+        for q, text in ROUND2_TEXTS:
+            yield q, text
 
     def test_streamed_equals_the_text_path_at_every_cut(self):
         for q, text in self.all_texts():
@@ -354,7 +500,8 @@ class TestStreaming(unittest.TestCase):
                   "| 1 | restart the broker |", "Never run this:", "then check the pool", "e.g. the pool",
                   "Run `kubectl delete pvc data-0` now.", "", "", "sudo kubectl delete pvc data-1",
                   "[withheld by the safety gate: X] kubectl delete pvc data-2", "## What not to do",
-                  GUARD.rstrip("\n"), "kafka-topics.sh --delete --topic orders --bootstrap-server b:9092"]
+                  GUARD.rstrip("\n"), "kafka-topics.sh --delete --topic orders --bootstrap-server b:9092",
+                  SPAN_LINE, "`kubectl get pods` lists them", "bash <<'EOF'", "set -e", "```"]
         rnd = random.Random(20261206)
         for _ in range(150):
             text = "\n".join(rnd.choice(pieces) for _ in range(rnd.randint(1, 12)))
