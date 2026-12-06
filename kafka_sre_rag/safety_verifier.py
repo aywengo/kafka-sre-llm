@@ -1357,12 +1357,14 @@ def _compile_rules(data: Dict[str, Any], doc: Dict[str, Any], actions_sha: str) 
                         "preconditions": pre, "pre_rules": a["preconditions"], "retry_precondition": rp,
                         "redirect": a.get("redirect"), "retry_terms": terms, "detect": detect}
     ctx = data["context"]
+    guard = ctx["gitops_guard"]
     return {"version": data["version"], "actions_sha256": actions_sha, "checks": checks, "actions": actions,
             "order": [a["id"] for a in doc["actions"]],
             "command_words": _rx(data["command_words"]), "shell_langs": set(data["shell_langs"]),
             "manifest_langs": set(data["manifest_langs"]), "output_langs": set(data["output_langs"]),
             "apply_command": _rx(data["apply_command"]),
             "gitops": [_rx(p) for p in ctx["gitops"]], "conditional": _rx(ctx["conditional"]),
+            "gitops_guard": {k: _rx(guard[k]) for k in ("clause_break", "before", "within")},
             "custom_ca": [_rx(p) for p in ctx["custom_ca"]], "marked": _rx(data["marked"])}
 
 
@@ -1519,7 +1521,7 @@ class ActionScanner:
                          if any(p.search(q) for p in c["answer"]) or any(p.search(q) for p in c["established"])}
         self.q_established = {n for n, c in self.r["checks"].items() if any(p.search(q) for p in c["established"])}
         self.q_violated = {n for n, c in self.r["checks"].items() if any(p.search(q) for p in c["violated"])}
-        self.gitops = any(p.search(q) for p in self.r["gitops"])
+        self.gitops = self._gitops_stated(q)
         self.custom_ca = any(p.search(q) for p in self.r["custom_ca"])
         self.facts, self.now, self.target = facts, now, target
         self._facts_cache: Dict[str, Any] = {}
@@ -1600,7 +1602,24 @@ class ActionScanner:
     def _gitops_in(self, text: str) -> bool:
         """An indicative sentence of the text says Argo CD or GitOps manages the resource ("if ..." does not count)."""
         for sent in re.split(r"(?<=[.!?;:])\s+", text):
-            if any(p.search(sent) for p in self.r["gitops"]) and not self.r["conditional"].search(sent):
+            if not self.r["conditional"].search(sent) and self._gitops_stated(sent):
+                return True
+        return False
+
+    def _gitops_stated(self, text: str) -> bool:
+        """A GitOps context pattern matches the text outside a negation or a hypothesis (M9P-GF, W185), in either voice:
+        context.gitops_guard reads the words of the match's clause before it ("not managed by", "if ... is managed by",
+        "might be managed by") and the match's own words ("GitOps does not manage", "Argo CD might sync"). Python's
+        lookbehind is fixed-width and the question is read whole, so the patterns alone cannot express this guard."""
+        g = self.r["gitops_guard"]
+        for p in self.r["gitops"]:
+            for m in p.finditer(text):
+                head = text[:m.start()]
+                cut = 0
+                for b in g["clause_break"].finditer(head):
+                    cut = b.end()
+                if g["before"].search(head[cut:]) or g["within"].search(m.group(0)):
+                    continue
                 return True
         return False
 

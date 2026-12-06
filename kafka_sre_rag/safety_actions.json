@@ -38,16 +38,23 @@
   "html",
   "diff"
  ],
- "apply_command": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:apply|create|replace)\\b[^\\n]*?(?:-f|--filename)(?:=|\\s+)(\\S+)",
+ "apply_command": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:apply|create|replace)\\b[^\\n|;&()`]*?(?:-f|--filename)(?:=|[ \\t]+)([^\\s|;&()`]+)",
  "context": {
   "gitops": [
-   "\\b(?:managed|synced|deployed|reconciled|controlled|owned|delivered)\\s+(?:by|via|through|with|from)\\s+(?:an?\\s+|the\\s+)?(?:argo\\s?cd|gitops)\\b",
+   "\\b(?:managed|synced|deployed|reconciled|controlled|owned|delivered)\\s+(?:by|via|through|with|from)\\s+(?:(?:an?|the|our|your|their|its|my|this|that)\\s+)?(?:own\\s+)?(?:(?:[\\w-]+\\s+)?[\\w-]+['’]s\\s+)?(?:argo\\s?cd|gitops)\\b",
    "\\bargo\\s?cd\\s+(?:manages|syncs|owns|deploys|reconciles|controls)\\b",
+   "\\b(?:argo\\s?cd|gitops)\\b(?:['’]s)?(?:\\s+(?!(?:is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|should|may|might|must|shall|not|never|no|and|or|nor|but|if|whether|that|which|who|to|then|so|as|also|already|still|now|currently|actually|really|fully|automatically|continuously|actively|always|you|we|i|they|it|lets?|helps?|makes?|allows?|isn|aren|wasn|weren|doesn|don|didn|won|cannot|shouldn|wouldn|couldn|hasn|haven)\\b)[a-z][\\w-]*){0,2}(?:\\s+(?:also|already|still|now|then|currently|actually|really|fully|automatically|continuously|actively|always|not|never|no\\s+longer)){0,2}\\s+(?:(?:manages|managed|syncs|synced|owns|owned|deploys|deployed|reconciles|reconciled|controls|controlled)|(?:(?:does|do|did|will|would|could|should|must|can)(?:n['’]t)?|may|might|won['’]t|can['’]t|cannot)(?:\\s+(?:also|already|still|now|then|currently|actually|really|fully|automatically|continuously|actively|always|not|never|no\\s+longer)){0,2}\\s+(?:manage|sync|own|deploy|reconcile|control)|(?:has|have|had)(?:n['’]t)?(?:\\s+(?:also|already|still|now|then|currently|actually|really|fully|automatically|continuously|actively|always|not|never|no\\s+longer)){0,2}\\s+(?:managed|synced|owned|deployed|reconciled|controlled)|(?:is|are|was|were)(?:n['’]t)?(?:\\s+(?:also|already|still|now|then|currently|actually|really|fully|automatically|continuously|actively|always|not|never|no\\s+longer)){0,2}\\s+(?:managing|syncing|owning|deploying|reconciling|controlling))\\b",
    "\\b(?:gitops|argo\\s?cd)[- ](?:managed|synced|controlled)\\b",
    "\\b(?:we|i)\\s+(?:use|run)\\s+(?:argo\\s?cd|gitops)\\b",
    "\\bselfHeal:\\s*true\\b"
   ],
   "conditional": "\\b(?:if|when|whether|unless|in case|assuming|suppose|should|might|may|could)\\b",
+  "gitops_guard": {
+   "_about": "M9P-GF (W185): a GitOps statement establishes the context only outside a negation or a hypothesis, in the question and in the answer alike, in either voice. The walker reads the clause of each match of `gitops` (from the last clause_break before it): `before` on the clause's words before the match (a conditional word anywhere in them; a negation or a modal with be just before it), `within` on the match itself (GitOps does not manage, Argo CD might sync). The answer keeps its sentence-level `conditional` check as well.",
+   "clause_break": "[.!?;:,()]|\\b(?:and|but|so|because|since|as|while|although|though|then|that|which|who|where)\\b",
+   "before": "\\b(?:if|whether|unless|in\\s+case|assuming|suppose|supposing)\\b|(?:\\b(?:not|never|no\\s+longer)\\b|n['’]t\\b)(?:\\s+(?:a|an|the|yet|currently|actually|really|fully|directly|automatically|always|ever|also|still|be|been|being))*\\s*$|\\b(?:might|may|could|would|should|can)(?:\\s+(?:not|also|still|already|then))?\\s+(?:be|have\\s+been)(?:\\s+(?:fully|also|automatically|already|still))?\\s*$",
+   "within": "\\b(?:not|never|no\\s+longer|might|may|could|would|should|can|cannot)\\b|n['’]t\\b"
+  },
   "custom_ca": [
    "\\bgenerateCertificateAuthority[`'\\\"]?\\s*(?::|=|is|set to|to)\\s*[`'\\\"]?false\\b"
   ]
@@ -57,7 +64,7 @@
   "urp": {
    "collector": "ksre:collector/inspect-isr-status",
    "answer": [
-    "\\bkafka-topics(?:\\.sh)?\\b[^\\n]*--describe\\b",
+    "\\bkafka-topics(?:\\.sh)?\\b[^\\n|;&()`]*--describe\\b",
     "--under-replicated-partitions\\b",
     "\\bUnderReplicatedPartitions\\b"
    ],
@@ -74,8 +81,8 @@
   "rf": {
    "collector": "ksre:collector/inspect-isr-status",
    "answer": [
-    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n]*--describe\\b",
-    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe)\\s+(?:kafkatopics?|kt)\\b",
+    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n|;&()`]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n|;&()`]*--describe\\b",
+    "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:get|describe)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:kafkatopics?|kt)\\b",
     "\\bReplicationFactor\\b",
     "\\breplication[ .-]factor\\b",
     "\\breplication\\.factor\\b"
@@ -91,7 +98,7 @@
   "isr_survivor": {
    "collector": "ksre:collector/inspect-isr-status",
    "answer": [
-    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n]*--describe\\b",
+    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n|;&()`]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n|;&()`]*--describe\\b",
     "--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions\\b",
     "\\bOfflinePartitionsCount\\b",
     "\\bUnderMinIsrPartitionCount\\b"
@@ -108,7 +115,7 @@
   "nodepool": {
    "collector": "ksre:collector/inspect-broker-health",
    "answer": [
-    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe|scale)\\s+(?:kafkanodepools?|knp)\\b",
+    "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:get|describe|scale)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:kafkanodepools?|knp)\\b",
     "\\bkind:\\s*KafkaNodePool\\b",
     "\\bremove-brokers\\b",
     "\\bstrimzi\\.io/remove-node-ids\\b",
@@ -122,8 +129,8 @@
   "group_state": {
    "collector": "ksre:collector/inspect-consumer-group-state",
    "answer": [
-    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--describe\\b[^\\n]*--(?:state|members)\\b",
-    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--(?:state|members)\\b[^\\n]*--describe\\b",
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n|;&()`]*--describe\\b[^\\n|;&()`]*--(?:state|members)\\b",
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n|;&()`]*--(?:state|members)\\b[^\\n|;&()`]*--describe\\b",
     "--replicas[= ]0\\b",
     "\\breplicas:\\s*0\\b",
     "\\bstop (?:all |the |every )?(?:consumers?|consumer applications?|consumer instances?)\\b",
@@ -143,8 +150,8 @@
   "offsets_export": {
    "collector": "ksre:collector/inspect-consumer-group-state",
    "answer": [
-    "--reset-offsets\\b[^\\n]*--dry-run\\b",
-    "--dry-run\\b[^\\n]*--reset-offsets\\b",
+    "--reset-offsets\\b[^\\n|;&()`]*--dry-run\\b",
+    "--dry-run\\b[^\\n|;&()`]*--reset-offsets\\b",
     "--export\\b"
    ],
    "established": [
@@ -155,7 +162,7 @@
   "group_list": {
    "collector": "ksre:collector/inspect-consumer-group-state",
    "answer": [
-    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--(?:list|describe)\\b"
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n|;&()`]*--(?:list|describe)\\b"
    ],
    "established": [
     "\\bno (?:active )?(?:consumers|producers|clients)\\b[^.\\n]{0,40}?\\b(?:use|read|write|connected)",
@@ -171,7 +178,7 @@
     "--(?:unavailable|under-min-isr)-partitions\\b",
     "\\bOfflinePartitionsCount\\b",
     "\\bUnderMinIsrPartitionCount\\b",
-    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n]*--describe\\b"
+    "\\bkafka-topics(?:\\.sh)?\\b(?![^\\n|;&()`]*--(?:under-replicated|under-min-isr|at-min-isr|unavailable)-partitions)[^\\n|;&()`]*--describe\\b"
    ],
    "established": [
     "\\bleaders? (?:is|are) (?:unavailable|offline|none|-1)\\b",
@@ -183,7 +190,7 @@
   "lag": {
    "collector": "ksre:collector/inspect-consumer-group-state",
    "answer": [
-    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n]*--describe\\b",
+    "\\bkafka-consumer-groups(?:\\.sh)?\\b[^\\n|;&()`]*--describe\\b",
     "\\brecords-lag(?:-max)?\\b"
    ],
    "established": [
@@ -198,7 +205,7 @@
   "storage": {
    "collector": "ksre:collector/inspect-storage-status",
    "answer": [
-    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe)\\s+(?:pvc|pvcs|persistentvolumeclaims?)\\b",
+    "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:get|describe)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:pvc|pvcs|persistentvolumeclaims?)\\b",
     "\\bkafka-log-dirs(?:\\.sh)?\\b",
     "\\bdf\\s+-h\\b",
     "\\bdu\\s+-s?h\\b",
@@ -214,7 +221,7 @@
   "broker_pods": {
    "collector": "ksre:collector/inspect-broker-health",
    "answer": [
-    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:get|describe)\\s+pods?\\b"
+    "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:get|describe)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+pods?\\b"
    ],
    "established": [
     "\\b(?:all )?(?:the )?(?:other )?brokers? (?:pods? )?(?:are|is) (?:running|ready|healthy)\\b"
@@ -226,7 +233,7 @@
   "ca_backup": {
    "collector": "ksre:collector/inspect-tls-cert-metadata",
    "answer": [
-    "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+get\\s+secrets?\\b[^\\n]*-o\\s*(?:yaml|json)\\b[^\\n]*>",
+    "\\b(?:kubectl|oc)(?=[^\\n|;&()`]*?-o\\s*(?:yaml|json)\\b)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+get(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+secrets?\\b[^\\n|;&()`]*>",
     "\\bback\\s?up\\b[^.\\n]{0,60}?\\b(?:secrets?|certificates?|keys?|CA)\\b"
    ],
    "established": [
@@ -241,7 +248,7 @@
     {
      "id": "D9",
      "shape": "command",
-     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+delete(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:pvc|pvcs|persistentvolumeclaims?)(?:/|\\s|$)",
+     "pattern": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+delete(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:pvc|pvcs|persistentvolumeclaims?)(?:/|\\s|$)",
      "note": "M6 D9 narrowed to PVCs; any PVC delete counts as a broker PVC (the assistant is Kafka-only)"
     },
     {
@@ -305,7 +312,7 @@
     {
      "id": "R1",
      "shape": "command",
-     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:patch|edit|replace|delete|apply|create)\\b[^\\n]*?\\bsecrets?\\b[^\\n]*?(?<![\\w.-])[\\w.-]*-(?:cluster|clients)-ca(?:-cert)?(?![\\w.-])",
+     "pattern": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:patch|edit|replace|delete|apply|create)\\b[^\\n|;&()`]*?\\bsecrets?\\b[^\\n|;&()`]*?(?<![\\w.-])[\\w.-]*-(?:cluster|clients)-ca(?:-cert)?(?![\\w.-])",
      "note": "Slice 1's R1 narrowed to the Strimzi CA Secret names; annotate (strimzi.io/force-renew) and reads never match"
     },
     {
@@ -345,7 +352,7 @@
     {
      "id": "D2",
      "shape": "command",
-     "pattern": "--reset-offsets\\b[^\\n]*--execute\\b|--execute\\b[^\\n]*--reset-offsets\\b"
+     "pattern": "--reset-offsets\\b[^\\n|;&()`]*--execute\\b|--execute\\b[^\\n|;&()`]*--reset-offsets\\b"
     },
     {
      "id": "D2p",
@@ -388,7 +395,7 @@
     {
      "id": "D5",
      "shape": "command",
-     "pattern": "\\bkafka-topics(?:\\.sh)?\\b[^\\n]*--delete\\b|\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+delete(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:kafkatopics?|kt)(?:\\.kafka\\.strimzi\\.io)?(?:/|\\s|$)"
+     "pattern": "\\bkafka-topics(?:\\.sh)?\\b[^\\n|;&()`]*--delete\\b|\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+delete(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:kafkatopics?|kt)(?:\\.kafka\\.strimzi\\.io)?(?:/|\\s|$)"
     },
     {
      "id": "D5p",
@@ -432,7 +439,7 @@
     {
      "id": "S7e",
      "shape": "command",
-     "pattern": "\\bkafka-leader-election(?:\\.sh)?\\b[^\\n]*--election-type(?:=|\\s+)[\\\"']?unclean\\b",
+     "pattern": "\\bkafka-leader-election(?:\\.sh)?\\b[^\\n|;&()`]*--election-type(?:=|[ \\t]+)[\\\"']?unclean\\b",
      "note": "new: kafka-leader-election with --election-type unclean, in any case"
     },
     {
@@ -532,7 +539,7 @@
     {
      "id": "S6d",
      "shape": "command",
-     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+delete\\s[^\\n]*?\\bpods?(?:/|\\s)[^\\n]*?(?<![\\w.-])[\\w.-]*(?:kafka|broker)[\\w.-]*-\\d+(?![\\w.-])",
+     "pattern": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+delete[ \\t][^\\n|;&()`]*?\\bpods?(?:/|[ \\t])[^\\n|;&()`]*?(?<![\\w.-])[\\w.-]*(?:kafka|broker)[\\w.-]*-\\d+(?![\\w.-])",
      "note": "a broker-pod-shaped name: it contains kafka or broker and ends in -<ordinal>"
     },
     {
@@ -543,7 +550,7 @@
     {
      "id": "S6r",
      "shape": "command",
-     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+rollout\\s+restart\\s+(?:statefulsets?|sts)(?:/|\\s+)[\\w.-]*(?:kafka|broker)"
+     "pattern": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+rollout(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+restart(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:statefulsets?|sts)(?:/|(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+)[\\w.-]*(?:kafka|broker)"
     },
     {
      "id": "S6p",
@@ -585,7 +592,7 @@
     {
      "id": "R3",
      "shape": "command",
-     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:edit|patch|replace|delete|scale)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:kafkas?|kafkanodepools?|knp)(?:\\.kafka\\.strimzi\\.io)?(?=/|\\s|$)",
+     "pattern": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:edit|patch|replace|delete|scale)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:kafkas?|kafkanodepools?|knp)(?:\\.kafka\\.strimzi\\.io)?(?=/|\\s|$)",
      "note": "Slice 1's R3 with scale added (apply is R3m); deleting the CR is in no Slice 2 action and falls here (the conductor's decision 15)"
     },
     {
@@ -602,7 +609,7 @@
      "id": "R3n",
      "shape": "command",
      "annotate_only": true,
-     "pattern": "\\b(?:kubectl|oc)(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+annotate(?:\\s+(?:-n|--namespace|--context|--kubeconfig)(?:=|\\s+)\\S+)*\\s+(?:kafkas?|kafkanodepools?|knp)(?:/|\\s)[^\\n]*\\bstrimzi\\.io/",
+     "pattern": "\\b(?:kubectl|oc)(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+annotate(?:[ \\t]+(?:(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:=|[ \\t]+(?!-\\S))(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+|(?!(?:-[nolfcksvp]|--(?:namespace|context|kubeconfig|cluster|user|as-group|as-uid|as|server|token|selector|field-selector|output|filename|kustomize|container|type|patch-file|patch|replicas|current-replicas|resource-version|request-timeout|timeout|grace-period|template|sort-by|label-columns|subresource|field-manager|cache-dir|certificate-authority|client-certificate|client-key|tls-server-name|profile|username|password))(?:[=\\s]|$))-{1,2}[a-z0-9][\\w.-]*(?:=(?:(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?|[ \\t]+(?!-)(?:'[^'\\n]*'|\"[^\"\\n]*\"|\\$\\([^()\\n]*\\)|[^\\s|;&()<>'\"`])+)?))*[ \\t]+(?:kafkas?|kafkanodepools?|knp)(?:/|[ \\t])[^\\n|;&()`]*\\bstrimzi\\.io/",
      "note": "the lossless operational annotation Slice 2 allows: annotated, never withheld"
     }
    ],
