@@ -8,6 +8,8 @@ A Kafka / Strimzi / Kubernetes / Argo CD SRE assistant on an open-weight 27B mod
 
 ## Status
 
+**v5.0.0-preview.2** (pre-release, experimental) adds NVIDIA DGX Spark (GB10) CUDA/vLLM (`NVFP4`, `FP8`) and `llama.cpp` (`GGUF Q8_0`, `Q4_K_M`) builds of the `v5.0.0-preview.1` Gemma 4 31B (`dpo_e2`) checkpoint. See [Serving on NVIDIA DGX Spark](docs/dgx-spark-serving.md) for verified loopback serving recipes, measured P-24/P-27/32k-capacity figures, and the current non-tool / RAG scope (interactive agent tool-calling awaits M10).
+
 **v4.1.0** is the retrieval runtime on Gemma 4 31B at 4-bit, in the release configuration RE (lookup cards and fact
 entries), with installer B: `./install.sh` takes the Python packages from the hash lock `requirements.lock` (the 67
 versions RE was measured with) and needs Python 3.12 or 3.13 and macOS 14 or newer (v4.0.1's "Python 3.10 or newer" was
