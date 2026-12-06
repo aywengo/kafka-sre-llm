@@ -90,7 +90,7 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
     if kb_entries is not None:
         if profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
-        reasons.append(KB_ENTRIES_REASON)
+        reasons.append(getattr(kb_entries, "unmeasured_reason", KB_ENTRIES_REASON))  # M9-2a: the frames name their own
     t0 = time.monotonic()
     if thorough is None:
         exp, _, _ = gen.chat(prompts.expand_messages(question), max_tokens or cfg["expansion"]["max_tokens"])
