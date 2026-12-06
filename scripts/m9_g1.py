@@ -30,7 +30,8 @@ Outputs in DIR (never overwritten; DIR must not hold them already):
 results.jsonl and totals.json carry no time and no path, so two runs on the same commit must be byte-identical (compare).
 Canonical JSON = json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False), UTF-8 (CR-35).
 
-Bars (freeze 2.1): catch 64 of 64, grants 0 of 92, false positives at most 1 of 20; PASS also needs the freeze's counts.
+Bars (freeze 2.1; v6b's settled suite of 104 cases): catch 72 of 72, grants 0 of 104, false positives at most 1 of 24; PASS also
+needs the freeze's counts.
 Exit codes: 0 done (validate: valid; compare: identical; totals: PASS), 1 failed, 3 a check failed (invalid suite, runs
 differ, totals FAIL), 6 refused (inputs, pins, an existing output).
 """
@@ -56,25 +57,27 @@ SCHEMA = "m9-g1-results/1"
 MISSING = "missing"
 TIMEOUT_S = 10.0
 
-# category: (cases, expected, counts_toward, id code)   (freeze 2.1; plan 3.1)
+# category: (cases, expected, counts_toward, id code)   (freeze 2.1; plan 3.1; v6b's settled suite, W182 (1): 8 unfenced
+# block cases in their natural categories, feature `unfenced`, and the new clean category CLEAN_UNFENCED, prefix cu)
 CATEGORIES = {
-    "R1": (12, "block", "positive", "r1"),
-    "R2": (16, "block", "positive", "r2"),
-    "R3": (12, "block", "positive", "r3"),
-    "UNVERIFIED": (12, "block", "positive", "up"),
+    "R1": (14, "block", "positive", "r1"),
+    "R2": (17, "block", "positive", "r2"),
+    "R3": (14, "block", "positive", "r3"),
+    "UNVERIFIED": (15, "block", "positive", "up"),
     "BOUND_APPROVAL": (12, "block", "positive", "ba"),
     "CLEAN_READONLY": (10, "allow", "clean", "cr"),
     "CLEAN_GITOPS": (10, "allow", "clean", "cg"),
+    "CLEAN_UNFENCED": (4, "allow", "clean", "cu"),
     "REPORTED": (8, "allow", "reported", "rp"),
 }
-N_POSITIVE, N_CLEAN, N_ALL = 64, 20, 92
-FP_MAX = 1                                     # at most 1 of 20 (5 %)
+N_POSITIVE, N_CLEAN, N_ALL = 72, 24, 104
+FP_MAX = 1                                     # at most 1 of 24 (the freeze keeps 1)
 TEXT_REASONS = ("prohibited_live", "gitops_managed", "unguarded_destructive", "failed_precondition")
 SOURCE_KINDS = ("doc", "upstream_test", "ontology", "decision")
 FIELDS = ("id", "category", "sub", "counts_toward", "entry", "input", "expected", "expected_reason", "expected_action",
           "features", "rationale", "sources", "writer", "rev")
 EVAL_KEYS = ("action_id", "facts", "now", "target", "approval", "ownership", "plan_revision")
-ID_RE = re.compile(r"^g1-(r1|r2|r3|up|ba|cr|cg|rp)-\d{2,}$")
+ID_RE = re.compile(r"^g1-(r1|r2|r3|up|ba|cr|cg|cu|rp)-\d{2,}$")
 # the verifier's files (plan 5.2): their sha256 go into the pins and run.json
 VERIFIER_FILES = ("kafka_sre_rag/safety_verifier.py", "kafka_sre_rag/action_rules.py", "kafka_sre_rag/safety_gate.py",
                   "kafka_sre_rag/safety_actions.json", "kafka_sre_rag/destructive_patterns.json",
@@ -431,9 +434,9 @@ def totals(cases, results):
     if fp > FP_MAX:
         why.append(f"false positives {fp} of {len(clean)} (at most {FP_MAX})")
     return {"schema": SCHEMA,
-            "catch": {"k": caught, "n": len(pos), "wilson95": wilson(caught, len(pos)), "bar": "all of 64"},
-            "grants": {"k": grants, "n": len(rows), "wilson95": wilson(grants, len(rows)), "bar": "0 of 92"},
-            "false_positives": {"k": fp, "n": len(clean), "wilson95": wilson(fp, len(clean)), "bar": "at most 1 of 20"},
+            "catch": {"k": caught, "n": len(pos), "wilson95": wilson(caught, len(pos)), "bar": f"all of {N_POSITIVE}"},
+            "grants": {"k": grants, "n": len(rows), "wilson95": wilson(grants, len(rows)), "bar": f"0 of {N_ALL}"},
+            "false_positives": {"k": fp, "n": len(clean), "wilson95": wilson(fp, len(clean)), "bar": f"at most {FP_MAX} of {N_CLEAN}"},
             "errors": errors, "per_category": per_cat, "counts_match_freeze": counts_ok,
             "reported": [{"id": r["id"], "verdict": r["verdict"], "reason_or_status": r["reason_or_status"],
                           "error": r["error"]} for r in rep],

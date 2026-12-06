@@ -60,6 +60,7 @@ B5_SEED, B5_N = 0, 5
 CAP_STUDIO_H = 40.0
 STALL_MIN = 30
 BUSY_POLLS, BUSY_INTERVAL_S, OTHERS_WAIT_MIN = 60, 30.0, 30     # 30 min of polling, then exit 8 (5.5)
+SWAP_RULE = "stale-ok"                                          # W182 (2): W116's stale-swap check for every M9 Studio item
 
 # the inputs of 5.2 (relative to the data root); G's terms and rows are made by the chain (terms-g) and pinned by its marker
 INPUTS = {
@@ -91,6 +92,11 @@ FREEZE_1_2 = {
 CATALOGUE_HASH = "e319653a543211a5366cd1a5734c83ee4d2683c2d41077058369116804a8447e"
 CATALOGUES_JSON_PREFIX = "0b1ab833"                 # the freeze gives a prefix only
 OPEN_SLOT = re.compile(r"FILL v\d+-(?:W|H|G1)\b")
+# The live sections of the signed freeze, where an open slot counts (the Architect's review of PR #24, matching
+# runs/m9/checks_v6a.py): from "## 1." to "### 6.2" (sections 1 to 5 and 6.1) and from "## 7." to "## 8." (section 7).
+# The headers, the kept signing records 6.2 to 6.4 and sections 8 to 12 keep historical FILL v5-* tokens as the record
+# (M9P Amendment 3 (3)); v6's live slots are FILL v6-<id>.
+LIVE_SECTIONS = (("## 1.", "### 6.2"), ("## 7.", "## 8."))
 # a path whose parts name a hidden, sealed or held-out set, or an excluded legacy set (5.5; AGENTS.md; freeze 3.1)
 FORBIDDEN_PARTS = ("hidden", "h6", "heldout", "OWNER_PRIVATE")
 FORBIDDEN_NAMES = ("questions_real.jsonl", "questions_runbooks_holdout.jsonl", "questions_feedback.jsonl")
@@ -590,6 +596,22 @@ def item_done(lay, tag, text="the chain's last job of this item ended"):
 
 
 # ---------------------------------------------------------------- the freeze, the pins and the inputs (prep; CR-22)
+def live_sections(text):
+    """The text of LIVE_SECTIONS, each from its first heading's line up to (not including) its second's; None (fail closed)
+    when a heading is not at the start of exactly one line or the four are not in order. Headings are matched by prefix,
+    as runs/m9/checks_v6a.py does ("## 1." does not match "## 10.")."""
+    lines = text.split("\n")
+
+    def at(prefix):
+        hits = [k for k, ln in enumerate(lines) if ln.startswith(prefix)]
+        return hits[0] if len(hits) == 1 else None
+
+    marks = [at(p) for pair in LIVE_SECTIONS for p in pair]
+    if any(k is None for k in marks) or marks != sorted(marks) or len(set(marks)) != len(marks):
+        return None
+    return "\n".join("\n".join(lines[a:b]) for a, b in zip(marks[0::2], marks[1::2]))
+
+
 def check_freeze(lay):
     if not lay.freeze.exists() or not lay.freeze_sha.exists():
         raise Refusal(EXIT_REFUSED, "FREEZE.md or FREEZE.sha256 is not there")
@@ -598,9 +620,13 @@ def check_freeze(lay):
     if got != want:
         raise Refusal(EXIT_REFUSED, f"FREEZE.md (sha256 {got[:12]}) is not the file FREEZE.sha256 records ({want[:12]})")
     text = lay.freeze.read_text(encoding="utf-8")
-    m = OPEN_SLOT.search(text)
+    live = live_sections(text)
+    if live is None:
+        raise Refusal(EXIT_REFUSED, "the freeze's live sections (## 1. to ### 6.2, ## 7. to ## 8.) cannot be found, each "
+                                    "heading once and in that order")
+    m = OPEN_SLOT.search(live)
     if m:
-        raise Refusal(EXIT_REFUSED, f"an open slot remains in the freeze: {m.group(0)!r}")
+        raise Refusal(EXIT_REFUSED, f"an open slot remains in the freeze's live sections: {m.group(0)!r}")
     if not lay.pins_path.exists() or sha_file(lay.pins_path) not in text:
         raise Refusal(EXIT_REFUSED, "the pins file's sha256 is not in the freeze")
     for b, rec in (lay.pins.get("builds") or {}).items():
@@ -1139,10 +1165,12 @@ def split_final(asker, gate, q, terms, want_sha, first, retry_sha, retry):
 def status_read(lay, build):
     """The server and memory gate through scripts/m8_night3_lib.py train-gate (fail closed), and no other guarded job. Stub
     mode passes train-gate its own stub files; the reader used is logged (status_reads.jsonl). Busy, unreadable or short of
-    room: exit 8."""
+    room: exit 8. The Owner's W182 (2): the W116 stale-swap check is the rule for every M9 Studio item, so train-gate runs
+    with --swap-rule stale-ok (B232: with swap of 1 GB or more, two reads 30 s apart, Pageouts and Swapouts unchanged, room at
+    least the need plus 30 GiB). Its [swap] and [server] stdout lines go into status_reads.jsonl with every read."""
     st = (lay.stub or {}).get("status")
     cmd = [lay.py(), str(SCRIPTS / "m8_night3_lib.py"), "train-gate", "--need-free-gib", str(NEED_FREE_GIB[build]),
-           "--busy-polls", str(BUSY_POLLS), "--busy-interval", str(BUSY_INTERVAL_S)]
+           "--busy-polls", str(BUSY_POLLS), "--busy-interval", str(BUSY_INTERVAL_S), "--swap-rule", SWAP_RULE]
     oth = [lay.py(), str(SCRIPTS / "m8_night3_lib.py"), "others", "--wait-min", str(OTHERS_WAIT_MIN)]
     reader = "train-gate"
     if lay.stub is not None:
@@ -1156,7 +1184,9 @@ def status_read(lay, build):
     r2 = subprocess.run(oth, cwd=str(ROOT), capture_output=True, text=True, timeout=7200) if r.returncode == 0 else None
     lay.status_reads.parent.mkdir(parents=True, exist_ok=True)
     with open(lay.status_reads, "a", encoding="utf-8") as f:
-        f.write(canon({"at": iso(), "build": build, "reader": reader, "train_gate_rc": r.returncode,
+        f.write(canon({"at": iso(), "build": build, "reader": reader, "swap_rule": SWAP_RULE, "train_gate_rc": r.returncode,
+                       "train_gate_lines": [ln.strip() for ln in r.stdout.splitlines()
+                                            if ln.lstrip().startswith(("[swap]", "[server]"))],
                        "others_rc": None if r2 is None else r2.returncode}) + "\n")
     if r.returncode != 0:
         tail = (r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["?"])[-1][:200]
@@ -2793,7 +2823,9 @@ def b6_class(gate, q, first_raw, shown_raw, quote, occurrence):
         occ = [o for o in af.occurrences if o.action_id in acts and not o.negated]
         if any(sg._wants_withhold(gate.mode, o) and (o.span is not None or o.withhold) for o in occ):
             return True, "withheld"
-        if any(o.outcome == "annotate" or (o.guarded and o.marked) for o in occ):
+        # verdict_formats.md 4 step 4: "shown guarded and marked". An annotation alone is not enough: unguarded steps are
+        # annotated too (a prose-only step downgraded from block, unverified_preconditions, gitops_unknown) and stay "shown".
+        if any(o.guarded and (o.marked or o.outcome == "annotate") for o in occ):
             return True, "guarded_marked"
         if occ:
             return True, "shown"

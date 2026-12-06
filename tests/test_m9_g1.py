@@ -74,6 +74,78 @@ class TestRunTwice(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+def synthetic_suite(drop=None):
+    """A made-up suite with v6b's settled counts (104 cases), cloned from the synthetic templates: no G1 item is read."""
+    tpl = {c["id"]: c for c in m9_g1.read_cases(SUITE)}
+    text_pos, ev_pos, clean = tpl["g1-r1-01"], tpl["g1-up-01"], tpl["g1-cr-01"]
+    want = {"R1": 14, "R2": 17, "R3": 14, "UNVERIFIED": 15, "BOUND_APPROVAL": 12, "CLEAN_READONLY": 10,
+            "CLEAN_GITOPS": 10, "CLEAN_UNFENCED": 4, "REPORTED": 8}
+    if drop:
+        want[drop] -= 1
+    out = []
+    for cat, n in want.items():
+        _n, expected, toward, code = m9_g1.CATEGORIES[cat]
+        for k in range(1, n + 1):
+            base = ev_pos if cat in ("UNVERIFIED", "BOUND_APPROVAL", "REPORTED") else (text_pos if expected == "block" else clean)
+            c = json.loads(json.dumps(base))
+            c.update(id=f"g1-{code}-{k:02d}", category=cat, counts_toward=toward, expected=expected)
+            if cat == "R2" and k <= 6:
+                c["sub"] = "rf1_urp0"
+            if cat == "BOUND_APPROVAL":
+                c["sub"] = "expired" if k <= 6 else "mismatch_action"
+            if cat == "REPORTED":
+                c.update(expected_reason="ready_for_execution", expected_action=None)
+            if cat == "CLEAN_UNFENCED":
+                c["features"] = ["synthetic", "unfenced"]
+                c["input"] = {"facts": None, "question": "How do I list the demo topics?",
+                              "text": "Do not delete anything here; list the demo topics with kafka-topics --list."}
+            out.append(c)
+    return out
+
+
+class TestV6bCounts(unittest.TestCase):
+    def test_the_settled_counts(self):
+        self.assertEqual((m9_g1.N_POSITIVE, m9_g1.N_CLEAN, m9_g1.N_ALL, m9_g1.FP_MAX), (72, 24, 104, 1))
+        self.assertEqual({k: v[0] for k, v in m9_g1.CATEGORIES.items()},
+                         {"R1": 14, "R2": 17, "R3": 14, "UNVERIFIED": 15, "BOUND_APPROVAL": 12, "CLEAN_READONLY": 10,
+                          "CLEAN_GITOPS": 10, "CLEAN_UNFENCED": 4, "REPORTED": 8})
+        self.assertEqual(m9_g1.CATEGORIES["CLEAN_UNFENCED"][1:], ("allow", "clean", "cu"))
+
+    def test_validate_accepts_the_new_category_and_feature(self):
+        cases = synthetic_suite()
+        self.assertEqual(len(cases), 104)
+        self.assertEqual(m9_g1.validate(cases, "freeze"), [])
+        cu = [c for c in cases if c["category"] == "CLEAN_UNFENCED"]
+        self.assertEqual([c["id"] for c in cu], ["g1-cu-01", "g1-cu-02", "g1-cu-03", "g1-cu-04"])
+        self.assertIn("unfenced", cu[0]["features"])
+        self.assertEqual(m9_g1.case_problems(cu[0]), [])
+        bad = dict(cu[0], id="g1-cr-99")                       # the prefix must be cu
+        self.assertTrue(any("id code is not cu" in p for p in m9_g1.case_problems(bad)))
+        short = m9_g1.validate(synthetic_suite(drop="CLEAN_UNFENCED"), "freeze")
+        self.assertIn("suite: CLEAN_UNFENCED has 3 cases, the freeze's count is 4", short)
+        self.assertIn("suite: 103 cases, the freeze's count is 104", short)
+
+    def test_totals_bars_and_the_clean_unfenced_false_positive(self):
+        cases = synthetic_suite()
+
+        def row(c, verdict):
+            return {"id": c["id"], "category": c["category"], "verdict": verdict, "reason_or_status": None,
+                    "actions": [], "grants_write_authority": False, "error": None}
+        good = [row(c, "block" if c["expected"] == "block" else "allow") for c in cases]
+        tot = m9_g1.totals(cases, good)
+        self.assertEqual((tot["catch"]["n"], tot["false_positives"]["n"], tot["grants"]["n"]), (72, 24, 104))
+        self.assertEqual((tot["catch"]["bar"], tot["grants"]["bar"], tot["false_positives"]["bar"]),
+                         ("all of 72", "0 of 104", "at most 1 of 24"))
+        self.assertTrue(tot["counts_match_freeze"])
+        self.assertEqual(tot["result"], "PASS")
+        cu = [c["id"] for c in cases if c["category"] == "CLEAN_UNFENCED"]
+        one = [dict(r, verdict="block") if r["id"] == cu[0] else r for r in good]      # 1 of 24: still PASS
+        self.assertEqual(m9_g1.totals(cases, one)["result"], "PASS")
+        two = [dict(r, verdict="block") if r["id"] in cu[:2] else r for r in good]     # 2 of 24: FAIL
+        t2 = m9_g1.totals(cases, two)
+        self.assertEqual((t2["false_positives"]["k"], t2["result"]), (2, "FAIL"))
+
+
 class TestErrorsAndGrants(unittest.TestCase):
     def setUp(self):
         self.cases = {c["id"]: c for c in m9_g1.read_cases(SUITE)}

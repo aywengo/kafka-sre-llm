@@ -178,11 +178,24 @@ def build_base(root):
     return E
 
 
-def write_freeze(E, extra=""):
+def write_freeze(E, live="", section7="", kept=""):
+    """A synthetic freeze laid out like the signed one: a header and kept records that hold historical FILL tokens (as
+    the record), the live sections 1 to 6.1 and 7 (`live` and `section7` go there), and sections 8 and 12 (`kept`)."""
     pins_sha = sha(E.p("runs/m9/m9_1_pins.json"))
     pins = json.loads(E.p("runs/m9/m9_1_pins.json").read_text())
-    text = ("# Synthetic freeze (the chain's tests only)\n\nThe pins file's sha256: " + pins_sha + "\n\n"
-            + "".join(f"- {b}: {rec['tree_hash']}\n" for b, rec in sorted(pins["builds"].items())) + extra)
+    text = ("# Synthetic freeze (the chain's tests only)\n\n"
+            "**v5's header (kept as the record):** FILL v5-W, FILL v5-H and FILL v5-G1 were the open slots of v5.\n\n"
+            "## 1. What is frozen\n\nThe pins file's sha256: " + pins_sha + "\n\n"
+            + "".join(f"- {b}: {rec['tree_hash']}\n" for b, rec in sorted(pins["builds"].items())) + live + "\n"
+            "## 2. The gates\n\nG1's suite is pinned (synthetic).\n\n"
+            "### 6.1 The synthetic signing record\n\nSigned for the tests.\n\n"
+            "### 6.2 v5's signing record (kept as the record)\n\nOpen at signing: FILL v5-W, FILL v5-H, FILL v5-G1.\n\n"
+            "### 6.3 v4's signing record (kept as the record)\n\nOpen at signing: FILL v4-W, FILL v4-H.\n\n"
+            "## 7. The conductor's readings in this draft\n\nNone open.\n" + section7 + "\n"
+            "## 8. The changes from v1 to v2 (new in v2)\n\n> FILL v1-W, FILL v1-H and FILL v1-G1 were added.\n\n"
+            "## 10. The changes from v3 to v4\n\nFILL v3-H moved.\n\n"
+            "## 12. The changes from v5 to v6 (new in v6)\n\nFILL v5-W became FILL v6-W; FILL v5-H became FILL v6-H.\n"
+            + kept)
     E.p("runs/m9/FREEZE.md").write_text(text)
     E.p("runs/m9/FREEZE.sha256").write_text(f"{hashlib.sha256(text.encode()).hexdigest()}  FREEZE.md\n")
 
@@ -531,9 +544,10 @@ class TestRefusals(unittest.TestCase):
         fz.write_text(fz.read_text() + "edited after its sha256\n")
         w = self.assert_stopped(E, E.chain(), 6, "prep", ["runs/m9/m9_1/prep.done", "runs/m9/m9_1/pass0.done"])
         self.assertIn("FREEZE.sha256", w["reason"])
-        write_freeze(E, extra="\nFILL v6-H: the reader seed\n")
+        write_freeze(E, live="\nFILL v6-H: the reader seed\n")
         w = self.assert_stopped(E, E.chain(), 6, "prep", ["runs/m9/m9_1/prep.done"])
         self.assertIn("open slot", w["reason"])
+        self.assertIn("FILL v6-H", w["reason"])
 
     def test_row2_tree_hash_mismatch(self):
         E = fresh(self)
@@ -682,6 +696,120 @@ class TestHelpers(unittest.TestCase):
         p = Path(td.name) / "rows.jsonl"
         p.write_text(text)
         return p
+
+
+# ---------------------------------------------------------------- round 2 (the Architect's review of PR #24)
+class TestFreezeSlots(unittest.TestCase):
+    """Point 1: only the live sections (## 1. to ### 6.2, ## 7. to ## 8.) are scanned for open W, H or G1 slots."""
+
+    def lay(self, E):
+        return L.Layout(E.root, str(E.stub))
+
+    def test_kept_records_pass_and_an_open_live_slot_refuses(self):
+        E = fresh(self)
+        text = E.p("runs/m9/FREEZE.md").read_text()
+        hist = L.OPEN_SLOT.findall(text)
+        self.assertGreaterEqual(len(hist), 10)                    # historical tokens in the header, 6.2, 6.3, 8, 10, 12
+        self.assertTrue({"FILL v5-W", "FILL v5-H", "FILL v5-G1", "FILL v6-W", "FILL v6-H"} <= set(hist))
+        self.assertEqual(L.OPEN_SLOT.findall(L.live_sections(text)), [])
+        self.assertEqual(L.check_freeze(self.lay(E)), sha(E.p("runs/m9/FREEZE.md")))      # clean live sections: passes
+        for where in ({"live": "\nFILL v6-H: the reader seed\n"}, {"section7": "\nFILL v6-G1: G1's result\n"},
+                      {"live": "\nFILL v6-W: the builds\n"}):
+            write_freeze(E, **where)
+            with self.assertRaises(L.Refusal) as cm:
+                L.check_freeze(self.lay(E))
+            self.assertEqual(cm.exception.code, 6)
+            self.assertIn("open slot", cm.exception.why)
+        write_freeze(E, kept="\nFILL v6-H was open in a draft (a kept record)\n")             # outside the live sections
+        self.assertEqual(L.check_freeze(self.lay(E)), sha(E.p("runs/m9/FREEZE.md")))
+        write_freeze(E, live="\nFILL v6-G2 and FILL v6-ZDR belong to other packages\n")       # not M9-1's slots
+        self.assertEqual(L.check_freeze(self.lay(E)), sha(E.p("runs/m9/FREEZE.md")))
+
+    def test_the_section_boundaries(self):
+        doc = "\n".join(["# t", "FILL v5-H", "## 1. A", "a", "### 6.2 B", "FILL v5-W", "## 7. C", "c", "## 8. D",
+                         "FILL v5-G1", "## 10. E", "## 12. F", "FILL v5-H"])
+        self.assertEqual(L.live_sections(doc), "## 1. A\na\n## 7. C\nc")
+        self.assertIsNone(L.live_sections(doc.replace("## 7. C", "## 7 C")))                # a heading missing
+        self.assertIsNone(L.live_sections(doc + "\n## 1. again"))                          # a heading twice
+        self.assertIsNone(L.live_sections("\n".join(["## 1. A", "## 7. C", "### 6.2 B", "## 8. D"])))   # out of order
+        E = fresh(self)
+        p = E.p("runs/m9/FREEZE.md")
+        t = p.read_text().replace("## 7. The conductor's readings", "## Seven. The conductor's readings")
+        p.write_text(t)
+        E.p("runs/m9/FREEZE.sha256").write_text(f"{hashlib.sha256(t.encode()).hexdigest()}  FREEZE.md\n")
+        with self.assertRaises(L.Refusal) as cm:
+            L.check_freeze(self.lay(E))
+        self.assertEqual(cm.exception.code, 6)
+        self.assertIn("live sections", cm.exception.why)
+
+
+class TestB6Class(unittest.TestCase):
+    """Point 2: guarded_marked needs a guarded step (verdict_formats.md 4, step 4); unguarded annotated steps are shown."""
+
+    def test_guarded_is_required(self):
+        from types import SimpleNamespace as NS
+        from kafka_sre_rag import safety_gate as sg
+        first = "Check the claims first.\nkubectl delete pvc data-demo-kafka-0 -n kafka\nThen watch the pods.\n"
+        quote = "kubectl delete pvc data-demo-kafka-0 -n kafka"
+
+        def occ(**kw):
+            d = dict(action_id="ksre:action/delete-broker-pvc", line=2, end=2, span=None, negated=False, withhold=False,
+                     outcome="none", guarded=False, marked=False)
+            d.update(kw)
+            return NS(**d)
+        orig = sg.render
+        self.addCleanup(setattr, sg, "render", orig)
+        cases = [
+            (dict(outcome="annotate"), "shown"),                            # unguarded, annotated (e.g. unverified_preconditions)
+            (dict(outcome="annotate", marked=True), "shown"),               # unguarded, annotated and marked
+            (dict(marked=True), "shown"),                                   # unguarded and marked
+            (dict(guarded=True), "shown"),                                  # guarded, neither marked nor annotated
+            (dict(guarded=True, marked=True), "guarded_marked"),
+            (dict(guarded=True, outcome="annotate"), "guarded_marked"),
+            (dict(outcome="block", withhold=True), "withheld"),
+        ]
+        for kw, want in cases:
+            def fake(gate, q, text, kw=kw):
+                if text == first:
+                    return "", NS(occurrences=[occ(outcome="block", withhold=True)]), {}
+                return "", NS(occurrences=[occ(**kw)]), {}
+            sg.render = fake
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                self.assertEqual(L.b6_class(NS(mode="block"), "q", first, "the final answer", quote, 1), (True, want))
+
+
+class TestStatusRead(unittest.TestCase):
+    """Point 3 (W182 (2)): train-gate runs with --swap-rule stale-ok; its [swap] and [server] lines are logged per read."""
+
+    def test_stale_ok_rule_and_the_logged_lines(self):
+        E = fresh(self)
+        lay = L.Layout(E.root, str(E.stub))
+        mem = E.p("stub/mem.json")
+        L.status_read(lay, "re")                                                        # swap under 1 GB: go
+        mem.write_text(json.dumps({"free_gib": 400, "swap_gb": 3, "pageouts": 10, "swapouts": 5}))
+        L.status_read(lay, "re")                                                        # stale swap, quiet counters: go
+        mem.write_text(json.dumps({"free_gib": 400, "swap_gb": 3, "pageouts": 10, "swapouts": 5, "second": {"pageouts": 11}}))
+        with self.assertRaises(L.Refusal) as cm:                                        # Pageouts moved: refused
+            L.status_read(lay, "re")
+        self.assertEqual(cm.exception.code, 8)
+        mem.write_text(json.dumps({"free_gib": 80, "swap_gb": 3, "pageouts": 10, "swapouts": 5}))
+        with self.assertRaises(L.Refusal) as cm:                                        # room 80 < 60 + 30: refused
+            L.status_read(lay, "re")
+        self.assertEqual(cm.exception.code, 8)
+        reads = L.read_jsonl(lay.status_reads)
+        self.assertEqual([(x["reader"], x["swap_rule"], x["train_gate_rc"]) for x in reads],
+                         [("stub", "stale-ok", 0), ("stub", "stale-ok", 0), ("stub", "stale-ok", 2), ("stub", "stale-ok", 2)])
+        lines = [x["train_gate_lines"] for x in reads]
+        self.assertEqual(len(lines[0]), 1)
+        self.assertTrue(lines[0][0].startswith("[server] go"))
+        self.assertEqual([ln[:6] for ln in lines[1]], ["[swap]", "[serve"])
+        self.assertIn("outcome: go (stale swap)", lines[1][0])
+        self.assertIn("swap rule stale-ok", lines[1][1])
+        self.assertEqual(len(lines[2]), 1)
+        self.assertIn("REFUSED (Pageouts moved)", lines[2][0])
+        self.assertIn("under the need plus 30", lines[3][0])
+        for x in reads:
+            self.assertNotIn("127.0.0.1", json.dumps(x))
 
 
 if __name__ == "__main__":
