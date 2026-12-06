@@ -2769,6 +2769,318 @@ class VerifyMalformedContentTests(TempCase):
         self.assertEqual(len([l for l in stdout.splitlines() if l.startswith("PROBLEM")]), 1)
 
 
+class TamperCase(TempCase):
+    """Tamper with one artifact of a fresh export and make every checksum agree with it again, so
+    that only a content rule of --verify can catch the change."""
+
+    KAFKA = "facts/fact_frames.kafka.jsonl"
+    INDEX = "facts/kb_index.json"
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.export()
+        self.original = {rel: (self.out / rel).read_bytes() for rel in (self.KAFKA, self.INDEX)}
+
+    def replace_artifact(self, rel: str, data: bytes, also=None) -> None:
+        (self.out / rel).write_bytes(data)
+
+        def fn(m):
+            for a in m["artifacts"]:
+                if a["path"] == rel:
+                    a["sha256"], a["bytes"] = sha(data), len(data)
+            if also:
+                also(m)
+        rewrite_consistently(self.out, fn)
+
+    def frames(self) -> list:
+        return [json.loads(l) for l in self.original[self.KAFKA].decode("utf-8").split("\n") if l]
+
+    def write_frames(self, frames: list, also=None) -> None:
+        self.replace_artifact(self.KAFKA, "".join(E.frame_line(f) for f in frames).encode("utf-8"), also)
+
+    def write_index(self, fn) -> None:
+        index = json.loads(self.original[self.INDEX].decode("utf-8"))
+        fn(index)
+        self.replace_artifact(self.INDEX, E.canonical_json(index))
+
+    def assert_checksums_agree(self) -> None:
+        """The tampered bundle is self-consistent: every artifact hash, bundle_sha256 and SHA256SUMS."""
+        m = self.manifest(self.out)
+        for a in m["artifacts"]:
+            data = (self.out / a["path"]).read_bytes()
+            self.assertEqual((sha(data), len(data)), (a["sha256"], a["bytes"]), a["path"])
+        lines = "".join(f"{a['sha256']}  {a['path']}\n" for a in m["artifacts"])
+        self.assertEqual(m["bundle_sha256"], sha(lines.encode("utf-8")))
+        raw = (self.out / "manifest.json").read_bytes()
+        sums = E.sums_text([(a["sha256"], a["path"]) for a in m["artifacts"]] + [(sha(raw), "manifest.json")])
+        self.assertEqual((self.out / "SHA256SUMS").read_bytes(), sums.encode("utf-8"))
+
+    def failing(self) -> str:
+        """--verify exits 1, also when the consumer pins the tampered manifest's own hash."""
+        self.assert_checksums_agree()
+        rc, stdout, err = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 1, stdout + err)
+        self.assertRegex(stdout, r"(?m)^FAIL ")
+        pin = sha((self.out / "manifest.json").read_bytes())
+        rc, pinned, err = run_main(["--verify", str(self.out), "--manifest-sha256", pin])
+        self.assertEqual(rc, 1, pinned + err)
+        for text in ("Traceback", "internal error"):
+            self.assertNotIn(text, stdout + pinned + err)
+        return stdout
+
+    def passing(self) -> None:
+        self.assert_checksums_agree()
+        rc, stdout, err = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 0, stdout + err)
+
+
+class VerifyFrameFieldTests(TamperCase):
+    """A frame must carry every field the shipped schema requires. An absent condition,
+    required_collector or collector_rule is not read as null."""
+
+    NULLABLE = ("condition", "required_collector", "collector_rule")
+
+    def unconditional(self, frames: list) -> dict:
+        found = [f for f in frames if f["condition"] is None]
+        self.assertTrue(found, "the fixture needs a frame without a condition")
+        self.assertIsNone(found[0]["required_collector"])
+        self.assertIsNone(found[0]["collector_rule"])
+        return found[0]
+
+    def test_control_rewritten_frames_still_pass(self):
+        self.write_frames(self.frames())
+        self.passing()
+
+    def test_the_schema_requires_the_three_fields(self):
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+        for field in self.NULLABLE:
+            self.assertIn(field, schema["required"])
+            self.assertEqual(schema["properties"][field]["type"], ["string", "null"])
+            self.assertEqual(schema["properties"][field]["minLength"], 1)
+        self.assertEqual(set(schema["properties"]), set(E.FRAME_FIELDS))
+        self.assertEqual(set(schema["required"]), set(E.FRAME_FIELDS))
+        self.assertIs(schema["additionalProperties"], False)
+
+    def test_a_deleted_nullable_field_fails_with_updated_checksums(self):
+        for field in self.NULLABLE:
+            with self.subTest(field=field):
+                frames = self.frames()
+                frame = self.unconditional(frames)
+                del frame[field]
+                # A schema-validating consumer rejects the frame; --verify must agree with it.
+                self.assertTrue(schema_problems(json.loads(SCHEMA.read_text(encoding="utf-8")), frame))
+                self.write_frames(frames)
+                out = self.failing()
+                self.assertRegex(out, rf"fact_frames\.kafka\.jsonl:\d+: {field} is missing")
+
+    def test_an_empty_string_fails(self):
+        for field in self.NULLABLE:
+            with self.subTest(field=field):
+                frames = self.frames()
+                self.unconditional(frames)[field] = ""
+                self.write_frames(frames)
+                out = self.failing()
+                self.assertRegex(out, rf"fact_frames\.kafka\.jsonl:\d+: {field} is not null or a non-empty string")
+
+    def test_a_field_the_schema_does_not_know_fails(self):
+        frames = self.frames()
+        frames[0]["note"] = "x"
+        self.write_frames(frames)
+        self.assertIn("unexpected field 'note'", self.failing())
+        frames = self.frames()
+        frames[0]["sources"][0]["line"] = "3"
+        self.write_frames(frames)
+        self.assertIn("sources[0] has an unexpected field 'line'", self.failing())
+
+    def test_collector_and_rule_are_null_together(self):
+        frames = self.frames()
+        self.unconditional(frames)["collector_rule"] = "some-rule"
+        self.write_frames(frames)
+        self.assertIn("collector_rule is null exactly when required_collector is null", self.failing())
+
+    def test_component_and_commit_follow_the_schema(self):
+        frames = self.frames()
+        frames[0]["component"] = "zookeeper"
+        self.write_frames(frames)
+        self.assertIn("component is not one of kafka, strimzi", self.failing())
+        frames = self.frames()
+        frames[0]["sources"][0]["commit"] = "main"
+        self.write_frames(frames)
+        self.assertIn("sources[0].commit is not a 40-digit hexadecimal commit", self.failing())
+
+    def test_a_frame_in_the_file_of_the_other_component_or_a_repeated_id_fails(self):
+        frames = self.frames()
+        frames[0]["component"] = "strimzi"
+        self.write_frames(frames)
+        self.assertIn("component 'strimzi' is in the file of 'kafka'", self.failing())
+        frames = self.frames()
+        frames[1]["id"] = frames[0]["id"]
+        self.write_frames(frames)
+        self.assertIn("is already used in facts/fact_frames.kafka.jsonl:1", self.failing())
+
+
+class VerifyIndexConsistencyTests(TamperCase):
+    """The index must agree with the frame files: counts, component records and grouped ids."""
+
+    def index(self) -> dict:
+        return json.loads(self.original[self.INDEX].decode("utf-8"))
+
+    def test_control_rewritten_index_still_passes(self):
+        self.write_index(lambda i: None)
+        self.passing()
+
+    def test_fixture_index_has_every_group(self):
+        index = self.index()
+        for key in ("by_kind", "by_collector", "by_config_key", "conditional"):
+            self.assertTrue(index[key], key)
+
+    def test_a_wrong_frame_count_fails_with_updated_checksums(self):
+        self.write_index(lambda i: i.update(frames=999))
+        out = self.failing()
+        self.assertRegex(out, r"facts/kb_index\.json: frames is 999, the frame files hold \d+")
+
+    def test_an_id_that_is_in_no_frame_fails_with_updated_checksums(self):
+        def fn(index):
+            kind = sorted(index["by_kind"])[0]
+            index["by_kind"][kind] = sorted(index["by_kind"][kind] + ["kbe-ffffffffffffffff"])
+        self.write_index(fn)
+        self.assertIn("facts/kb_index.json: by_kind does not agree with the frame files", self.failing())
+
+    def test_every_grouping_is_compared(self):
+        ghost = "kbe-ffffffffffffffff"
+        cases = {
+            "by_kind": lambda i: i["by_kind"].update(ghostkind=[ghost]),
+            "by_collector": lambda i: i["by_collector"].update({"ksre:collector/ghost": [ghost]}),
+            "by_config_key": lambda i: i["by_config_key"].update({"ghost.key": [ghost]}),
+            "conditional": lambda i: i["conditional"].append(ghost),
+        }
+        for key, fn in cases.items():
+            with self.subTest(key=key):
+                self.write_index(fn)
+                self.assertRegex(self.failing(), rf"facts/kb_index\.json: {key} (does not agree|lists \d+ ids and does not agree)")
+
+    def test_a_dropped_id_fails(self):
+        def fn(index):
+            kind = sorted(index["by_kind"])[0]
+            index["by_kind"][kind] = index["by_kind"][kind][1:]
+        self.write_index(fn)
+        self.assertIn("by_kind does not agree with the frame files", self.failing())
+        self.write_index(lambda i: i["conditional"].pop())
+        self.assertIn("conditional lists", self.failing())
+
+    def test_component_records_are_compared(self):
+        for field, value in (("frames", 999), ("conditional", 999), ("version", "0.0.0"),
+                             ("file", "facts/fact_frames.other.jsonl")):
+            with self.subTest(field=field):
+                self.write_index(lambda i: i["components"]["kafka"].update({field: value}))
+                self.assertIn("components does not agree with the frame files (differs at 'kafka')", self.failing())
+        self.write_index(lambda i: i["components"].update(ghost={"frames": 0}))
+        self.assertIn("components does not agree with the frame files (differs at 'ghost')", self.failing())
+        self.write_index(lambda i: i["components"].pop("strimzi"))
+        self.assertIn("components does not agree with the frame files (differs at 'strimzi')", self.failing())
+
+    def test_an_unknown_index_field_fails(self):
+        self.write_index(lambda i: i.update(extra=1))
+        self.assertIn("facts/kb_index.json: unexpected field 'extra'", self.failing())
+
+    def test_a_removed_frame_with_updated_counts_leaves_a_stale_index(self):
+        frames = self.frames()
+        gone = frames.pop()
+
+        def also(m):
+            m["facts"]["frames"] -= 1
+            m["facts"]["conditional_frames"] -= gone["condition"] is not None
+            m["facts"]["frames_with_collector"] -= gone["required_collector"] is not None
+        self.write_frames(frames, also)
+        out = self.failing()
+        self.assertNotIn("manifest facts.", out)  # the facts block agrees; only the index is stale
+        self.assertRegex(out, r"facts/kb_index\.json: frames is \d+, the frame files hold \d+")
+
+    def test_frames_of_another_version_than_the_manifest_pins_fail(self):
+        frames = self.frames()
+        frames[0]["version"] = "0.0.1"
+        self.write_frames(frames)
+        self.assertIn("carry another version than the manifest pins", self.failing())
+
+    def test_the_index_is_rebuilt_with_the_exporter_s_own_builder(self):
+        index = self.index()
+        frames = []
+        for comp in E.FACT_COMPONENTS:
+            frames += read_jsonl(self.out / E.frames_path(comp))
+        keys = E.config_keys_of((self.out / "catalogues/kafka_config.json").read_bytes())
+        self.assertEqual(E.build_kb_index(index["components"], frames, keys), index)
+
+
+class VerifyUnlistableDirectoryTests(TempCase):
+    """A directory that cannot be listed could hide files the manifest does not name. --verify
+    reports it; os.walk would otherwise drop the error and the bundle would pass."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.export()
+
+    def verify(self, *extra: str) -> tuple:
+        rc, stdout, err = run_main(["--verify", str(self.out), *extra])
+        for text in ("Traceback", "internal error", str(self.tmp)):
+            self.assertNotIn(text, stdout + err)
+        return rc, stdout
+
+    def test_control_passes(self):
+        self.assertEqual(self.verify()[0], 0)
+
+    def test_a_listing_error_is_a_problem_even_with_the_correct_manifest_pin(self):
+        hidden = self.out / "catalogues" / "hidden.json"
+        hidden.write_text("{}", encoding="utf-8")
+        pin = sha((self.out / "manifest.json").read_bytes())
+        real_scandir = os.scandir
+        blocked = os.fspath(self.out / "catalogues")
+
+        def scandir(path="."):
+            if os.fspath(path) == blocked:
+                raise PermissionError(13, "Permission denied", os.fspath(path))
+            return real_scandir(path)
+
+        with mock.patch.object(os, "scandir", scandir):
+            rc, stdout = self.verify("--manifest-sha256", pin)
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("PROBLEM cannot list directory: catalogues: Permission denied", stdout)
+        self.assertRegex(stdout, r"(?m)^FAIL ")
+        # The hidden file itself was never seen: the listing error is the only thing that fails.
+        self.assertNotIn("hidden.json", stdout)
+        self.assertEqual(stdout.count("PROBLEM"), 1, stdout)
+
+    def test_a_directory_without_read_permission_fails(self):
+        target = self.out / "catalogues"
+        (target / "hidden.json").write_text("{}", encoding="utf-8")
+        os.chmod(target, 0o300)  # may be entered, may not be listed: every artifact still reads
+        self.addCleanup(os.chmod, target, 0o755)
+        rc, stdout = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        if os.geteuid() != 0:  # a superuser lists it anyway and finds the unlisted file instead
+            self.assertIn("cannot list directory: catalogues", stdout)
+            self.assertNotIn("artifact cannot", stdout)
+        else:
+            self.assertIn("file not in the manifest: catalogues/hidden.json", stdout)
+
+    def test_an_extra_directory_is_a_problem(self):
+        (self.out / "extra").mkdir()
+        rc, stdout = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("directory not in the manifest: extra", stdout)
+
+    def test_an_unlistable_extra_directory_is_a_problem(self):
+        extra = self.out / "extra"
+        extra.mkdir()
+        (extra / "unlisted.bin").write_bytes(b"x")
+        os.chmod(extra, 0)
+        self.addCleanup(os.chmod, extra, 0o755)
+        rc, stdout = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("directory not in the manifest: extra", stdout)
+        if os.geteuid() != 0:
+            self.assertIn("cannot list directory: extra", stdout)
+
+
 class HelperTests(unittest.TestCase):
     def test_json_walker_rejects_what_json_cannot_hold(self):
         import datetime

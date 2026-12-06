@@ -1039,6 +1039,43 @@ def config_key_matches(frames: Sequence[Dict[str, Any]], keys: Sequence[str]) ->
     return {k: sorted(v) for k, v in sorted(found.items())}
 
 
+def config_keys_of(data: bytes) -> List[str]:
+    """The keys of the entries of a config catalogue. Raises ValueError when it has none to read."""
+    try:
+        cfg = json.loads(data.decode("utf-8"))
+        return [e["key"] for e in cfg["entries"] if isinstance(e.get("key"), str)]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ValueError("no entries with keys") from None
+
+
+def build_kb_index(components: Dict[str, Dict[str, Any]], frames: Sequence[Dict[str, Any]],
+                   cfg_keys: Sequence[str]) -> Dict[str, Any]:
+    """The index of the frames. The exporter writes it; --verify rebuilds it from the frame files
+    and compares, so the two can never use different rules. Standard library only."""
+    by_kind: Dict[str, List[str]] = {}
+    by_collector: Dict[str, List[str]] = {}
+    conditional = []
+    for fr in frames:
+        by_kind.setdefault(fr["kind"], []).append(fr["id"])
+        if fr["condition"] is not None:
+            conditional.append(fr["id"])
+        if fr["required_collector"] is not None:
+            by_collector.setdefault(fr["required_collector"], []).append(fr["id"])
+    return {
+        "format": KB_INDEX_FORMAT,
+        "frames": len(frames),
+        "components": components,
+        "by_kind": {k: sorted(v) for k, v in sorted(by_kind.items())},
+        "conditional": sorted(conditional),
+        "by_collector": {k: sorted(v) for k, v in sorted(by_collector.items())},
+        "by_config_key": config_key_matches(frames, cfg_keys),
+    }
+
+
+def frames_path(component: str) -> str:
+    return f"facts/fact_frames.{component}.jsonl"
+
+
 def facts_notice(spec: Dict[str, Any], n_frames: int) -> str:
     facts, a = spec["facts"], spec["facts"]["audit"]
     kafka, strimzi = spec["upstream"]["kafka"]["version"], spec["upstream"]["strimzi"]["version"]
@@ -1154,7 +1191,7 @@ def facts_extension(spec: Dict[str, Any], ctx: Context, plan: Plan) -> None:
     for comp in FACT_COMPONENTS:
         frames = sorted(by_component[comp], key=lambda f: f["id"])
         all_frames.extend(frames)
-        path = f"facts/fact_frames.{comp}.jsonl"
+        path = frames_path(comp)
         plan.add_file(path, "".join(frame_line(f) for f in frames).encode("utf-8"), "fact_frames")
         for fr in frames:
             for src in fr["sources"]:
@@ -1173,29 +1210,13 @@ def facts_extension(spec: Dict[str, Any], ctx: Context, plan: Plan) -> None:
     if cfg_path not in plan.files:
         raise InputError(f"the bundle has no {cfg_path}; the index by config key needs it")
     try:
-        cfg = json.loads(plan.files[cfg_path][0].decode("utf-8"))
-        cfg_keys = [e["key"] for e in cfg["entries"] if isinstance(e.get("key"), str)]
-    except (ValueError, KeyError, TypeError, AttributeError):
+        cfg_keys = config_keys_of(plan.files[cfg_path][0])
+    except ValueError:
         raise InputError(f"{cfg_path} has no entries with keys") from None
 
-    by_kind: Dict[str, List[str]] = {}
-    by_collector: Dict[str, List[str]] = {}
-    conditional = []
-    for fr in all_frames:
-        by_kind.setdefault(fr["kind"], []).append(fr["id"])
-        if fr["condition"] is not None:
-            conditional.append(fr["id"])
-        if fr["required_collector"] is not None:
-            by_collector.setdefault(fr["required_collector"], []).append(fr["id"])
-    index = {
-        "format": KB_INDEX_FORMAT,
-        "frames": len(all_frames),
-        "components": components,
-        "by_kind": {k: sorted(v) for k, v in sorted(by_kind.items())},
-        "conditional": sorted(conditional),
-        "by_collector": {k: sorted(v) for k, v in sorted(by_collector.items())},
-        "by_config_key": config_key_matches(all_frames, cfg_keys),
-    }
+    index = build_kb_index(components, all_frames, cfg_keys)
+    conditional = index["conditional"]
+    by_collector = index["by_collector"]
     plan.add_file(KB_INDEX_PATH, canonical_json(index), "kb_index")
 
     frame_sources: Dict[str, Dict[str, str]] = {}
@@ -1683,6 +1704,8 @@ PROBLEM_LIMIT = 20  # problems reported per file; the rest is counted in one las
 FRAME_STR_FIELDS = ("id", "component", "kind", "claim", "title", "version")
 FRAME_NULLABLE_STR_FIELDS = ("condition", "required_collector", "collector_rule")
 FRAME_SOURCE_FIELDS = ("source", "commit", "repo", "path")
+FRAME_FIELDS = frozenset(FRAME_STR_FIELDS + FRAME_NULLABLE_STR_FIELDS + ("sources",))
+FRAMES_PATH_RE = re.compile(r"^facts/fact_frames\.([a-z0-9]+)\.jsonl$")
 
 
 class _Capped:
@@ -1702,14 +1725,28 @@ class _Capped:
 
 
 def _frame_issues(frame: Dict[str, Any]) -> List[str]:
-    """Type problems of one frame object (what the verifier reads, and the fields around it)."""
+    """Problems of one frame object, by the rules of the shipped frame schema
+    (facts/fact-frame.schema.json): every required field is present, no other field is, the three
+    nullable fields are null or a non-empty string, and collector_rule is null exactly when
+    required_collector is. An absent field is a problem; it is not read as null."""
     issues = []
     for f in FRAME_STR_FIELDS:
         if not (isinstance(frame.get(f), str) and frame[f]):
             issues.append(f"{f} is not a non-empty string")
+    if isinstance(frame.get("component"), str) and frame["component"] and frame["component"] not in FACT_COMPONENTS:
+        issues.append(f"component is not one of {', '.join(FACT_COMPONENTS)}")
+    nullable_ok = True
     for f in FRAME_NULLABLE_STR_FIELDS:
-        if not (frame.get(f) is None or isinstance(frame.get(f), str)):
-            issues.append(f"{f} is not a string or null")
+        if f not in frame:
+            issues.append(f"{f} is missing (the schema requires it; null is written as null)")
+            nullable_ok = False
+        elif not (frame[f] is None or (isinstance(frame[f], str) and frame[f])):
+            issues.append(f"{f} is not null or a non-empty string")
+            nullable_ok = False
+    if nullable_ok and (frame["required_collector"] is None) != (frame["collector_rule"] is None):
+        issues.append("collector_rule is null exactly when required_collector is null; this frame has one of them")
+    for f in sorted(set(frame) - FRAME_FIELDS, key=str):
+        issues.append(f"unexpected field {f!r}")
     srcs = frame.get("sources")
     if not (isinstance(srcs, list) and srcs):
         issues.append("sources is not a non-empty list")
@@ -1721,6 +1758,10 @@ def _frame_issues(frame: Dict[str, Any]) -> List[str]:
             for f in FRAME_SOURCE_FIELDS:
                 if not (isinstance(src.get(f), str) and src[f]):
                     issues.append(f"sources[{i}].{f} is not a non-empty string")
+            if isinstance(src.get("commit"), str) and src["commit"] and not COMMIT_RE.match(src["commit"]):
+                issues.append(f"sources[{i}].commit is not a 40-digit hexadecimal commit")
+            for f in sorted(set(src) - set(FRAME_SOURCE_FIELDS), key=str):
+                issues.append(f"sources[{i}] has an unexpected field {f!r}")
     return issues
 
 
@@ -1743,6 +1784,64 @@ def _kb_index_issues(index: Any) -> List[str]:
     cond = index.get("conditional")
     if not (isinstance(cond, list) and all(isinstance(x, str) for x in cond)):
         issues.append("conditional is not a list of strings")
+    return issues
+
+
+def _differing_keys(found: Any, expected: Dict[str, Any]) -> str:
+    """Up to three keys on which two objects differ, for a problem line."""
+    keys = sorted(k for k in set(found) | set(expected) if found.get(k) != expected.get(k))
+    more = f" and {len(keys) - 3} more" if len(keys) > 3 else ""
+    return ", ".join(repr(k) for k in keys[:3]) + more
+
+
+def _kb_index_disagreements(index: Dict[str, Any], parsed: Dict[str, List[Dict[str, Any]]],
+                            files: Dict[str, bytes], manifest: Dict[str, Any]) -> List[str]:
+    """Rebuild the index from the parsed frames with the exporter's own builder and compare.
+
+    parsed: fact-frame path -> its frames, every one already checked by _frame_issues. An index
+    whose counts, component records or grouped ids differ from the frames is a problem, whatever
+    its checksum says."""
+    issues = []
+    upstream = manifest.get("upstream")
+    components: Dict[str, Dict[str, Any]] = {}
+    all_frames: List[Dict[str, Any]] = []
+    for path in sorted(parsed):
+        comp = FRAMES_PATH_RE.match(path).group(1)
+        frames = parsed[path]
+        item = upstream.get(comp) if isinstance(upstream, dict) else None
+        version = item.get("version") if isinstance(item, dict) else None
+        if not isinstance(version, str):
+            issues.append(f"cannot check components.{comp}: the manifest has no upstream version of {comp}")
+        other = [fr for fr in frames if isinstance(version, str) and fr["version"] != version]
+        if other:
+            issues.append(f"{len(other)} frame(s) of {comp} carry another version than the manifest pins "
+                          f"({version!r}); the first is {other[0]['id']}")
+        components[comp] = {"version": version, "file": path, "frames": len(frames),
+                            "conditional": sum(1 for f in frames if f["condition"] is not None)}
+        all_frames.extend(frames)
+    cfg_path = f"catalogues/{CONFIG_CATALOGUE}.json"
+    cfg_keys: Optional[List[str]] = None
+    if cfg_path in files:
+        try:
+            cfg_keys = config_keys_of(files[cfg_path])
+        except ValueError:
+            pass
+    if cfg_keys is None:
+        issues.append(f"cannot check by_config_key: {cfg_path} is missing, was refused or has no keys")
+    expected = build_kb_index(components, all_frames, cfg_keys or [])
+    for key in sorted(set(index) - set(expected), key=str):
+        issues.append(f"unexpected field {key!r}")
+    if index["frames"] != expected["frames"]:
+        issues.append(f"frames is {index['frames']}, the frame files hold {expected['frames']}")
+    if index["conditional"] != expected["conditional"]:
+        issues.append(f"conditional lists {len(index['conditional'])} ids and does not agree with the "
+                      f"frame files, which give {len(expected['conditional'])}")
+    for key in ("components", "by_kind", "by_collector", "by_config_key"):
+        if key == "by_config_key" and cfg_keys is None:
+            continue
+        if index[key] != expected[key]:
+            issues.append(f"{key} does not agree with the frame files (differs at "
+                          f"{_differing_keys(index[key], expected[key])})")
     return issues
 
 
@@ -1792,12 +1891,21 @@ def _verify_facts(files: Dict[str, bytes], manifest: Dict[str, Any], problems: L
     total = conditional = with_collector = 0
     bad_sources = set()
     countable = True
+    # What the index is rebuilt from: the frames of each file, kept only while every frame is sound.
+    frames_sound = True
+    parsed: Dict[str, List[Dict[str, Any]]] = {}
+    seen_ids: Dict[str, str] = {}
     for path in roles.get("fact_frames", []):
         if path not in files:
             problems.append(f"cannot check the facts: fact-frame file {path} is missing or was refused")
             countable = False
             continue
         capped = _Capped(problems, path)
+        named = FRAMES_PATH_RE.match(path)
+        if not named:
+            problems.append(f"fact-frame file {path} is not named facts/fact_frames.<component>.jsonl")
+            frames_sound = False
+        parsed[path] = []
         try:
             lines = files[path].decode("utf-8").split("\n")
         except UnicodeDecodeError:
@@ -1811,12 +1919,26 @@ def _verify_facts(files: Dict[str, bytes], manifest: Dict[str, Any], problems: L
                 frame = json.loads(raw)
             except (ValueError, RecursionError):
                 capped.add(f"{path}:{lineno}: not valid JSON")
+                frames_sound = False
                 continue
             if not isinstance(frame, dict):
                 capped.add(f"{path}:{lineno}: the frame is not a JSON object")
+                frames_sound = False
                 continue
-            for issue in _frame_issues(frame):
+            issues = _frame_issues(frame)
+            if not issues:
+                if named and frame["component"] != named.group(1):
+                    issues.append(f"component {frame['component']!r} is in the file of {named.group(1)!r}")
+                if frame["id"] in seen_ids:
+                    issues.append(f"id {frame['id']!r} is already used in {seen_ids[frame['id']]}")
+                else:
+                    seen_ids[frame["id"]] = f"{path}:{lineno}"
+            for issue in issues:
                 capped.add(f"{path}:{lineno}: {issue}")
+            if issues:
+                frames_sound = False
+            else:
+                parsed[path].append(frame)
             total += 1
             conditional += frame.get("condition") is not None
             with_collector += frame.get("required_collector") is not None
@@ -1839,8 +1961,15 @@ def _verify_facts(files: Dict[str, bytes], manifest: Dict[str, Any], problems: L
             problems.append(f"{path}: not valid UTF-8 JSON")
             continue
         capped = _Capped(problems, path)
-        for issue in _kb_index_issues(index):
+        issues = _kb_index_issues(index)
+        for issue in issues:
             capped.add(f"{path}: {issue}")
+        if not issues:
+            if countable and frames_sound:
+                for issue in _kb_index_disagreements(index, parsed, files, manifest):
+                    capped.add(f"{path}: {issue}")
+            else:
+                capped.add(f"{path}: cannot be compared with the frame files, which have problems")
         capped.finish()
     if not countable:
         return
@@ -1932,13 +2061,33 @@ def _verify_content(manifest: Dict[str, Any], problems: List[str]) -> None:
 
 
 def _verify_tree(directory: Path, listed: set, problems: List[str]) -> None:
-    """Every entry of the bundle folder must be a regular file or a plain directory."""
-    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+    """Every entry of the bundle folder must be a regular file or a plain directory, and the whole
+    folder must be listable: a directory that cannot be read could hide files that the manifest
+    does not list, so it is a problem and never skipped. A directory that holds no listed file is
+    a problem too."""
+    listed_dirs = set()
+    for rel in listed:
+        parts = rel.split("/")[:-1] if isinstance(rel, str) else []
+        for i in range(1, len(parts) + 1):
+            listed_dirs.add("/".join(parts[:i]))
+
+    def on_error(exc: OSError) -> None:
+        # os.walk calls this when it cannot list a directory; without it the error is dropped.
+        try:
+            rel = Path(exc.filename).relative_to(directory).as_posix()
+        except (TypeError, ValueError):
+            rel = "."
+        problems.append(f"cannot list directory: {rel}: {exc.strerror or 'I/O error'}")
+
+    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False, onerror=on_error):
         dirnames.sort()
         for dname in dirnames:
             full = Path(dirpath) / dname
+            rel = full.relative_to(directory).as_posix()
             if full.is_symlink():
-                problems.append(f"directory is a symlink: {full.relative_to(directory).as_posix()}")
+                problems.append(f"directory is a symlink: {rel}")
+            elif rel not in listed_dirs:
+                problems.append(f"directory not in the manifest: {rel}")
         for fname in sorted(filenames):
             full = Path(dirpath) / fname
             rel = full.relative_to(directory).as_posix()
