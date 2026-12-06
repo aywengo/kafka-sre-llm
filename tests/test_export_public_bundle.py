@@ -6,6 +6,7 @@ directories. Nothing here reads a git-ignored file, and nothing is skipped.
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import hashlib
 import io
@@ -2362,6 +2363,410 @@ class SymlinkInputTests(TempCase):
         rc, _, err = run_main(args)
         self.assertEqual(rc, 0, err)
         self.assertEqual(tree(out_direct), tree(out_via_link))
+
+
+# ---------------------------------------------------------------------------------------
+# --verify reads only what passed the path checks (review fixes 1 to 3)
+
+
+@contextlib.contextmanager
+def recorded_reads():
+    """Record the real path of every file opened through open, Path.open, Path.read_bytes,
+    Path.read_text and os.open while the block runs."""
+    seen: list = []
+    real_open, real_path_open = builtins.open, Path.open
+    real_rb, real_rt, real_osopen = Path.read_bytes, Path.read_text, os.open
+
+    def note(path):
+        try:
+            seen.append(os.path.realpath(os.fspath(path)))
+        except TypeError:  # a file descriptor
+            pass
+
+    def r_open(file, *a, **k):
+        note(file)
+        return real_open(file, *a, **k)
+
+    def r_path_open(self, *a, **k):
+        if not inside:
+            note(self)
+        return real_path_open(self, *a, **k)
+
+    inside = []  # Path.read_bytes and read_text call Path.open: count one read, not two
+
+    def r_rb(self):
+        note(self)
+        inside.append(1)
+        try:
+            return real_rb(self)
+        finally:
+            inside.pop()
+
+    def r_rt(self, *a, **k):
+        note(self)
+        inside.append(1)
+        try:
+            return real_rt(self, *a, **k)
+        finally:
+            inside.pop()
+
+    def r_osopen(path, *a, **k):
+        note(path)
+        return real_osopen(path, *a, **k)
+
+    with mock.patch.object(builtins, "open", r_open), mock.patch.object(Path, "open", r_path_open), \
+            mock.patch.object(Path, "read_bytes", r_rb), mock.patch.object(Path, "read_text", r_rt), \
+            mock.patch.object(os, "open", r_osopen):
+        yield seen
+
+
+class VerifyReadDisciplineTests(TempCase):
+    """--verify opens no file unless its manifest path passed safe_relative and a component-wise
+    lstat check under the bundle directory (no symlink component, a regular file at the end)."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.export()
+        self.outside = self.tmp / "outside"
+        self.outside.mkdir()
+
+    def verify(self, directory=None, *extra):
+        with recorded_reads() as seen:
+            rc, stdout, err = run_main(["--verify", str(directory or self.out), *extra])
+        return rc, stdout, err, seen
+
+    def assert_never_read(self, seen, *forbidden: Path):
+        """No recorded path is below any of the forbidden paths (compared by real path)."""
+        for f in forbidden:
+            base = os.path.realpath(f)
+            for path in seen:
+                self.assertFalse(path == base or path.startswith(base + os.sep),
+                                 f"{path} was opened")
+
+    def test_a_fresh_export_and_a_bundle_reached_through_a_symlink_verify(self):
+        rc, stdout, err, _ = self.verify()
+        self.assertEqual((rc, err), (0, ""), stdout)
+        self.assertIn("PASS", stdout)
+        link = self.tmp / "bundle_link"
+        os.symlink(self.out, link)
+        rc, stdout, err, _ = self.verify(link)
+        self.assertEqual(rc, 0, stdout)
+        self.assertIn("PASS", stdout)
+
+    def test_dot_dot_path_in_fact_frames_is_never_opened(self):
+        data = (self.out / "facts" / "fact_frames.kafka.jsonl").read_bytes()
+        (self.tmp / "outside.jsonl").write_bytes(data)
+
+        def move(m):
+            for a in m["artifacts"]:
+                if a["path"] == "facts/fact_frames.kafka.jsonl":
+                    a["path"] = "../outside.jsonl"
+        rewrite_consistently(self.out, move)
+        rc, stdout, _, seen = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("'..'", stdout)
+        self.assert_never_read(seen, self.tmp / "outside.jsonl")
+
+    def test_absolute_paths_in_facts_roles_are_never_opened(self):
+        for rel in ("facts/fact_frames.kafka.jsonl", "facts/kb_index.json", "facts/fact-frame.schema.json"):
+            with self.subTest(rel=rel):
+                out = self.export()
+                target = self.outside / Path(rel).name
+                shutil.copy(out / rel, target)
+
+                def move(m, rel=rel, target=target):
+                    for a in m["artifacts"]:
+                        if a["path"] == rel:
+                            a["path"] = str(target)
+                rewrite_consistently(out, move)
+                rc, stdout, _, seen = self.verify(out)
+                self.assertEqual(rc, 1, stdout)
+                self.assertIn("absolute path", stdout)
+                self.assertNotIn(str(self.tmp), stdout.replace(str(target), ""))
+                self.assert_never_read(seen, self.outside)
+
+    def test_a_symlinked_intermediate_directory_is_refused_without_reading_through_it(self):
+        for name in ("facts", "catalogues"):
+            with self.subTest(name=name):
+                out = self.export()
+                copy = self.tmp / f"copy_of_{name}_{self.counter}"
+                shutil.copytree(out / name, copy)  # identical contents: every hash matches
+                shutil.rmtree(out / name)
+                os.symlink(copy, out / name)
+                rc, stdout, _, seen = self.verify(out)
+                self.assertEqual(rc, 1, stdout)
+                self.assertIn(f"has a symlink component ({name})", stdout)
+                self.assertNotIn("sha256 mismatch", stdout)
+                self.assert_never_read(seen, copy)
+
+    def test_an_intermediate_component_that_is_a_file_is_refused(self):
+        def nest(m):
+            for a in m["artifacts"]:
+                if a["path"] == "catalogues/alpha.json":
+                    a["path"] = "NOTICE/alpha.json"
+        rewrite_consistently(self.out, nest)
+        rc, stdout, _, _ = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("NOTICE is not a directory", stdout)
+
+    def test_sha256sums_as_a_symlink_is_not_read(self):
+        outside = self.outside / "SHA256SUMS"
+        outside.write_bytes((self.out / "SHA256SUMS").read_bytes())
+        (self.out / "SHA256SUMS").unlink()
+        os.symlink(outside, self.out / "SHA256SUMS")
+        rc, stdout, _, seen = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("SHA256SUMS cannot be read", stdout)
+        self.assert_never_read(seen, outside)
+
+    def test_sha256sums_as_a_directory_fails(self):
+        (self.out / "SHA256SUMS").unlink()
+        (self.out / "SHA256SUMS").mkdir()
+        rc, stdout, _, _ = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("SHA256SUMS cannot be read", stdout)
+
+    def test_sha256sums_as_a_fifo_is_not_opened(self):
+        (self.out / "SHA256SUMS").unlink()
+        os.mkfifo(self.out / "SHA256SUMS")
+        # A subprocess with a timeout: a FIFO that was opened for reading would block for ever.
+        proc = subprocess.run([sys.executable, str(SCRIPTS / "export_public_bundle.py"),
+                               "--verify", str(self.out)],
+                              capture_output=True, text=True, timeout=60, cwd=self.tmp)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("SHA256SUMS cannot be read", proc.stdout)
+
+    def test_a_symlinked_manifest_is_not_read_at_all(self):
+        outside = self.outside / "manifest.json"
+        shutil.move(self.out / "manifest.json", outside)
+        os.symlink(outside, self.out / "manifest.json")
+        digest = sha(outside.read_bytes())
+        record = self.tmp / "record.json"
+        shutil.copy(outside, record)
+        for extra in ((), ("--record", str(record)), ("--manifest-sha256", digest),
+                      ("--record", str(record), "--manifest-sha256", digest)):
+            with self.subTest(extra=extra):
+                rc, stdout, _, seen = self.verify(self.out, *extra)
+                self.assertEqual(rc, 1, stdout)
+                self.assertIn("manifest.json is a symlink", stdout)
+                self.assertNotIn(digest, stdout)
+                self.assertNotRegex(stdout, r"manifest_sha256=[0-9a-f]{64}")
+                self.assert_never_read(seen, outside)
+                if extra:
+                    self.assertIn("not possible", stdout)
+
+    def test_a_directory_as_manifest_is_not_read(self):
+        (self.out / "manifest.json").unlink()
+        (self.out / "manifest.json").mkdir()
+        rc, stdout, _, _ = self.verify(self.out, "--manifest-sha256", "0" * 64)
+        self.assertEqual(rc, 1, stdout)
+        self.assertNotRegex(stdout, r"manifest_sha256=[0-9a-f]{64}")
+
+    def test_the_manifest_is_read_once_and_the_hash_is_of_those_bytes(self):
+        raw = (self.out / "manifest.json").read_bytes()
+        with recorded_reads() as seen:
+            rc, stdout, _ = run_main(["--verify", str(self.out), "--manifest-sha256", sha(raw)])
+        self.assertEqual(rc, 0, stdout)
+        self.assertIn(f"manifest_sha256={sha(raw)}", stdout)
+        self.assertEqual(seen.count(os.path.realpath(self.out / "manifest.json")), 1)
+
+    def test_bytes_must_be_a_non_negative_int_and_not_a_bool(self):
+        (self.out / "NOTICE").write_bytes(b"x")  # one byte, so that True == 1 would pass the size check
+
+        def set_bytes(value):
+            def fn(m):
+                for a in m["artifacts"]:
+                    if a["path"] == "NOTICE":
+                        a["sha256"], a["bytes"] = sha(b"x"), value
+            return fn
+        rewrite_consistently(self.out, set_bytes(1))
+        rc, stdout, _, _ = self.verify()
+        self.assertEqual(rc, 0, stdout)  # control: the honest value passes
+        for value in (True, False, -1, 1.0, "12", None):
+            with self.subTest(value=value):
+                rewrite_consistently(self.out, set_bytes(value))
+                rc, stdout, _, _ = self.verify()
+                self.assertEqual(rc, 1, stdout)
+                self.assertIn("malformed artifact entry", stdout)
+
+    def test_facts_integers_must_be_non_negative_ints_and_not_bools(self):
+        for field in ("frames", "conditional_frames", "frames_with_collector"):
+            for value in (True, -1, 1.0, "3"):
+                with self.subTest(field=field, value=value):
+                    out = self.export()
+                    rewrite_consistently(out, lambda m: m["facts"].update({field: value}))
+                    rc, stdout, _, _ = self.verify(out)
+                    self.assertEqual(rc, 1, stdout)
+                    self.assertIn(f"facts.{field} is not a non-negative integer", stdout)
+        for field in ("sample_size", "rated_ok", "bar_fixed_beforehand"):
+            for value in (True, -1, 1.5):
+                with self.subTest(audit=field, value=value):
+                    out = self.export()
+                    rewrite_consistently(out, lambda m: m["facts"]["audit"].update({field: value}))
+                    rc, stdout, _, _ = self.verify(out)
+                    self.assertEqual(rc, 1, stdout)
+                    self.assertIn(f"facts.audit.{field} is not a non-negative integer", stdout)
+
+    def test_a_missing_frame_file_is_reported_not_opened(self):
+        (self.out / "facts" / "fact_frames.kafka.jsonl").unlink()
+        rc, stdout, _, _ = self.verify()
+        self.assertEqual(rc, 1, stdout)
+        self.assertIn("artifact missing: facts/fact_frames.kafka.jsonl", stdout)
+        self.assertIn("cannot check the facts", stdout)
+
+    def test_read_bundle_file_refuses_what_is_not_plain(self):
+        d = self.out
+        data, kind, _ = E.read_bundle_file(d, "NOTICE")
+        self.assertEqual((data is not None, kind), (True, None))
+        for rel, expected in (("nothing", "missing"), ("../x", "refused"), ("/etc/hosts", "refused"),
+                              ("facts", "refused"), ("NOTICE/x", "refused")):
+            data, kind, message = E.read_bundle_file(d, rel)
+            self.assertEqual((data, kind), (None, expected), rel)
+            self.assertNotIn(str(self.tmp), message)
+
+
+class VerifyMalformedContentTests(TempCase):
+    """--verify collects a problem for malformed frame, index and manifest content; it never raises."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.export()
+
+    def replace_artifact(self, rel: str, data: bytes) -> None:
+        (self.out / rel).write_bytes(data)
+
+        def fn(m):
+            for a in m["artifacts"]:
+                if a["path"] == rel:
+                    a["sha256"], a["bytes"] = sha(data), len(data)
+        rewrite_consistently(self.out, fn)
+
+    def frame_lines(self, rel="facts/fact_frames.kafka.jsonl") -> list:
+        return [l for l in (self.out / rel).read_text(encoding="utf-8").split("\n") if l]
+
+    def change_first_frame(self, fn_or_raw, rel="facts/fact_frames.kafka.jsonl"):
+        lines = self.frame_lines(rel)
+        if callable(fn_or_raw):
+            frame = json.loads(lines[0])
+            fn_or_raw(frame)
+            lines[0] = json.dumps(frame, sort_keys=True)
+        else:
+            lines[0] = fn_or_raw
+        self.replace_artifact(rel, ("\n".join(lines) + "\n").encode("utf-8"))
+
+    def failing(self) -> str:
+        rc, stdout, err = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 1, stdout + err)
+        self.assertRegex(stdout, r"(?m)^FAIL ")
+        for text in ("Traceback", "internal error"):
+            self.assertNotIn(text, stdout + err)
+        return stdout
+
+    def test_control_unchanged_frames_still_pass(self):
+        self.change_first_frame(lambda f: None)
+        rc, stdout, _ = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 0, stdout)
+
+    def test_frame_sources_null_empty_list_of_null_and_string(self):
+        for value in (None, [], [None], "x", [{"source": 5, "commit": "c", "repo": "r", "path": "p"}],
+                      [{"source": "s"}], [["s"]]):
+            with self.subTest(value=value):
+                self.change_first_frame(lambda f: f.update(sources=value))
+                out = self.failing()
+                self.assertIn("facts/fact_frames.kafka.jsonl:1: sources", out)
+
+    def test_frame_line_that_is_an_array_or_not_json(self):
+        self.change_first_frame("[1, 2]")
+        self.assertIn("fact_frames.kafka.jsonl:1: the frame is not a JSON object", self.failing())
+        self.change_first_frame("{not json")
+        self.assertIn("fact_frames.kafka.jsonl:1: not valid JSON", self.failing())
+        self.change_first_frame("[" * 100000)  # deeper than the parser allows
+        self.assertIn("fact_frames.kafka.jsonl:1: not valid JSON", self.failing())
+
+    def test_frame_field_types(self):
+        for field, value in (("id", 5), ("component", None), ("required_collector", 7),
+                             ("condition", ["x"]), ("collector_rule", 1), ("kind", 3)):
+            with self.subTest(field=field):
+                self.change_first_frame(lambda f: f.update({field: value}))
+                self.assertIn(f"fact_frames.kafka.jsonl:1: {field} is not", self.failing())
+
+    def test_frame_source_reference_that_is_a_list_is_not_hashed(self):
+        self.change_first_frame(lambda f: f["sources"][0].update(source=["a"]))
+        self.assertIn("sources[0].source is not a non-empty string", self.failing())
+
+    def test_many_bad_lines_are_capped(self):
+        rel = "facts/fact_frames.kafka.jsonl"
+        n = len(self.frame_lines(rel))
+        self.replace_artifact(rel, b"[]\n" * 100)
+        out = self.failing()
+        self.assertEqual(out.count("is not a JSON object"), E.PROBLEM_LIMIT)
+        self.assertIn(f"{rel}: and {100 - E.PROBLEM_LIMIT} more problems", out)
+        self.assertGreater(n, 0)
+
+    def test_frame_file_that_is_not_utf8(self):
+        self.replace_artifact("facts/fact_frames.kafka.jsonl", b"\xff\xfe\n")
+        self.assertIn("not valid UTF-8", self.failing())
+
+    def test_kb_index_wrong_types(self):
+        rel = "facts/kb_index.json"
+        good = json.loads((self.out / rel).read_text(encoding="utf-8"))
+        for name, value in (("by_collector", None), ("by_kind", {"x": "y"}), ("conditional", {}),
+                            ("components", []), ("frames", True), ("by_config_key", {"k": [1]}),
+                            ("format", "x")):
+            with self.subTest(field=name):
+                index = dict(good)
+                index[name] = value
+                self.replace_artifact(rel, E.canonical_json(index))
+                self.assertIn(f"{rel}: {name} is not" if name != "format" else f"{rel}: format is not",
+                              self.failing())
+        self.replace_artifact(rel, E.canonical_json([1, 2]))
+        self.assertIn(f"{rel}: the index is not an object", self.failing())
+        self.replace_artifact(rel, b"nope")
+        self.assertIn(f"{rel}: not valid UTF-8 JSON", self.failing())
+
+    def test_manifest_wrong_types(self):
+        cases = {
+            "facts null": lambda m: m.update(facts=None),
+            "facts.sources null": lambda m: m["facts"].update(sources=None),
+            "facts.audit list": lambda m: m["facts"].update(audit=[]),
+            "facts.sources item": lambda m: m["facts"]["sources"].update(x=None),
+            "artifacts null item": lambda m: m["artifacts"].append(None),
+            "artifact path number": lambda m: m["artifacts"][0].update(path=5),
+            "artifact role number": lambda m: m["artifacts"][0].update(role=5),
+            "content_sources list": lambda m: m.update(content_sources=[]),
+            "content_sources item": lambda m: m["content_sources"].update(x=None),
+            "content_sources artifacts": lambda m: next(iter(m["content_sources"].values())).update(artifacts=[5]),
+            "inputs null": lambda m: m.update(inputs=None),
+            "counts list": lambda m: m.update(counts=[]),
+            "counts bool": lambda m: m["counts"].update(artifacts=True),
+            "upstream list": lambda m: m.update(upstream=[]),
+            "artifacts string": lambda m: m.update(artifacts="x"),
+        }
+        for name, fn in cases.items():
+            with self.subTest(name):
+                self.out = self.export()
+                m = self.manifest(self.out)
+                fn(m)
+                entries = [(a["sha256"], a["path"]) for a in m["artifacts"]
+                           if isinstance(a, dict) and isinstance(a.get("path"), str)] \
+                    if isinstance(m["artifacts"], list) else []
+                if isinstance(m["artifacts"], list):
+                    m["bundle_sha256"] = sha(E.sums_text(entries).encode("utf-8"))
+                raw = E.canonical_json(m)
+                (self.out / "manifest.json").write_bytes(raw)
+                (self.out / "SHA256SUMS").write_bytes(
+                    E.sums_text(entries + [(sha(raw), "manifest.json")]).encode("utf-8"))
+                self.failing()
+
+    def test_the_last_line_net_is_one_line_without_the_message(self):
+        secret = "/some/absolute/path"
+        with mock.patch.object(E, "verify_bundle", side_effect=KeyError(secret)):
+            rc, stdout, err = run_main(["--verify", str(self.out)])
+        self.assertEqual(rc, 1)
+        self.assertIn("PROBLEM internal error while verifying: KeyError\n", stdout)
+        self.assertNotIn(secret, stdout + err)
+        self.assertNotIn("Traceback", stdout + err)
+        self.assertEqual(len([l for l in stdout.splitlines() if l.startswith("PROBLEM")]), 1)
 
 
 class HelperTests(unittest.TestCase):

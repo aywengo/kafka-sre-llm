@@ -284,6 +284,14 @@ what `content_sources` gives, and `facts.sources` agrees with `content_sources`)
 when the hash differs, so a consumer can pin one string without the record file. `--verify DIR --record FILE` adds step 7 and exits 1 on a
 difference.
 
+`--verify` reads a file only after its path was checked: the manifest path is relative, no component
+below the bundle folder is a symlink, and the file is a regular file (the bundle folder itself may be
+given through a symlink). A `manifest.json` or `SHA256SUMS` that is a symlink or not a regular file is
+not read. In that case the last line prints `manifest_sha256=unavailable`, and the `--record` and
+`--manifest-sha256` comparisons are reported as not possible (exit 1). Malformed frame, index or
+manifest content (a wrong type, a line that is not a JSON object) is reported as a problem with the
+file and line, at most 20 per file, never as a crash.
+
 ## The 0.1.0 reference record
 
 The payload is not committed. The catalogues, schema slices and frames come to about 16 MB, and they

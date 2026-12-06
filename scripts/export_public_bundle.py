@@ -1627,6 +1627,48 @@ FACTS_INT_FIELDS = ("frames", "conditional_frames", "frames_with_collector")
 FACTS_ROLE_COUNTS = {"fact_frames": 2, "kb_index": 1, "frame_schema": 1}
 
 
+def _is_count(value: Any) -> bool:
+    """An integer that is not a bool and not negative (True and False are ints in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def read_bundle_file(directory: Path, rel: str) -> Tuple[Optional[bytes], Optional[str], str]:
+    """Read one file below a bundle directory, refusing anything but plain directories and a
+    regular file. Returns (data, kind, message): data is None when the file was refused or cannot
+    be read; kind is None, "missing", "refused" or "io"; message names the path as given.
+
+    Every component below the directory is checked by lstat before any read: the path must pass
+    safe_relative, each intermediate component must be a real directory (not a symlink), and the
+    leaf must be a regular file (not a symlink, a directory or a FIFO; a FIFO is never opened).
+    The directory itself may be reached through a symlink, as the data root on the export side."""
+    try:
+        safe_relative(rel, "artifact")
+    except InputError as exc:
+        return None, "refused", str(exc)
+    parts = rel.split("/")
+    current = Path(directory)
+    for i, part in enumerate(parts):
+        current = current / part
+        sub = "/".join(parts[:i + 1])
+        try:
+            mode = os.lstat(current).st_mode
+        except FileNotFoundError:
+            return None, "missing", f"artifact missing: {rel}"
+        except OSError as exc:
+            return None, "io", f"artifact cannot be inspected: {rel}: {exc.strerror or 'I/O error'}"
+        if stat.S_ISLNK(mode):
+            return None, "refused", f"artifact {rel} has a symlink component ({sub}); refused"
+        if i < len(parts) - 1:
+            if not stat.S_ISDIR(mode):
+                return None, "refused", f"artifact {rel}: {sub} is not a directory"
+        elif not stat.S_ISREG(mode):
+            return None, "refused", f"artifact is not a regular file: {rel}"
+    try:
+        return current.read_bytes(), None, ""
+    except OSError as exc:
+        return None, "io", f"artifact cannot be read: {rel}: {exc.strerror or 'I/O error'}"
+
+
 def _roles_of(manifest: Dict[str, Any]) -> Dict[str, List[str]]:
     """Role -> paths of the well-formed artifact entries of a manifest."""
     roles: Dict[str, List[str]] = {}
@@ -1637,8 +1679,78 @@ def _roles_of(manifest: Dict[str, Any]) -> Dict[str, List[str]]:
     return roles
 
 
-def _verify_facts(directory: Path, manifest: Dict[str, Any], problems: List[str]) -> None:
-    """Check the manifest's facts block against the frame files. Standard library only."""
+PROBLEM_LIMIT = 20  # problems reported per file; the rest is counted in one last line
+FRAME_STR_FIELDS = ("id", "component", "kind", "claim", "title", "version")
+FRAME_NULLABLE_STR_FIELDS = ("condition", "required_collector", "collector_rule")
+FRAME_SOURCE_FIELDS = ("source", "commit", "repo", "path")
+
+
+class _Capped:
+    """Collect the problems of one file; report at most PROBLEM_LIMIT, then 'and N more'."""
+
+    def __init__(self, problems: List[str], label: str):
+        self.problems, self.label, self.n = problems, label, 0
+
+    def add(self, text: str) -> None:
+        self.n += 1
+        if self.n <= PROBLEM_LIMIT:
+            self.problems.append(text)
+
+    def finish(self) -> None:
+        if self.n > PROBLEM_LIMIT:
+            self.problems.append(f"{self.label}: and {self.n - PROBLEM_LIMIT} more problems")
+
+
+def _frame_issues(frame: Dict[str, Any]) -> List[str]:
+    """Type problems of one frame object (what the verifier reads, and the fields around it)."""
+    issues = []
+    for f in FRAME_STR_FIELDS:
+        if not (isinstance(frame.get(f), str) and frame[f]):
+            issues.append(f"{f} is not a non-empty string")
+    for f in FRAME_NULLABLE_STR_FIELDS:
+        if not (frame.get(f) is None or isinstance(frame.get(f), str)):
+            issues.append(f"{f} is not a string or null")
+    srcs = frame.get("sources")
+    if not (isinstance(srcs, list) and srcs):
+        issues.append("sources is not a non-empty list")
+    else:
+        for i, src in enumerate(srcs):
+            if not isinstance(src, dict):
+                issues.append(f"sources[{i}] is not an object")
+                continue
+            for f in FRAME_SOURCE_FIELDS:
+                if not (isinstance(src.get(f), str) and src[f]):
+                    issues.append(f"sources[{i}].{f} is not a non-empty string")
+    return issues
+
+
+def _kb_index_issues(index: Any) -> List[str]:
+    if not isinstance(index, dict):
+        return ["the index is not an object"]
+    issues = []
+    if index.get("format") != KB_INDEX_FORMAT:
+        issues.append(f"format is not {KB_INDEX_FORMAT}")
+    if not _is_count(index.get("frames")):
+        issues.append("frames is not a non-negative integer")
+    comps = index.get("components")
+    if not (isinstance(comps, dict) and all(isinstance(v, dict) for v in comps.values())):
+        issues.append("components is not an object of objects")
+    for f in ("by_kind", "by_collector", "by_config_key"):
+        block = index.get(f)
+        if not (isinstance(block, dict) and all(
+                isinstance(v, list) and all(isinstance(x, str) for x in v) for v in block.values())):
+            issues.append(f"{f} is not an object of lists of strings")
+    cond = index.get("conditional")
+    if not (isinstance(cond, list) and all(isinstance(x, str) for x in cond)):
+        issues.append("conditional is not a list of strings")
+    return issues
+
+
+def _verify_facts(files: Dict[str, bytes], manifest: Dict[str, Any], problems: List[str]) -> None:
+    """Check the manifest's facts block against the frame files. Standard library only.
+
+    files: path -> bytes of the artifacts that verify_bundle read through read_bundle_file. This
+    function opens nothing itself."""
     facts = manifest.get("facts")
     if not isinstance(facts, dict):
         if "facts" in manifest:
@@ -1648,7 +1760,7 @@ def _verify_facts(directory: Path, manifest: Dict[str, Any], problems: List[str]
         if not (isinstance(facts.get(f), str) and SHA256_RE.match(facts[f])):
             problems.append(f"manifest facts.{f} is not a sha256")
     for f in FACTS_INT_FIELDS:
-        if not (isinstance(facts.get(f), int) and not isinstance(facts.get(f), bool) and facts[f] >= 0):
+        if not _is_count(facts.get(f)):
             problems.append(f"manifest facts.{f} is not a non-negative integer")
     ds = facts.get("dataset")
     if not (isinstance(ds, dict) and all(isinstance(ds.get(k), str) and ds[k] for k in ("repo", "revision"))):
@@ -1658,8 +1770,8 @@ def _verify_facts(directory: Path, manifest: Dict[str, Any], problems: List[str]
         problems.append("manifest facts.audit is missing")
     else:
         for f in ("sample_size", "rated_ok", "rated_partial", "rated_wrong", "bar_fixed_beforehand"):
-            if not (isinstance(audit.get(f), int) and not isinstance(audit.get(f), bool)):
-                problems.append(f"manifest facts.audit.{f} is not an integer")
+            if not _is_count(audit.get(f)):
+                problems.append(f"manifest facts.audit.{f} is not a non-negative integer")
         if not isinstance(audit.get("bar_met"), bool):
             problems.append("manifest facts.audit.bar_met is not true or false")
     src_block = facts.get("sources")
@@ -1679,23 +1791,58 @@ def _verify_facts(directory: Path, manifest: Dict[str, Any], problems: List[str]
             problems.append(f"expected {n} artifact(s) with role {role}, found {len(roles.get(role, []))}")
     total = conditional = with_collector = 0
     bad_sources = set()
-    try:
-        for path in roles.get("fact_frames", []):
-            with open(directory / path, "rb") as fh:
-                for raw in fh.read().decode("utf-8").split("\n"):
-                    if not raw:
-                        continue
-                    frame = json.loads(raw)
-                    total += 1
-                    conditional += frame.get("condition") is not None
-                    with_collector += frame.get("required_collector") is not None
-                    for src in frame.get("sources", []):
-                        ref = src_block.get(src.get("source"))
-                        if not (isinstance(ref, dict) and ref.get("repo") == src.get("repo")
-                                and ref.get("commit") == src.get("commit")):
-                            bad_sources.add(str(src.get("source")))
-    except (OSError, ValueError, AttributeError):
-        problems.append("a fact-frame file cannot be read as JSON lines")
+    countable = True
+    for path in roles.get("fact_frames", []):
+        if path not in files:
+            problems.append(f"cannot check the facts: fact-frame file {path} is missing or was refused")
+            countable = False
+            continue
+        capped = _Capped(problems, path)
+        try:
+            lines = files[path].decode("utf-8").split("\n")
+        except UnicodeDecodeError:
+            problems.append(f"{path}: not valid UTF-8")
+            countable = False
+            continue
+        for lineno, raw in enumerate(lines, 1):
+            if not raw:
+                continue
+            try:
+                frame = json.loads(raw)
+            except (ValueError, RecursionError):
+                capped.add(f"{path}:{lineno}: not valid JSON")
+                continue
+            if not isinstance(frame, dict):
+                capped.add(f"{path}:{lineno}: the frame is not a JSON object")
+                continue
+            for issue in _frame_issues(frame):
+                capped.add(f"{path}:{lineno}: {issue}")
+            total += 1
+            conditional += frame.get("condition") is not None
+            with_collector += frame.get("required_collector") is not None
+            srcs = frame.get("sources")
+            for src in srcs if isinstance(srcs, list) else []:
+                if not (isinstance(src, dict) and isinstance(src.get("source"), str)):
+                    continue  # reported above
+                ref = src_block.get(src["source"])
+                if not (isinstance(ref, dict) and ref.get("repo") == src.get("repo")
+                        and ref.get("commit") == src.get("commit")):
+                    bad_sources.add(src["source"])
+        capped.finish()
+    for path in roles.get("kb_index", []):
+        if path not in files:
+            problems.append(f"cannot check the facts: kb_index file {path} is missing or was refused")
+            continue
+        try:
+            index = json.loads(files[path].decode("utf-8"))
+        except (ValueError, RecursionError):
+            problems.append(f"{path}: not valid UTF-8 JSON")
+            continue
+        capped = _Capped(problems, path)
+        for issue in _kb_index_issues(index):
+            capped.add(f"{path}: {issue}")
+        capped.finish()
+    if not countable:
         return
     for name in sorted(bad_sources):
         problems.append(f"frame source {name} disagrees with manifest facts.sources")
@@ -1810,35 +1957,46 @@ def _verify_tree(directory: Path, listed: set, problems: List[str]) -> None:
                 problems.append(f"file not in the manifest: {rel}")
 
 
-def verify_bundle(directory: Path) -> Tuple[List[str], Dict[str, Any]]:
-    """Return (problems, manifest). Uses the standard library only.
+def verify_bundle(directory: Path) -> Tuple[List[str], Dict[str, Any], Optional[bytes]]:
+    """Return (problems, manifest, manifest_bytes). Uses the standard library only.
+
+    manifest_bytes are the bytes of manifest.json as read once through read_bundle_file, or None
+    when the file was refused (a symlink, not a regular file) or cannot be read; callers that need
+    the manifest hash use these and never read the file again. Every file is read through
+    read_bundle_file, once, and the accepted bytes are handed on to the checks.
 
     Without a pin (--manifest-sha256) or a record (--record) this only checks that the bundle
     agrees with itself."""
     directory = Path(directory)
     problems: List[str] = []
-    manifest_path = directory / "manifest.json"
-    if manifest_path.is_symlink() or (manifest_path.exists() and not manifest_path.is_file()):
-        return ["manifest.json is a symlink or not a regular file"], {}
-    try:
-        raw_manifest = manifest_path.read_bytes()
-    except OSError as exc:
-        return [f"manifest.json cannot be read: {exc.strerror or 'I/O error'}"], {}
+    raw_manifest, kind, message = read_bundle_file(directory, "manifest.json")
+    if raw_manifest is None:
+        if kind == "refused":
+            return ["manifest.json is a symlink or not a regular file"], {}, None
+        reason = "No such file or directory" if kind == "missing" else message
+        return [f"manifest.json cannot be read: {reason}"], {}, None
     try:
         manifest = json.loads(raw_manifest.decode("utf-8"), parse_constant=_reject_constant)
-    except ValueError:
-        return ["manifest.json is not valid UTF-8 JSON"], {}
+    except (ValueError, RecursionError):
+        return ["manifest.json is not valid UTF-8 JSON"], {}, raw_manifest
     if not isinstance(manifest, dict):
-        return ["manifest.json is not an object"], {}
+        return ["manifest.json is not an object"], {}, raw_manifest
     try:
         if canonical_json(manifest) != raw_manifest:
             problems.append("manifest.json is not the canonical serialization of its content "
                             "(whitespace, key order or a repeated key)")
-    except InputError:
+    except (InputError, RecursionError):
         problems.append("manifest.json cannot be serialized canonically")
     for f in REQUIRED_MANIFEST_FIELDS:
         if f not in manifest:
             problems.append(f"manifest field missing: {f}")
+    for f in ("inputs", "upstream", "ontology", "extra_sources"):
+        if f in manifest and not isinstance(manifest[f], dict):
+            problems.append(f"manifest {f} is not an object")
+    if "counts" in manifest:
+        counts = manifest["counts"]
+        if not (isinstance(counts, dict) and all(_is_count(v) for v in counts.values())):
+            problems.append("manifest counts is not an object of non-negative integers")
     if manifest.get("format") != BUNDLE_FORMAT:
         problems.append(f"manifest format is not {BUNDLE_FORMAT}")
     if "bundle_version" in manifest and not is_semver(manifest["bundle_version"]):
@@ -1853,10 +2011,11 @@ def verify_bundle(directory: Path) -> Tuple[List[str], Dict[str, Any]]:
     artifacts = manifest.get("artifacts")
     entries: List[Tuple[str, str]] = []
     listed = set()
+    files: Dict[str, bytes] = {}
     if isinstance(artifacts, list):
         for a in artifacts:
             if not (isinstance(a, dict) and isinstance(a.get("path"), str)
-                    and isinstance(a.get("sha256"), str) and isinstance(a.get("bytes"), int)
+                    and isinstance(a.get("sha256"), str) and _is_count(a.get("bytes"))
                     and isinstance(a.get("role"), str)):
                 problems.append(f"malformed artifact entry: {a!r}")
                 continue
@@ -1870,15 +2029,14 @@ def verify_bundle(directory: Path) -> Tuple[List[str], Dict[str, Any]]:
                 problems.append(f"artifact listed twice: {path}")
             listed.add(path)
             entries.append((a["sha256"], path))
-            full = directory / path
-            if full.is_symlink() or not full.is_file():
-                problems.append(f"artifact missing: {path}")
-                continue
-            try:
-                data = full.read_bytes()
-            except OSError as exc:
-                problems.append(f"artifact cannot be read: {path}: {exc.strerror or 'I/O error'}")
-                continue
+            if path in files:
+                data = files[path]
+            else:
+                data, _, message = read_bundle_file(directory, path)
+                if data is None:
+                    problems.append(message)
+                    continue
+                files[path] = data
             if len(data) != a["bytes"]:
                 problems.append(f"size mismatch: {path}: manifest {a['bytes']}, actual {len(data)}")
             actual = sha256_hex(data)
@@ -1897,20 +2055,20 @@ def verify_bundle(directory: Path) -> Tuple[List[str], Dict[str, Any]]:
             problems.append(
                 f"bundle_sha256 mismatch: manifest {manifest.get('bundle_sha256')}, recomputed {recomputed}"
             )
-        try:
-            expected_sums = sums_text(entries + [(sha256_hex(raw_manifest), "manifest.json")])
-            actual_sums = (directory / "SHA256SUMS").read_bytes()
-            if actual_sums != expected_sums.encode("utf-8"):
-                problems.append("SHA256SUMS does not match the manifest and the files")
-        except OSError as exc:
-            problems.append(f"SHA256SUMS cannot be read: {exc.strerror or 'I/O error'}")
+        expected_sums = sums_text(entries + [(sha256_hex(raw_manifest), "manifest.json")])
+        actual_sums, kind, message = read_bundle_file(directory, "SHA256SUMS")
+        if actual_sums is None:
+            reason = "No such file or directory" if kind == "missing" else message
+            problems.append(f"SHA256SUMS cannot be read: {reason}")
+        elif actual_sums != expected_sums.encode("utf-8"):
+            problems.append("SHA256SUMS does not match the manifest and the files")
     else:
         problems.append("manifest artifacts is not a list")
     _verify_shape(manifest, problems)
-    _verify_facts(directory, manifest, problems)
+    _verify_facts(files, manifest, problems)
     _verify_content(manifest, problems)
     _verify_tree(directory, listed, problems)
-    return problems, manifest
+    return problems, manifest, raw_manifest
 
 
 # --------------------------------------------------------------------------------------
@@ -1956,28 +2114,39 @@ def _run_verify(args: argparse.Namespace) -> int:
     if pin is not None and SHA256_RE.match(pin) is None:
         print("error: --manifest-sha256 must be 64 hex characters", file=sys.stderr)
         return 2
-    problems, manifest = verify_bundle(args.verify)
-    manifest_path = args.verify / "manifest.json"
+    # manifest.json is read once, inside verify_bundle, after its checks; it is never read again.
     try:
-        manifest_bytes: Optional[bytes] = manifest_path.read_bytes()
-    except OSError:
-        manifest_bytes = None  # verify_bundle has reported it
+        problems, manifest, manifest_bytes = verify_bundle(args.verify)
+    except Exception as exc:  # last line of defence only: no message text, it could hold a path
+        print(f"PROBLEM internal error while verifying: {type(exc).__name__}")
+        print("FAIL bundle_version=None bundle_sha256=None manifest_sha256=unavailable")
+        return 1
     manifest_sha = sha256_hex(manifest_bytes) if manifest_bytes is not None else None
     if args.record is not None:
-        try:
-            record_bytes = args.record.read_bytes()
-        except OSError as exc:
-            print(f"error: cannot read the record {args.record}: {exc.strerror or 'I/O error'}", file=sys.stderr)
-            return 2
-        if manifest_bytes is not None and manifest_bytes != record_bytes:
-            problems.append(f"manifest.json differs from the reference record {args.record.name}")
-    if pin is not None and manifest_sha != pin:
-        problems.append(f"manifest_sha256 differs from the pin: expected {pin}, actual {manifest_sha}")
+        if manifest_bytes is None:
+            problems.append("the comparison with the reference record is not possible: "
+                            "manifest.json was not accepted")
+        else:
+            try:
+                record_bytes = args.record.read_bytes()
+            except OSError as exc:
+                print(f"error: cannot read the record {args.record}: {exc.strerror or 'I/O error'}",
+                      file=sys.stderr)
+                return 2
+            if manifest_bytes != record_bytes:
+                problems.append(f"manifest.json differs from the reference record {args.record.name}")
+    if pin is not None:
+        if manifest_sha is None:
+            problems.append("the comparison with --manifest-sha256 is not possible: "
+                            "manifest.json was not accepted")
+        elif manifest_sha != pin:
+            problems.append(f"manifest_sha256 differs from the pin: expected {pin}, actual {manifest_sha}")
     for line in problems:
         print(f"PROBLEM {line}")
     status = "FAIL" if problems else "PASS"
     print(f"{status} bundle_version={manifest.get('bundle_version')} "
-          f"bundle_sha256={manifest.get('bundle_sha256')} manifest_sha256={manifest_sha}")
+          f"bundle_sha256={manifest.get('bundle_sha256')} "
+          f"manifest_sha256={manifest_sha if manifest_sha is not None else 'unavailable'}")
     return 1 if problems else 0
 
 
