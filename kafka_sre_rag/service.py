@@ -205,7 +205,7 @@ class _Locked:
 class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
                  check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
-                 lookup_kb=None, safety_gate=None):
+                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None):
         profiles.check(profile)
         if kb_entries is not None and profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
@@ -230,6 +230,11 @@ class Service:
             from . import safety_gate as sg  # M9-1: imported lazily (the closed chains pin the modules their import trace reaches)
             self.safety_default = sg.resolve_mode(safety_gate)
         self._gates = {}
+        self.safety_retry_rule, self.safety_verifier = None, None  # the contract retry rule is an option, off by default
+        if safety_retry_rule is not None:
+            from . import safety_gate as sg
+            self.safety_retry_rule = sg.resolve_retry_rule(safety_retry_rule)
+            self.safety_verifier = safety_verifier if self.safety_retry_rule == "contract" else None
         if self.safety_default != "off":
             self.safety_gate(self.safety_default)  # fail at start (SafetyGateError), not at the first request
 
@@ -240,7 +245,8 @@ class Service:
         if mode == "off":
             return None
         if mode not in self._gates:
-            self._gates[mode] = sg.SafetyGate(mode)
+            self._gates[mode] = sg.SafetyGate(mode) if self.safety_retry_rule is None else \
+                sg.SafetyGate(mode, retry_rule=self.safety_retry_rule, verifier=self.safety_verifier)
         return self._gates[mode]
 
     def answer_checker(self):
@@ -367,7 +373,9 @@ class Service:
             return r["text"], extra
         first = check_fn(r["text"], check_chunks)
         reviser = revise_mod.Reviser(check_fn, _Locked(self.gen, self.lock) if revise else None, self.max_tokens)
-        rec = reviser.revise(r["text"], check_chunks, r2=revise, first=first)
+        spent = {"retry_used": True} if (sgate is not None and getattr(sgate, "retry_rule", None) == "contract"
+                                         and (r.get("safety_gate") or {}).get("retried")) else {}  # the gate's one retry is spent
+        rec = reviser.revise(r["text"], check_chunks, r2=revise, first=first, **spent)
         accepted = rec["r2"]["status"] == "accepted"
         if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected
             from . import safety_gate as sg

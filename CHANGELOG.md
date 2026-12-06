@@ -3,6 +3,27 @@
 Numbers are given with their size. "Hidden half" means items of the new evaluation that were never used to build or
 tune the assistant; the harness prints totals only. The longer description is in `README.md` ("Status").
 
+## Unreleased
+
+The contract retry rule for the safety gate, as an option that is off by default (issue 16). The default path is that of
+the measured gate: its control flow, its text, its notes and every record key it had are unchanged (checked on 736 gate
+runs and 192 reviser runs over the fixture answers: 0 differences; the counts are over synthetic fixtures, no benchmark
+was run).
+
+### Added
+
+- `--safety-retry-rule {measured,contract}` (`ask`, `chat`, `serve`; default `measured`). Under `contract` the gate retries
+  only when the verdict contract's decision takes the retry (a repair with something concrete to feed back), never on a hard
+  block, a credential hit, an escalate or a failed verification; the gate and `--revise` share one retry (`Reviser.revise`
+  gains `retry_used`); and what stays unverified is labelled "Unverified — blocked by deterministic gate" in the note.
+- An optional loopback verifier under the same option: `KAFKA_SRE_VERIFIER_URL` (a loopback `http` address; anything else
+  stops the start) and `KAFKA_SRE_VERIFIER_TIMEOUT_MS`. Nothing reads them unless the option is `contract`.
+- Every gate record and every revise record gains a `contract` block (the contract verdict, the violation codes, the claim
+  status, and whether the retry taken was one the contract permits). It is computed after the existing logic and cannot fail it.
+- `kafka_sre_rag/verdict_contract.py`, `answer_contract.py` and `verifier_client.py` (the verdict vocabulary of
+  kafka-sre-ontology 0.3.0, the projection of the gate's steps and the checker's findings, the loopback client), 20 parity
+  scenarios in `tests/fixtures/verifier_parity/` and `docs/verifier-contract.md`.
+
 ## v3.2.0 (2026-11-22)
 
 Milestone M5: retrieval ranking and fewer wrong statements. Both criteria were **not met**; each candidate was stopped by a

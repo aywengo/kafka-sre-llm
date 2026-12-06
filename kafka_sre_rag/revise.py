@@ -476,6 +476,26 @@ def corrections_block(patches: List[Dict[str, Any]]) -> str:
     return "\n".join(out)
 
 
+def contract_view(first: Dict[str, Any], after: Optional[Dict[str, Any]], accepted: bool, used: bool,
+                  retry_used: bool) -> Dict[str, Any]:
+    """rec["contract"] of one revision: the checker's findings as verdict payloads (answer_contract.checker_payload). The
+    answer ends with the re-check's payload when the R2 patch was accepted, else with the first check's payload failed
+    closed (verdict_contract.fail_closed_final). The one retry is the R2 model call; retry_used means the gate had spent it."""
+    from . import answer_contract as ac, verdict_contract as vc
+    decision = ac.decide(None, first, retries_used=1 if retry_used else 0)
+    p_first = ac.checker_payload(first)
+    p_after = None if after is None else ac.checker_payload(after)
+    shown = p_after if accepted and p_after is not None else p_first
+    final = vc.fail_closed_final(shown)
+    r = decision["retry"]
+    return {"first": vc.summary(p_first), "after": None if p_after is None else vc.summary(p_after),
+            "final": vc.summary(final),
+            "retry": {"permitted": r["permitted"], "reason": r["reason"], "take": r["take"], "used": 1 if used else 0,
+                      "max": vc.MAX_RETRIES, "permitted_by_contract": (not used) or bool(r["permitted"] and r["take"])},
+            "fail_closed": final["verdict"] != vc.PASS and bool(ac.withheld_violations(shown)),
+            "advisories": decision["advisories"]}
+
+
 class Reviser:
     """check(text, chunks) -> the checker's result as a dict with `findings` and `note` (service.AnswerChecker.check).
     gen is the model for R2 (chat(messages, max_tokens) -> (text, tokens, truncated)); None means R1 only."""
@@ -484,7 +504,10 @@ class Reviser:
         self.check, self.gen = check, gen
         self.max_tokens = max_tokens or REVISE_MAX_TOKENS
 
-    def revise(self, text: str, chunks, *, r2: bool = False, first: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def revise(self, text: str, chunks, *, r2: bool = False, first: Optional[Dict[str, Any]] = None,
+               retry_used: bool = False) -> Dict[str, Any]:
+        """retry_used: the safety gate already used the one retry of this answer (retry rule "contract"); R2 then makes no
+        model call and the R1 marks stand. False (the default): as before."""
         if r2 and self.gen is None:
             raise ValueError("R2 needs a model")
         t0 = time.monotonic()
@@ -497,8 +520,11 @@ class Reviser:
             "flagged": len(bad), "patches": [], "r2": {"status": "off" if not r2 else "not_needed", "reasons": []},
             "revised_text": text, "check_after": None, "revise_prompt_sha256": prompt_sha256(), "revise_layout": LAYOUT,
             "timings": {"check_s": t_first, "r2_s": 0.0, "recheck_s": 0.0}}
-        accepted = False
-        if r2 and bad:
+        accepted, r2_called = False, False
+        if r2 and bad and retry_used:
+            rec["r2"] = {"status": "off", "reasons": ["the one retry was already used by the safety gate"]}
+        elif r2 and bad:
+            r2_called = True
             accepted = self._r2(text, chunks, first, bad, rec)
         if accepted:
             rec["final_text"] = rec["revised_text"]
@@ -509,6 +535,10 @@ class Reviser:
             rec["final_text"] = "\n".join(render_range(text.split("\n"), marks)) if len(marks) else text
         t = rec["timings"]
         t["total_s"] = time.monotonic() - t0
+        try:   # the contract's view of this answer; it can never break the revision
+            rec["contract"] = contract_view(first, rec["check_after"], accepted, r2_called, retry_used)
+        except Exception as e:
+            rec["contract"] = {"error": type(e).__name__}
         return rec
 
     def _r2(self, text, chunks, first, bad, rec) -> bool:
