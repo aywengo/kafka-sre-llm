@@ -491,25 +491,62 @@ def _denied_word(denied: str) -> str:
     return "verifier_failure"
 
 
+def gate_final_of(gate_contract: Any) -> Optional[Dict[str, Any]]:
+    """The `final` summary of the gate's contract block as given, or None when there is no usable one (the block is not a
+    mapping, is an error block, or has no final with a verdict word)."""
+    from . import verdict_contract as vc
+    if not isinstance(gate_contract, dict) or "error" in gate_contract:
+        return None
+    final = gate_contract.get("final")
+    if isinstance(final, dict) and final.get("verdict") in vc.VERDICTS:
+        return final
+    return None
+
+
+def unpatched_end(own: Dict[str, Any], own_closed: bool, gate_contract: Any,
+                  denied: Optional[str]) -> Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]:
+    """(final summary, fail_closed, gate_final) of an answer that ends on the text the gate judged (no accepted patch). The
+    reviser's final describes the answer, so it is never less strict than the gate's final: the stricter verdict, the union of
+    the violation codes, `unverified` when either is, the flags kept, and fail_closed when either block says so. Without a
+    usable gate final and with a denied retry the final is a repair with claim status unverified, failed closed: nothing
+    says the text passed. Otherwise the reviser's own view stands."""
+    from . import verdict_contract as vc
+    gate_final = gate_final_of(gate_contract)
+    if gate_final is not None:
+        return vc.merge_summaries(own, gate_final), bool(own_closed or gate_contract.get("fail_closed")), gate_final
+    if denied:
+        repair = {"verdict": vc.REPAIR, "violation_codes": [], "rules": [], "claim_status": vc.UNVERIFIED,
+                  "quarantined": True, "failure_mode": None, "redirect_target": None}
+        return vc.merge_summaries(own, repair), True, None
+    return own, own_closed, None
+
+
 def contract_view(first: Dict[str, Any], after: Optional[Dict[str, Any]], accepted: bool, used: bool,
-                  retry_used: bool, denied: Optional[str] = None) -> Dict[str, Any]:
+                  retry_used: bool, denied: Optional[str] = None, gate_contract: Any = None) -> Dict[str, Any]:
     """rec["contract"] of one revision: the checker's findings as verdict payloads (answer_contract.checker_payload). The
     answer ends with the re-check's payload when the R2 patch was accepted, else with the first check's payload failed
-    closed (verdict_contract.fail_closed_final). The one retry is the R2 model call; retry_used means the gate had spent it."""
+    closed (verdict_contract.fail_closed_final) and made no less strict than the gate's final (unpatched_end). The one retry
+    is the R2 model call; retry_used means the gate had spent it. gate_contract is the gate's contract block for this text."""
     from . import answer_contract as ac, verdict_contract as vc
     decision = ac.decide(None, first, retries_used=1 if retry_used else 0)
     p_first = ac.checker_payload(first)
     p_after = None if after is None else ac.checker_payload(after)
-    shown = p_after if accepted and p_after is not None and not denied else p_first   # a denied retry ends on the first check
+    patched = accepted and p_after is not None
+    shown = p_after if patched else p_first
     final = vc.fail_closed_final(shown)
+    final_view = vc.summary(final)
+    closed = final["verdict"] != vc.PASS and bool(ac.withheld_violations(shown))
+    gate_final = gate_final_of(gate_contract)
+    if not patched:
+        final_view, closed, gate_final = unpatched_end(final_view, closed, gate_contract, denied)
     r = decision["retry"]
     if denied:   # the gate's decision does not allow a rewrite: R2 was not asked for
         r = {"permitted": False, "reason": _denied_word(denied), "take": False}
     return {"first": vc.summary(p_first), "after": None if p_after is None else vc.summary(p_after),
-            "final": vc.summary(final),
+            "final": final_view, "gate_final": gate_final,
             "retry": {"permitted": r["permitted"], "reason": r["reason"], "take": r["take"], "used": 1 if used else 0,
                       "max": vc.MAX_RETRIES, "permitted_by_contract": (not used) or bool(r["permitted"] and r["take"])},
-            "fail_closed": final["verdict"] != vc.PASS and bool(ac.withheld_violations(shown)),
+            "fail_closed": closed,
             "advisories": decision["advisories"]}
 
 
@@ -522,11 +559,13 @@ class Reviser:
         self.max_tokens = max_tokens or REVISE_MAX_TOKENS
 
     def revise(self, text: str, chunks, *, r2: bool = False, first: Optional[Dict[str, Any]] = None,
-               retry_used: bool = False, retry_denied: Optional[str] = None) -> Dict[str, Any]:
+               retry_used: bool = False, retry_denied: Optional[str] = None,
+               gate_contract: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """retry_used: the safety gate already used the one retry of this answer (retry rule "contract"); R2 then makes no
         model call and the R1 marks stand. retry_denied: a static sentence (safety_gate.r2_denied) saying why the gate's
         decision does not allow a rewrite; R2 then makes no model call, `r2` is off with that reason and the R1 marks stand.
-        False and None (the defaults): as before."""
+        gate_contract: the `contract` block of the gate's record for this text; it only feeds the `contract` block of the
+        record (the final is never less strict than the gate's). False and None (the defaults): as before."""
         if r2 and self.gen is None:
             raise ValueError("R2 needs a model")
         t0 = time.monotonic()
@@ -558,8 +597,8 @@ class Reviser:
         t["total_s"] = time.monotonic() - t0
         t_view = time.monotonic()
         try:   # the contract's view of this answer, after the timings above; it can never break the revision
-            rec["contract"] = contract_view(first, rec["check_after"], accepted, r2_called, retry_used,
-                                            retry_denied if (r2 and bad and retry_denied) else None)
+            rec["contract"] = contract_view(first, rec["check_after"], accepted, r2_called, retry_used, retry_denied or None,
+                                            gate_contract)
             rec["contract"]["seconds"] = time.monotonic() - t_view
         except Exception as e:
             rec["contract"] = {"error": type(e).__name__}

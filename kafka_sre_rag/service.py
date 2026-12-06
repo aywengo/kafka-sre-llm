@@ -380,11 +380,12 @@ class Service:
             denied = sg.r2_denied(sgate, r.get("safety_gate"))
             if denied is not None:
                 spent["retry_denied"] = denied
-        rec = reviser.revise(r["text"], check_chunks, r2=revise, first=first, **spent)
+        rec = reviser.revise(r["text"], check_chunks, r2=revise, first=first,
+                            gate_contract=(r.get("safety_gate") or {}).get("contract") if sgate is not None else None, **spent)
         accepted = rec["r2"]["status"] == "accepted"
         if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected
             from . import safety_gate as sg
-            accepted = sg.apply_r2_rule(sgate, question, r["text"], rec)
+            accepted = sg.apply_r2_rule(sgate, question, r["text"], rec, (r.get("safety_gate") or {}).get("contract"))
         extra["timings"]["revise_s"] = rec["timings"]["total_s"] - rec["timings"]["check_s"]
         if revise:
             extra["revise"] = revise_mod.public(rec)

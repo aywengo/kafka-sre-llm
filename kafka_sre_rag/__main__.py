@@ -428,10 +428,11 @@ def run_one(question, gen, cfg, a, checker=None):
         if denied is not None:
             spent["retry_denied"] = denied
         rec = revise_mod.Reviser(check_fn, gen if getattr(a, "revise", False) else None, a.max_tokens).revise(
-            ans.text, chunks, r2=getattr(a, "revise", False), first=check, **spent)
+            ans.text, chunks, r2=getattr(a, "revise", False), first=check,
+            gate_contract=(ans.safety or {}).get("contract") if sgate is not None else None, **spent)
         accepted = rec["r2"]["status"] == "accepted"
         if accepted and sgate is not None:  # M9-1 (design 5.1): a patch that creates a blocked step is rejected
-            accepted = safety_mod.apply_r2_rule(sgate, question, ans.text, rec)
+            accepted = safety_mod.apply_r2_rule(sgate, question, ans.text, rec, (ans.safety or {}).get("contract"))
         shown = rec["final_text"]
         if accepted:
             check = rec["check_after"]

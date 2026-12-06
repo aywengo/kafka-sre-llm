@@ -22,7 +22,9 @@ the only change is the `contract` block in the gate record and in the reviser re
 - An optional loopback verifier under the same option: `KAFKA_SRE_VERIFIER_URL` (a loopback `http` address; anything else
   stops the start) and `KAFKA_SRE_VERIFIER_TIMEOUT_MS`. Nothing reads them unless the option is `contract`.
 - Every gate record and every revise record gains a `contract` block (the contract verdict, the violation codes, the claim
-  status, and whether the retry taken was one the contract permits). It is computed after the existing logic and cannot fail it.
+  status, and whether the retry taken was one the contract permits). It is computed after the existing logic and cannot fail it. The reviser's block
+  also carries `gate_final` (the gate block's `final`, given by both entry points through `Reviser.revise(gate_contract=...)`),
+  and for an answer that no accepted patch changed its `final` is never less strict than the gate's.
 - `kafka_sre_rag/verdict_contract.py`, `answer_contract.py` and `verifier_client.py` (the verdict vocabulary of
   kafka-sre-ontology 0.3.0, the projection of the gate's steps and the checker's findings, the loopback client), 20 parity
   scenarios in `tests/fixtures/verifier_parity/` and `docs/verifier-contract.md`.

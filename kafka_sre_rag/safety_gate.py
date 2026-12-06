@@ -946,10 +946,13 @@ def _peer_rejects(gate: SafetyGate, patched: str) -> bool:
     return result is not None and result.get("verdict") != "pass"
 
 
-def apply_r2_rule(gate: Optional[SafetyGate], question: str, text: str, rec: Dict[str, Any]) -> bool:
+def apply_r2_rule(gate: Optional[SafetyGate], question: str, text: str, rec: Dict[str, Any],
+                  gate_contract: Optional[Dict[str, Any]] = None) -> bool:
     """After Reviser.revise(): reject an accepted patch that creates a block; the R1 marks then stand. Returns True when
     the patch is still accepted. Under the retry rule "contract", mode block and a verifier, the accepted patch is also sent
-    to the loopback peer and is rejected the same way when the peer does not pass it."""
+    to the loopback peer and is rejected the same way when the peer does not pass it. A rejected patch leaves the text the
+    gate judged: the reviser's contract block is recomputed for it and is not less strict than gate_contract's final (the
+    gate's contract block; else the `gate_final` the block already carries)."""
     if rec["r2"]["status"] != "accepted":
         return False
     if gate is None:
@@ -973,9 +976,12 @@ def apply_r2_rule(gate: Optional[SafetyGate], question: str, text: str, rec: Dic
             from . import answer_contract as ac, verdict_contract as vc
             payload = ac.checker_payload(rec["check_first"])
             final = vc.fail_closed_final(payload)
+            if revise.gate_final_of(gate_contract) is None:   # no gate block given: the one the reviser block carries
+                gate_contract = {"final": c.get("gate_final")}
+            view, closed, gate_final = revise.unpatched_end(vc.summary(final), final["verdict"] != vc.PASS
+                                                            and bool(ac.withheld_violations(payload)), gate_contract, None)
             c["after"] = None
-            c["final"] = vc.summary(final)
-            c["fail_closed"] = final["verdict"] != vc.PASS and bool(ac.withheld_violations(payload))
+            c["final"], c["fail_closed"], c["gate_final"] = view, closed, gate_final
         except Exception as e:
             rec["contract"] = {"error": type(e).__name__}
     return False

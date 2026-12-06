@@ -80,8 +80,11 @@ there is something concrete to feed back (a withheld repair row or a flagged fin
 only when the gate's decision for the first attempt allows a rewrite at all (`safety_gate.r2_denied`): after a hard block,
 a credential hit, an escalate or a failed verification, after the gate itself retried, and when the loopback verifier did not
 pass the first attempt (`contract.delegated_verdict` is neither `null` nor `pass`, as when the peer alone objected and the gate
-found nothing to feed back), R2 makes no model call, its record is `{"status": "off", "reasons": [<the sentence>]}` and the
-reviser's marks stand; the reviser's own `contract` block then ends on the first check, failed closed. A record without a
+found nothing to feed back), R2 makes no model call. When the checker flagged something its record is
+`{"status": "off", "reasons": [<the sentence>]}` and the reviser's marks stand; when it flagged nothing the record stays
+`not_needed`. In both cases the reviser's own `contract` block says `retry.permitted: false`, `take: false`, `used: 0` and the
+reason word, and ends on the first check, failed closed and never less strict than the gate's final for the same text
+(`gate_final`, see below). A record without a
 usable `contract` block denies it too (fail closed). The reasons:
 
 | Reason | Meaning | Retry |
@@ -158,8 +161,13 @@ Every gate record has a `contract` member (both rules):
   peer was consulted, so always `null` under the default rule), `advisories` (`annotated`, `not_covered`), and `seconds` (the time
   the view itself took).
 
-`Reviser.revise` adds a `contract` member in the same style (`first`, `after`, `final`, `retry`, `fail_closed`,
-`advisories`, `seconds`). Under the option, `Reviser.revise(..., retry_used=True)` does not make the R2 model call when the gate
+`Reviser.revise` adds a `contract` member in the same style (`first`, `after`, `final`, `gate_final`, `retry`,
+`fail_closed`, `advisories`, `seconds`). `Reviser.revise(..., gate_contract=<the gate's contract block>)` feeds it: `gate_final` is
+the gate block's `final` as given (`null` when none was given or it is unusable). The reviser's `final` describes the answer, so
+for a text that no accepted patch changed it is never less strict than the gate's final (the strictest verdict, the union of
+the violation codes, `unverified` when either is, `quarantined` and a failure mode kept when either has them, `fail_closed`
+when either is); with an accepted patch it is the re-check's view of the patched text and `gate_final` is still recorded. A
+denied retry with no usable gate final is a repair, `unverified` and failed closed, never a pass. Under the option, `Reviser.revise(..., retry_used=True)` does not make the R2 model call when the gate
 already retried: `r2` is `{"status": "off", "reasons": ["the one retry was already used by the safety gate"]}` and the R1
 marks stand.
 
@@ -180,14 +188,17 @@ What is not sent: commands outside fenced code blocks, inline code, `oc` and eve
 keyword (`if`, `then`, `do`) or behind `time`, `env`, `watch`, `nohup`, `exec` or `command`, a `timeout` without a duration,
 manifests and config snippets (`check_manifest` has no proposal context in wire contract v1, and `check_action` needs
 collector evidence that the retrieval runtime does not hold), prose, yaml blocks, comments, and the comments and notes the gate
-wrote itself (lines that begin with the gate's tag); every command line is sent as written. A heredoc is not parsed: the
+wrote itself (the gate's own notes); every command line is sent as written. A heredoc is not parsed: the
 opening line (`kubectl apply -f - <<EOF`) is sent as written, and each body line is read like any other line, so it is sent only
 when it itself starts with one of the programs above (manifest text in a body is not sent). Anything credential-shaped is
 withheld by the client, which reports a block, and the client refuses every manifest object of kind `Secret` before sending.
 More than 32 commands send nothing and give a missing-precondition result. The delegation of one attempt has an overall
 deadline of 10 seconds (`answer_contract.DELEGATION_DEADLINE_S`): each request is given only the time that is left of it
 (`timeout_s`, which can only shorten the client's own deadline), so one attempt ends within the deadline plus a small margin;
-the commands not yet sent are not sent and the result is a `timeout` failure.
+the commands not yet sent are not sent and the result is a `timeout` failure. Under the option, with a verifier, an accepted R2
+patch is checked by a second delegation with its own limit, and the gate's own retry has its second attempt delegated the
+same way. One answer has at most two delegations (the first attempt, and then either the gate's second attempt or an
+accepted R2 patch, never both, because R2 is denied once the gate retried), so at most about twice the limit.
 
 A failure of the peer (down, slow past the deadline, an HTTP error, a malformed or unpinned reply, `grants_write_authority`
 true) is a fail-closed result with a failure mode. It is never retried, it never lowers an in-process block, and it

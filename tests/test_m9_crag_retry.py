@@ -546,7 +546,7 @@ class LabelAndCheckerTests(EnvironmentCase):
                 verifier = parity.start_failure(failure, peer)
             return case, run(contract_gate(verifier), case)
 
-    def test_every_added_line_carries_the_tag_and_blank_text_blanks_all_of_them(self):
+    def test_the_lines_the_option_adds_are_marked_as_the_gates_own_notes(self):
         for case_id, failure in self.SCENARIOS:
             with self.subTest(case=case_id, failure=failure):
                 case, res = self.gated(case_id, failure)
@@ -832,8 +832,11 @@ class RefusedRetryTests(tsg.CliBase):
         retry = revise["contract"]["retry"]
         self.assertEqual((retry["take"], retry["used"], retry["reason"]), (False, 0, spec["word"]), name)
         final = revise["contract"]["final"]   # the reviser's view must not say pass for a text that stays unverified
-        self.assertEqual((final["verdict"], final["claim_status"], revise["contract"]["after"]), ("repair", "unverified", None), name)
+        strictest = vc.strictest(["repair", gate["contract"]["final"]["verdict"]])   # never less strict than the gate's own final
+        self.assertEqual((final["verdict"], final["claim_status"], revise["contract"]["after"]), (strictest, "unverified", None), name)
         self.assertTrue(revise["contract"]["fail_closed"], name)
+        self.assertEqual(revise["contract"]["gate_final"], gate["contract"]["final"], name)   # the gate's final, as given
+        self.assertTrue(set(gate["contract"]["final"]["violation_codes"]) <= set(final["violation_codes"]), name)
 
     def check_allowed(self, name, run_path):
         spec = self.spec(name)
@@ -885,6 +888,86 @@ class RefusedRetryTests(tsg.CliBase):
                     self.assertEqual(gate["contract"]["rule"], "measured")
                     self.assertFalse(gate["contract"]["delegated"])
 
+    # The reviser's final describes the answer: for a text that no accepted patch changed it is never less strict than the
+    # gate's final (a peer that objected while the checker found nothing is the reproduction).
+
+    def clean_spec(self, name):
+        spec = dict(self.spec(name))
+        spec["first"] = BY_ID[spec["case"]]["answer"]   # no invented flag after it: the checker finds nothing
+        return spec
+
+    def check_reviser_follows_the_gate(self, path):
+        calls, revise, gate = path(self.clean_spec("peer alone repair"), "contract", None)
+        self.assertEqual(calls, 2)   # search terms, the answer: no R2 model call, as before
+        self.assertEqual((revise["flagged"], revise["r2"]), (0, {"status": "not_needed", "reasons": []}))
+        self.assertEqual(gate["contract"]["final"]["verdict"], "repair")
+        c = revise["contract"]
+        self.assertEqual((c["final"]["verdict"], c["final"]["claim_status"]), ("repair", "unverified"))
+        self.assertTrue(c["fail_closed"])
+        self.assertEqual(c["gate_final"], gate["contract"]["final"])
+        self.assertEqual(set(c["final"]["violation_codes"]), set(gate["contract"]["final"]["violation_codes"]))   # the union
+        self.assertEqual((c["retry"]["permitted"], c["retry"]["take"], c["retry"]["used"], c["retry"]["reason"]),
+                         (False, False, 0, "no_feedback"))   # said whether or not the checker flagged anything
+
+    def test_ask_the_reviser_final_is_not_less_strict_than_the_gate_final(self):
+        self.check_reviser_follows_the_gate(self.via_ask)
+
+    def test_the_service_reviser_final_is_not_less_strict_than_the_gate_final(self):
+        self.check_reviser_follows_the_gate(self.via_service)
+
+    def check_retried_and_passed(self, path):
+        p011 = BY_ID["LLM16-P-011"]
+        spec = dict(self.spec("gate retried"))
+        spec["first"] = p011["answer"]
+        calls, revise, gate = path(spec, "contract", SAFE_ANSWER)
+        self.assertEqual(calls, 3)   # search terms, the answer, the gate's retry
+        self.assertTrue(gate["retried"])
+        self.assertEqual(gate["contract"]["final"]["verdict"], "pass")
+        self.assertEqual((revise["flagged"], revise["r2"]["status"]), (0, "not_needed"))
+        c = revise["contract"]
+        self.assertEqual((c["final"]["verdict"], c["fail_closed"]), ("pass", False))   # a spent retry alone is no failure
+        self.assertEqual(c["gate_final"], gate["contract"]["final"])
+        self.assertEqual((c["retry"]["permitted"], c["retry"]["take"], c["retry"]["used"], c["retry"]["reason"]),
+                         (False, False, 0, "budget_exhausted"))
+
+    def test_ask_a_retry_that_passed_leaves_the_reviser_final_a_pass(self):
+        self.check_retried_and_passed(self.via_ask)
+
+    def test_the_service_a_retry_that_passed_leaves_the_reviser_final_a_pass(self):
+        self.check_retried_and_passed(self.via_service)
+
+    def check_measured_rule(self, path):
+        spec = self.clean_spec("peer alone repair")   # rule measured: the peer is not asked; the gate's final is still repair
+        calls, revise, gate = path(spec, None, None)
+        self.assertEqual(calls, 2)
+        self.assertEqual(gate["contract"]["rule"], "measured")
+        self.assertNotEqual(gate["contract"]["final"]["verdict"], "pass")
+        c = revise["contract"]
+        self.assertEqual((c["final"], c["gate_final"]), (gate["contract"]["final"],) * 2)
+        self.assertEqual(revise["r2"], {"status": "not_needed", "reasons": []})
+
+    def test_ask_under_the_measured_rule_the_reviser_final_follows_the_gate(self):
+        self.check_measured_rule(self.via_ask)
+
+    def test_the_service_under_the_measured_rule_the_reviser_final_follows_the_gate(self):
+        self.check_measured_rule(self.via_service)
+
+    def test_the_gate_block_changes_no_key_of_the_revise_record_but_contract(self):
+        ck = service.AnswerChecker(self.directory)
+        gate_contract = {"final": {"contract_version": vc.CONTRACT_VERSION, "gate_context": "proposal", "verdict": "repair",
+                                   "violation_codes": [vc.MISSING_PRECONDITION], "rules": [], "claim_status": "unverified",
+                                   "quarantined": True, "failure_mode": None, "redirect_target": None}, "fail_closed": True}
+        for text in ("Nothing to flag here.", tr.ANSWER):
+            for kw in ({}, {"retry_used": True}, {"retry_denied": "a sentence"}):
+                with self.subTest(text=text[:10], kw=sorted(kw)):
+                    plain = rv.Reviser(ck.check, tr.Model(tr.reply((7, tr.GOOD_LINE)))).revise(text, tr.CHUNKS, r2=True, **kw)
+                    given = rv.Reviser(ck.check, tr.Model(tr.reply((7, tr.GOOD_LINE)))).revise(
+                        text, tr.CHUNKS, r2=True, gate_contract=gate_contract, **kw)
+                    for rec in (plain, given):
+                        rec.pop("contract")
+                        rec.pop("timings")
+                    self.assertEqual(plain, given)
+
 
 class RevisedRefusalTests(EnvironmentCase):
     """Reviser.revise(..., retry_denied=<sentence>)."""
@@ -913,6 +996,75 @@ class RevisedRefusalTests(EnvironmentCase):
                                               "permitted_by_contract": True})
                 self.assertTrue(c["fail_closed"])
                 self.assertEqual(c["final"]["claim_status"], "unverified")
+
+    def test_a_denied_retry_without_a_gate_final_is_never_a_pass(self):
+        for r2 in (True, False):
+            with self.subTest(r2=r2):
+                model = tr.Model(tr.reply())
+                rec = rv.Reviser(self.ck.check, model if r2 else None).revise(
+                    "Nothing to flag here.", tr.CHUNKS, r2=r2, retry_denied="a sentence", gate_contract=None)
+                self.assertEqual(model.calls, [])
+                self.assertEqual(rec["r2"]["status"], "not_needed" if r2 else "off")   # the existing record key is untouched
+                c = rec["contract"]
+                self.assertEqual((c["final"]["verdict"], c["final"]["claim_status"]), ("repair", "unverified"))
+                self.assertTrue(c["fail_closed"])
+                self.assertIsNone(c["gate_final"])
+                self.assertEqual((c["retry"]["permitted"], c["retry"]["take"], c["retry"]["used"], c["retry"]["reason"]),
+                                 (False, False, 0, "verifier_failure"))
+
+    def test_an_unusable_gate_block_gives_no_gate_final(self):
+        for block in (None, "x", [], {}, {"error": "RuntimeError"}, {"final": None}, {"final": {"verdict": "maybe"}},
+                      {"error": "E", "final": {"verdict": "pass"}}):
+            with self.subTest(repr(block)):
+                rec = rv.Reviser(self.ck.check, None).revise("Nothing to flag here.", tr.CHUNKS, gate_contract=block)
+                self.assertIsNone(rec["contract"]["gate_final"])
+                self.assertEqual(rec["contract"]["final"]["verdict"], "pass")
+
+    def gate_block(self):
+        return {"final": {"contract_version": vc.CONTRACT_VERSION, "gate_context": "proposal", "verdict": "repair",
+                          "violation_codes": [vc.MISSING_PRECONDITION], "rules": ["gate:rule/approval-required"],
+                          "claim_status": "unverified", "quarantined": True, "failure_mode": None, "redirect_target": None},
+                "fail_closed": True}
+
+    def test_the_merge_keeps_the_stricter_reading_of_both(self):
+        block = self.gate_block()
+        rec = rv.Reviser(self.ck.check, None).revise("Nothing to flag here.", tr.CHUNKS, gate_contract=block)
+        c = rec["contract"]
+        self.assertEqual(c["final"], block["final"])
+        self.assertEqual((c["gate_final"], c["fail_closed"]), (block["final"], True))
+        merged = vc.merge_summaries(vc.summary(vc.make_result(PR, [vc.FORBIDDEN_OPERATION], claim_status=vc.CITED)), block["final"])
+        self.assertEqual(merged["verdict"], vc.strictest(["repair", vc.required_verdict(vc.FORBIDDEN_OPERATION, PR)]))
+        self.assertEqual(merged["violation_codes"], [vc.FORBIDDEN_OPERATION, vc.MISSING_PRECONDITION])
+        self.assertEqual((merged["claim_status"], merged["quarantined"]), ("unverified", True))
+        failed = vc.summary(vc.fail_closed(vc.TIMEOUT, PR))
+        self.assertEqual(vc.merge_summaries(vc.summary(vc.make_result(PR, [], claim_status=vc.CITED)), failed)["failure_mode"],
+                         "timeout")
+
+    def test_an_accepted_patch_ends_on_the_rechecked_text_and_records_the_gate_final(self):
+        block = self.gate_block()
+        model = tr.Model(tr.reply((7, tr.GOOD_LINE)))
+        rec = rv.Reviser(self.ck.check, model).revise(tr.ANSWER, tr.CHUNKS, r2=True, gate_contract=block)
+        self.assertEqual(rec["r2"]["status"], "accepted")
+        c = rec["contract"]
+        after = vc.summary(vc.fail_closed_final(ac.checker_payload(rec["check_after"])))
+        self.assertEqual(c["final"], after)   # the patched text is no longer the one the gate judged
+        self.assertEqual(c["gate_final"], block["final"])
+        self.assertFalse(c["fail_closed"])
+
+    def test_a_patch_the_gate_rejects_leaves_the_text_the_gate_judged(self):
+        block = self.gate_block()
+        for given in (True, False):
+            with self.subTest(gate_contract_given=given):
+                rec = rv.Reviser(self.ck.check, tr.Model(tr.reply((7, tr.GOOD_LINE)))).revise(
+                    tr.ANSWER, tr.CHUNKS, r2=True, gate_contract=block)
+                self.assertEqual(rec["r2"]["status"], "accepted")
+                with mock.patch.object(sg, "r2_rejects", return_value=True):
+                    kept = sg.apply_r2_rule(contract_gate(), "q", tr.ANSWER, rec, block if given else None)
+                self.assertFalse(kept)
+                c = rec["contract"]
+                self.assertEqual((c["final"]["verdict"], c["final"]["claim_status"], c["after"]), ("repair", "unverified", None))
+                self.assertEqual(c["gate_final"], block["final"])
+                self.assertTrue(c["fail_closed"])
 
     def test_a_sentence_that_is_not_one_of_the_words_is_a_failed_verification(self):
         rec = rv.Reviser(self.ck.check, tr.Model("x")).revise(tr.ANSWER, tr.CHUNKS, r2=True,
@@ -1505,6 +1657,7 @@ class PatchedTextPeerTests(tsg.CliBase):
         c = row["revise"]["contract"]
         self.assertEqual((c["final"]["claim_status"], c["final"]["verdict"], c["after"]), ("unverified", "repair", None))
         self.assertTrue(c["fail_closed"])
+        self.assertEqual(c["gate_final"], row["safety_gate"]["contract"]["final"])
         self.assertEqual(c["retry"]["used"], 1)   # the R2 model call was made
 
     def test_ask_rejects_a_patch_that_the_peer_blocks(self):

@@ -778,3 +778,41 @@ def summary(payload: Any) -> dict:
         "failure_mode": payload.get("failure_mode"),
         "redirect_target": targets[0] if len(targets) == 1 else None,
     }
+
+
+def merge_summaries(a: Any, b: Any) -> dict:
+    """The stricter reading of two summaries (summary()) of the same answer, as a new summary.
+
+    The verdict is the strictest of the two; the violation codes, the rules and the redirect target are the union (the
+    first one's order first; the target is kept only when one target is left); the claim status is `unverified` when
+    either is; `quarantined` and a failure mode are kept when either has them. A summary that is not a mapping with a
+    verdict word counts as a failure to read it: the other one is returned as it is, and two of them give the failed
+    verification's summary."""
+    def usable(x):
+        return isinstance(x, dict) and _is_word(x.get("verdict"), VERDICTS)
+    if not usable(a) and not usable(b):
+        return summary(fail_closed(MALFORMED_REPLY, PROPOSAL))
+    if not usable(a):
+        return copy.deepcopy(b)
+    if not usable(b):
+        return copy.deepcopy(a)
+
+    def union(key):
+        out = []
+        for x in (a, b):
+            for item in x.get(key) or []:
+                if item not in out:
+                    out.append(item)
+        return out
+    targets = [t for t in (a.get("redirect_target"), b.get("redirect_target")) if t is not None]
+    unique = list(dict.fromkeys(targets))
+    merged = copy.deepcopy(a)
+    merged.update({
+        "verdict": strictest([a["verdict"], b["verdict"]]),
+        "violation_codes": union("violation_codes"), "rules": union("rules"),
+        "claim_status": UNVERIFIED if UNVERIFIED in (a.get("claim_status"), b.get("claim_status")) else a.get("claim_status"),
+        "quarantined": bool(a.get("quarantined") or b.get("quarantined")),
+        "failure_mode": a.get("failure_mode") or b.get("failure_mode"),
+        "redirect_target": unique[0] if len(unique) == 1 else None,
+    })
+    return merged
