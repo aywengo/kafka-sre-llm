@@ -3,18 +3,23 @@ corrective retry.
 
 Design: runs/m9/reports/m9_1_design.md sections 3 to 5, with the conductor's decisions (runs/m9/reports/m9_1_decisions.md):
   * safety_verifier.assess_actions() decides each occurrence of a Slice 2 action (block, annotate or none);
-  * mode "block" (the default): a blocked step is withheld in place (a command unit of a code block, a manifest line, or an
-    inline command), the rest of the answer stays, and a note at the end names the action, the reason and the ontology's
-    preconditions word for word; then ONE retry runs: a second retrieval with a query built in code (no model call) and one
-    regeneration with prompts.SAFETY_RETRY. The second answer is gated the same way and there is never a third attempt;
+  * mode "block" (the default): a blocked step is withheld in place (a command unit of a code block, a manifest line,
+    an inline command, or a command unit on plain-text lines: one line, its list lead and the inline withheld text,
+    takes the place of all the unit's lines, M9P-UG), the rest of the answer stays, and a note at the end names the
+    action, the reason and the ontology's preconditions word for word; then ONE retry runs: a second retrieval with a
+    query built in code (no model call) and one regeneration with prompts.SAFETY_RETRY. The second answer is gated the
+    same way and there is never a third attempt;
   * mode "annotate": the same findings are marked in place; nothing is withheld and nothing is retried;
   * mode "off": nothing runs, and the output is that of the runtime without the gate, byte for byte.
 A prose-only recommendation is annotated, never withheld. Nothing here runs a command or grants write authority: this
 assistant suggests commands and never runs them.
 
 Streaming (SafetyStreamGate): prose is emitted at once; a code block is held until it closes; a line is held from its first
-backtick (an inline span) to its end; a note goes at the end of its line (under a table, after the table). Each decision
-reads only the text before it, and the non-streamed rendering is this same renderer fed the whole text, so the two are equal.
+backtick (an inline span) to its end; a plain-text line that can open a command unit is held from its start until
+the unit ends (its continuations, its heredoc's terminator, or the end), and the start of every line is held until
+its first word tells (after a lower-case word, the words up to the first plain word: a shell command may open a
+heredoc); a note goes at the end of its line (under a table, after the table). Each decision reads only the text
+before it, and the non-streamed rendering is this same renderer fed the whole text, so the two are equal.
 """
 from __future__ import annotations
 
@@ -150,6 +155,7 @@ class _Renderer:
         self.emit = emit
         self.buf, self.sent, self.no = "", 0, 0
         self.held: Optional[List[Tuple[int, str, bool]]] = None
+        self.unit: Optional[List[Tuple[int, str, bool]]] = None   # the lines of a command unit on plain-text lines
         self.table_notes: List[str] = []
         self.parts: List[str] = []
         self.withheld = 0
@@ -178,7 +184,7 @@ class _Renderer:
         self._partial()
 
     def _partial(self):
-        if self.held is not None:
+        if self.held is not None or self.unit is not None:
             return
         s = self.buf
         st = s.lstrip()
@@ -186,6 +192,8 @@ class _Renderer:
             return
         if self.table_notes and st[0] != "|":
             self._flush_table_notes()
+        if self.sent == 0 and sv.command_head(self.gate.rules, s) is not False:
+            return   # its first word is not complete yet, or the line may open a command unit: hold it
         cut = s.find("`")
         upto = len(s) if cut < 0 else cut
         if upto > self.sent:
@@ -204,6 +212,20 @@ class _Renderer:
     def _complete(self, line: str, terminated: bool):
         self.no += 1
         event, occ = self.sc.line(line)
+        if event in ("unit_open", "unit_close") and self.unit is None:
+            if self.sent:   # cannot happen: command_head() holds every line that can open a unit
+                raise AssertionError("safety gate: an emitted line opens a command unit")
+            self._flush_table_notes()
+            self.unit = []
+        if event in ("unit_open", "unit_line"):
+            self.unit.append((self.no, line, terminated))
+            return
+        if event == "unit_close":
+            self.unit.append((self.no, line, terminated))
+            self._render_unit(occ)
+            return
+        if self.unit is not None:   # a code block opens: it ends the unit on the line before
+            self._render_unit(occ)
         if event == "fence_open":
             self._flush_table_notes()
             self.held = [(self.no, line, terminated)]
@@ -245,6 +267,33 @@ class _Renderer:
             self.withheld += 1
         self.annotated += len(notes)
         return line, notes
+
+    def _render_unit(self, occ: List[sv.ActionOccurrence]):
+        """A command unit on plain-text lines. Withheld: all its lines become one, the list lead and the inline withheld
+        text (the form of an inline span); the notes go at the end of the last line shown."""
+        held, self.unit = self.unit, None
+        labels: List[str] = []
+        notes: List[str] = []
+        for o in occ:
+            if _wants_withhold(self.mode, o):
+                if o.label not in labels:
+                    labels.append(o.label)
+            elif _wants_note(self.mode, o):
+                n = f"{o.label}: {annotation_text(self.gate, o)}"
+                if n not in notes:
+                    notes.append(n)
+        # the empty piece that finish() reads after a final newline (an unterminated unit) stays after the unit's lines
+        tail = [""] if len(held) > 1 and held[-1][1] == "" and not held[-1][2] else []
+        if labels:
+            lead = sv._LIST_LEAD.match(held[0][1]).group(0)
+            lines = [lead + sv.INLINE_WITHHELD % "; ".join(labels)]
+            self.withheld += 1
+        else:
+            lines = [raw for _, raw, _ in held[:len(held) - len(tail)]]
+        if notes:
+            lines[-1] += "".join(sv.INLINE_NOTE_PREFIX + n + "]" for n in notes)
+            self.annotated += len(notes)
+        self._out("\n".join(lines + tail) + ("\n" if held[-1][2] else ""))
 
     def _render_fence(self, occ: List[sv.ActionOccurrence]):
         from .revise import COMMENT_PREFIX
@@ -306,6 +355,8 @@ class _Renderer:
         self.done = True
         self._complete(self.buf, False)
         self.buf, self.sent = "", 0
+        if self.unit is not None:   # an unterminated heredoc or continuation: decided at the end
+            self._render_unit(self.sc.end())
         if self.held is not None:
             occ = self.sc.end()
             self._render_fence(occ)
