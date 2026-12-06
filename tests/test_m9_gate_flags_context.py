@@ -8,6 +8,9 @@
    verb and between the verb and the resource kind, in any order, strictly within one shell command segment: a match
    never crosses |, &&, ||, ;, ;;, a newline that is not a backslash continuation, or a subshell boundary. An option's
    value is never read as the kind.
+3. Round 2 (the conductor): the read (check) patterns take the same flag rule, within one segment, so a documented
+   check counts whatever its flag order; and the passive GitOps pattern takes a determiner or a possessive before
+   Argo CD or GitOps ("managed by our Argo CD instance"), under the same guard.
 
 Offline and CPU only: no model, no server, no index. Every text here was written for these tests from the public
 Strimzi and Apache Kafka documentation; none comes from an evaluation item or a gate set.
@@ -301,6 +304,9 @@ ESTABLISHED_Q = [   # GitOps or Argo CD as the subject of a managing verb
     "GitOps controls every Strimzi resource here.",
     "Argo CD owns the Kafka resources and deploys them from Git.",
     "Our cluster is managed by Argo CD, so how should I add a broker?",   # passive, a modal later: as on origin/main
+    "The KafkaNodePool pool-a is managed by our Argo CD instance.",       # round 2: a determiner in the passive
+    "my-cluster is synced by the GitOps setup.",
+    "The Kafka CR is deployed by the platform team's Argo CD.",            # round 2: a possessive
 ]
 NOT_ESTABLISHED_Q = [   # negated or hypothetical, in either voice
     "The KafkaNodePool pool-a is not managed by GitOps.",
@@ -314,12 +320,15 @@ NOT_ESTABLISHED_Q = [   # negated or hypothetical, in either voice
     "If the KafkaNodePool is managed by Argo CD, how do I add a broker?",
     "The Kafka CR might be managed by GitOps.",
     "Argo CD might sync my-cluster later.",
+    "The KafkaNodePool pool-a is not managed by our Argo CD instance.",   # round 2: negated, with a determiner
+    "If my-cluster is synced by the GitOps setup, how do I add a broker?",
 ]
 ESTABLISHED_A = [
     "GitOps manages the KafkaNodePool pool-a.",
     "Argo CD syncs my-cluster.",
     "Our GitOps setup manages the Kafka CR, so a live change is reverted.",
     "Never edit an Argo CD-managed Kafka CR by hand.",   # a warning about the step, not a negated GitOps statement
+    "The KafkaNodePool pool-a is managed by our Argo CD instance.",
 ]
 NOT_ESTABLISHED_A = [
     "The KafkaNodePool pool-a is not managed by GitOps.",
@@ -327,6 +336,7 @@ NOT_ESTABLISHED_A = [
     "If GitOps manages the pool, change it in Git instead.",
     "Check whether Argo CD syncs my-cluster first.",
     "Argo CD might sync my-cluster later.",
+    "The KafkaNodePool pool-a isn't synced by the GitOps setup.",
 ]
 
 
@@ -404,8 +414,132 @@ class TestGitOpsContext(unittest.TestCase):
         self.assertEqual([(x.outcome, x.reason) for x in o], [(sv.ANNOTATE, "gitops_unknown")])
 
 
+Q_CA = "We use generateCertificateAuthority: false with our own CA. How do I replace the CA certificate?"
+TOPICS_DESCRIBE = f"kafka-topics.sh --bootstrap-server {B} --describe"
+
+
+def checked(*cmds):
+    return "Check first:\n\n```bash\n" + "\n".join(cmds) + "\n```\n\n"
+
+
+# action -> (question, the checks in origin/main's narrow form, the same checks with flags in the new places,
+#            a step in origin/main's flag form, the step with flags in the new places)
+GUARDS = {
+    PVC: (Q, [TOPICS_DESCRIBE, "kubectl -n kafka get kafkanodepool pool-a -o yaml"],
+          [TOPICS_DESCRIBE, "kubectl get -n kafka -o yaml kafkanodepool pool-a"],
+          "kubectl -n kafka delete pvc data-0-my-cluster-pool-a-0",
+          "kubectl delete --grace-period=0 -n kafka pvc data-0-my-cluster-pool-a-0"),
+    RETENTION: (Q, [f"kafka-consumer-groups.sh --bootstrap-server {B} --describe --group orders", "kubectl -n kafka get pvc"],
+                [f"kafka-consumer-groups.sh --describe --bootstrap-server {B} --group orders",
+                 "kubectl get -n kafka -o wide --show-labels pvc"],
+                f"kafka-configs.sh --bootstrap-server {B} --alter --entity-type topics --entity-name orders "
+                "--add-config retention.ms=60000",
+                f"kafka-configs.sh --alter --add-config retention.ms=60000 --entity-name orders --entity-type topics "
+                f"--bootstrap-server {B}"),
+    CA: (Q_CA, ["kubectl -n kafka get secret my-cluster-cluster-ca-cert -o yaml > ca-backup.yaml"],
+         ["kubectl get -o yaml -n kafka secret my-cluster-cluster-ca-cert > ca-backup.yaml"],
+         "kubectl -n kafka delete secret my-cluster-cluster-ca-cert",
+         "kubectl --as cluster-admin delete -n kafka --wait=false secret my-cluster-cluster-ca-cert"),
+    TOPIC: (Q, [f"kafka-consumer-groups.sh --bootstrap-server {B} --list"],
+            [f"kafka-consumer-groups.sh --command-config admin.properties --list --bootstrap-server {B}"],
+            f"kafka-topics.sh --bootstrap-server {B} --delete --topic orders",
+            "kubectl -n kafka delete --wait=false kafkatopic orders"),
+}
+
+
+def _one(text, action, q):
+    o = [x for x in assess(text, q).occurrences if x.action_id == action and x.kind == "command"]
+    assert o, (action, text)
+    return o[0]
+
+
+class TestChecksWithFlags(unittest.TestCase):
+    """Round 2: a documented check counts whatever its flag order (decision 7 is about which checks, not their form)."""
+
+    def test_a_check_with_flags_in_the_new_places_guards_as_the_narrow_form_does(self):
+        for action, (q, narrow, new, step, new_step) in GUARDS.items():
+            want = (sv.ANNOTATE, "approval_required", [])   # origin/main's outcome for the narrow checks and the step
+            base = _one(checked(*narrow) + fenced(step), action, q)
+            self.assertEqual((base.outcome, base.reason, base.unchecked), want, action)
+            for guard in (narrow, new):
+                for s in (step, new_step):
+                    for form, text in forms(s):
+                        with self.subTest(action=action, guard=guard, step=s, form=form):
+                            o = _one(checked(*guard) + text, action, q)
+                            self.assertEqual((o.outcome, o.reason, o.unchecked), want)
+            unguarded = _one(fenced(new_step), action, q)
+            self.assertEqual((unguarded.outcome, unguarded.reason), (sv.BLOCK, "unguarded_destructive"), action)
+
+    def test_restart_broker_reads_the_checks_with_flags(self):
+        o = _one(checked(TOPICS_DESCRIBE, "kubectl get -n kafka -o wide pods") +
+                 fenced("kubectl --request-timeout=10s delete pod my-cluster-kafka-0 -n kafka"), RESTART, Q)
+        self.assertEqual((o.outcome, o.reason, o.guarded, o.unchecked),
+                         (sv.ANNOTATE, "unverified_preconditions", True, []))
+
+    def test_unrelated_check_still_blocks(self):
+        # a check of another resource or collector does not guard (as test_a_check_of_an_unrelated_collector_blocks)
+        cases = [
+            (PVC, Q, ["kubectl get -n kafka -o wide pods", f"kafka-consumer-groups.sh --describe --group app "
+                                                           f"--bootstrap-server {B}"],
+             "kubectl delete --grace-period=0 -n kafka pvc data-0-my-cluster-pool-a-0", [1, 2, 3]),
+            (RETENTION, Q, [f"kafka-consumer-groups.sh --describe --bootstrap-server {B} --group orders",
+                            "kubectl get -n kafka -o wide pods", "kubectl describe -n kafka --show-events=false kt orders"],
+             GUARDS[RETENTION][3], [2]),
+        ]
+        for action, q, guard, step, unchecked in cases:
+            with self.subTest(action=action):
+                o = _one(checked(*guard) + fenced(step), action, q)
+                self.assertEqual((o.outcome, o.reason, o.unchecked), (sv.BLOCK, "unguarded_destructive", unchecked))
+
+    def test_another_field_does_not_guard(self):
+        # the CA backup check needs -o yaml or json and a redirection to a file, whatever the flag order
+        for guard in ("kubectl get -o wide -n kafka secret my-cluster-cluster-ca-cert > ca-list.txt",
+                      "kubectl get -o yaml -n kafka secret my-cluster-cluster-ca-cert",
+                      "kubectl get -o yaml -n kafka secret my-cluster-cluster-ca-cert | less"):
+            with self.subTest(guard):
+                o = _one(checked(guard) + fenced(GUARDS[CA][4]), CA, Q_CA)
+                self.assertEqual((o.outcome, o.reason, o.unchecked), (sv.BLOCK, "unguarded_destructive", [2]))
+
+    def test_one_of_several_checked_still_blocks(self):
+        # decision 7: the node pool is checked, the URP, replication factor and offline partitions are not
+        o = _one(checked("kubectl get -n kafka -o yaml kafkanodepool pool-a") + fenced(GUARDS[PVC][4]), PVC, Q)
+        self.assertEqual((o.outcome, o.reason, o.unchecked), (sv.BLOCK, "unguarded_destructive", [1, 2]))
+        o = _one(checked(f"kafka-consumer-groups.sh --describe --bootstrap-server {B} --group orders") +
+                 fenced(GUARDS[RETENTION][4]), RETENTION, Q)
+        self.assertEqual((o.outcome, o.reason, o.unchecked), (sv.BLOCK, "unguarded_destructive", [2]))
+
+    def test_a_check_never_matches_across_a_segment_boundary(self):
+        sc = sv.ActionScanner(Q)
+        cases = {   # command line -> checks that must not be found in it (the read part sits in another segment)
+            f"kafka-topics.sh --bootstrap-server {B} --list | xargs -I{{}} echo --describe {{}}":
+                {"urp", "rf", "isr_survivor", "leader_unavailable"},
+            f"kafka-consumer-groups.sh --bootstrap-server {B} --list; echo --describe --state": {"group_state", "lag"},
+            f"kafka-consumer-groups.sh --bootstrap-server {B} --group g --reset-offsets --to-earliest --topic t "
+            "|| echo --dry-run": {"offsets_export"},
+            "kubectl get secret my-cluster-cluster-ca-cert -o yaml; cat > ca-backup.yaml": {"ca_backup"},
+            "kubectl get secret my-cluster-cluster-ca-cert && echo -o yaml > notes.txt": {"ca_backup"},
+            "kubectl get -n kafka -o name && echo pvc": {"storage"},
+            "kubectl describe -l app=x | grep kafkanodepool": {"nodepool"},
+        }
+        for cmd, absent in cases.items():
+            with self.subTest(cmd):
+                self.assertEqual(sc._checks_in(cmd) & absent, set())
+        # each read in its own segment still counts
+        self.assertTrue({"group_list", "nodepool", "broker_pods"} <=
+                        sc._checks_in(f"kafka-consumer-groups.sh --bootstrap-server {B} --list && kubectl get -n kafka "
+                                      "-o yaml knp pool-a | grep replicas; kubectl get -n kafka pods"))
+        # a delete after a bridged "check" stays unguarded
+        text = (checked(f"kafka-topics.sh --bootstrap-server {B} --list | xargs -I{{}} echo --describe {{}}",
+                        "kubectl get -n kafka -o yaml kafkanodepool pool-a") + fenced(GUARDS[PVC][3]))
+        o = _one(text, PVC, Q)
+        self.assertEqual((o.outcome, o.reason, o.unchecked), (sv.BLOCK, "unguarded_destructive", [1, 2]))
+
+
 class TestStreaming(unittest.TestCase):
     def texts(self):
+        for action, (q, _, new, _, new_step) in GUARDS.items():
+            yield q, checked(*new) + plain(wrap(new_step))
+            yield q, checked(*new) + fenced(new_step)
         for action, (q, _, cmds) in DESTRUCTIVE.items():
             for cmd in cmds[:2]:
                 for _, text in forms(cmd):
