@@ -38,7 +38,8 @@ def _timing_fields(lookup, info):
 
 def run_item(question, gen, cfg=None, *, k="k6", mode="default", rerank=True, max_tokens=None,
              pack_ids=None, index_path=None, profile="frozen", thorough=None, thorough_checker=None, kb=None, lookup_kb=None,
-             kb_entries=None, safety_gate=None, safety_stream=None):
+             kb_entries=None, safety_gate=None, safety_stream=None,
+             header_prompt=False, header_bm25=False, header_rerank=False):
     """One answer. pack_ids None: expansion + retrieval as pipeline.ask(). pack_ids given: no expansion, no
     retrieval; the model gets exactly those chunks in that order. Returns a dict with text, tokens, truncated,
     search_terms (None on replay), pack (chunk ids), seconds {search_terms, retrieval, answer, total}, messages.
@@ -85,6 +86,8 @@ def run_item(question, gen, cfg=None, *, k="k6", mode="default", rerank=True, ma
                                  thinking=False)
         t1 = time.monotonic()
         sel_kw = {} if profile == "frozen" else {"profile": profile}
+        if header_prompt or header_bm25 or header_rerank:  # off: the call stays exactly as it was
+            sel_kw.update(header_prompt=header_prompt, header_bm25=header_bm25, header_rerank=header_rerank)
         chunks = retrieval.select(question, exp, k=k, index_path=index_path, rerank=rerank, **sel_kw)
     else:
         exp = None
@@ -99,7 +102,14 @@ def run_item(question, gen, cfg=None, *, k="k6", mode="default", rerank=True, ma
         from . import kb_lookup
         cards_text, lookup = kb_lookup.answer_block(question, exp, kb=lookup_kb)
     if mode in GROUNDED_MODES:
-        msgs = prompts.grounded_answer_messages(question, chunks, mode, cards_text=cards_text or None)
+        if header_prompt:
+            msgs = prompts.grounded_answer_messages(question, chunks, mode, cards_text=cards_text or None,
+                                                    header_prompt=True)
+        else:
+            msgs = prompts.grounded_answer_messages(question, chunks, mode, cards_text=cards_text or None)
+    elif header_prompt:
+        msgs = prompts.answer_messages(question, chunks, strict=(mode == "strict"), cards_text=cards_text or None,
+                                       header_prompt=True)
     else:
         msgs = prompts.answer_messages(question, chunks, strict=(mode == "strict"), cards_text=cards_text or None)
     info = None

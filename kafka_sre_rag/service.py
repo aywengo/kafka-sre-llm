@@ -205,7 +205,8 @@ class _Locked:
 class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
                  check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
-                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None, label=None):
+                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None, label=None,
+                 header_prompt=False, header_bm25=False, header_rerank=False):
         profiles.check(profile)
         # --config M9 (labels.py): the label's definition, or None (nothing below changes: no new key in any response)
         self.label, self.label_kw = label, {}
@@ -224,6 +225,7 @@ class Service:
         if check:
             self.answer_checker()  # fail at start, not at the first request
         self.mode, self.k, self.rerank, self.max_tokens = mode, k, rerank, max_tokens
+        self.header_prompt, self.header_bm25, self.header_rerank = bool(header_prompt), bool(header_bm25), bool(header_rerank)
         self.verified = verified
         self.lock = threading.Lock()
         self.load_seconds = None
@@ -264,9 +266,12 @@ class Service:
         """Load the index, the BM25 structures and the reranker (no model call). Returns the seconds taken."""
         from . import retrieval
         t = time.monotonic()
-        retrieval.select("warm up", "", k=self.k, rerank=self.rerank,
-                         **({} if self.profile == "frozen" else {"profile": self.profile}),
-                         **({"index_path": self.label_kw["index_path"]} if self.label is not None else {}))
+        warm = {} if self.profile == "frozen" else {"profile": self.profile}
+        if self.label is not None:
+            warm["index_path"] = self.label_kw["index_path"]
+        # On switches only. A CLI flag that is off must not write False over a label switch that is on.
+        warm.update(self._effective_switches())
+        retrieval.select("warm up", "", k=self.k, rerank=self.rerank, **warm)
         self.load_seconds = time.monotonic() - t
         return self.load_seconds
 
@@ -293,8 +298,27 @@ class Service:
             "gate_mode": safety_mode, "retry_rule": self.safety_retry_rule, "mode": mode, "k": k, "profile": self.profile,
             "rerank": self.rerank, "max_tokens": self.max_tokens, "thorough": False,
             "index_path": self.label_kw.get("index_path"),
-            "switches": {s: v for s, v in self.label_kw.items() if s in labels.SWITCHES},
+            "switches": self._effective_switches(),
             "lookup": lookup, "kb": self.kb_entries})
+
+    def _effective_switches(self):
+        """Header switches that are on, from the label and from the service's own flags. Off stays absent."""
+        from . import labels
+        switches = {s: v for s, v in self.label_kw.items() if s in labels.SWITCHES}
+        for name, on in (("header_prompt", self.header_prompt), ("header_bm25", self.header_bm25),
+                         ("header_rerank", self.header_rerank)):
+            if on:
+                switches[name] = True
+        return switches
+
+    def _run_extra(self):
+        """Keywords for run_item beyond the frozen call. Empty when no label and no header option is on."""
+        extra = {}
+        if self.header_prompt or self.header_bm25 or self.header_rerank:
+            extra.update(header_prompt=self.header_prompt, header_bm25=self.header_bm25,
+                         header_rerank=self.header_rerank)
+        extra.update(self.label_kw)  # {} unless --config M9: the label's index and switches
+        return extra
 
     def label_start_line(self):
         """--config M9, at start (design 2.4): "label: " and the line without the "changed" clause when the service's own
@@ -362,7 +386,7 @@ class Service:
                                        **({} if self.lookup_kb is None else {"lookup_kb": self.lookup_kb}),
                                        **({} if self.kb_entries is None else {"kb_entries": self.kb_entries}),
                                        **({} if sgate is None else {"safety_gate": sgate, "safety_stream": sstream}),
-                                       **self.label_kw)  # {} unless --config M9: the label's index and switches
+                                       **self._run_extra())
             finally:
                 retrieval.select = real_select
             if gate:
@@ -390,6 +414,12 @@ class Service:
             reasons.append(pipeline.LOOKUP_REASON)
         if self.kb_entries is not None:  # M9-2a: the frames (kb_frames.KbFrames) name their own reason
             reasons.append(getattr(self.kb_entries, "unmeasured_reason", pipeline.KB_ENTRIES_REASON))
+        if self.header_prompt:
+            reasons.append("m9 header prompt")
+        if self.header_bm25:
+            reasons.append("m9 header bm25")
+        if self.header_rerank:
+            reasons.append("m9 header rerank")
         if self.max_tokens is not None:
             reasons.append(f"max_tokens override {self.max_tokens}")
         sec = r["seconds"]

@@ -47,7 +47,8 @@ def is_reference(gen, cfg):
 
 def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_token=None, rerank=True,
         max_tokens=None, profile="frozen", thorough=None, thorough_checker=None, kb=None, lookup_cards=False, lookup_kb=None,
-        kb_entries=None, declared=None, safety_gate=None, safety_stream=None, label=None):
+        kb_entries=None, declared=None, safety_gate=None, safety_stream=None, label=None,
+        header_prompt=False, header_bm25=False, header_rerank=False):
     """lookup_cards: EXPERIMENTAL (M7 KA1), off by default: the reference cards of the names in the question and the search
     terms follow the excerpts in the prompt (lookup_kb: a kb_lookup.KbLookup, or None for the shared one).
     thorough: a verify_pass.Profile (EXPERIMENTAL answer profile, off by default) with thorough_checker a
@@ -93,6 +94,12 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
         if profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
         reasons.append(getattr(kb_entries, "unmeasured_reason", KB_ENTRIES_REASON))  # M9-2a: the frames name their own
+    if header_prompt:
+        reasons.append("m9 header prompt")
+    if header_bm25:
+        reasons.append("m9 header bm25")
+    if header_rerank:
+        reasons.append("m9 header rerank")
     t0 = time.monotonic()
     if thorough is None:
         exp, _, _ = gen.chat(prompts.expand_messages(question), max_tokens or cfg["expansion"]["max_tokens"])
@@ -101,6 +108,8 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
                              thinking=False)
     t1 = time.monotonic()
     sel_kw = {} if profile == "frozen" else {"profile": profile}  # frozen call stays exactly as it was
+    if header_prompt or header_bm25 or header_rerank:  # off: the call stays exactly as it was
+        sel_kw.update(header_prompt=header_prompt, header_bm25=header_bm25, header_rerank=header_rerank)
     chunks = retrieval.select(question, exp, k=k, index_path=index_path, rerank=rerank, **sel_kw)
     kb_info = None
     if kb_entries is not None:  # off: the pack stays exactly as the retrieval made it
@@ -111,7 +120,14 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
         from . import kb_lookup
         cards_text, lookup = kb_lookup.answer_block(question, exp, kb=lookup_kb)
     if mode in GROUNDED_MODES:
-        msgs = prompts.grounded_answer_messages(question, chunks, mode, cards_text=cards_text or None)
+        if header_prompt:
+            msgs = prompts.grounded_answer_messages(question, chunks, mode, cards_text=cards_text or None,
+                                                    header_prompt=True)
+        else:
+            msgs = prompts.grounded_answer_messages(question, chunks, mode, cards_text=cards_text or None)
+    elif header_prompt:
+        msgs = prompts.answer_messages(question, chunks, strict=(mode == "strict"), cards_text=cards_text or None,
+                                       header_prompt=True)
     else:
         msgs = prompts.answer_messages(question, chunks, strict=(mode == "strict"), cards_text=cards_text or None)
     th = None
@@ -156,9 +172,11 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
         why = labels.deviations(label, ident, xb, {
             "gate_mode": getattr(safety_gate, "mode", None), "retry_rule": getattr(safety_gate, "retry_rule", None),
             "mode": mode, "k": k, "profile": profile, "rerank": rerank, "max_tokens": max_tokens,
-            # M9-2b's header switches and M9-4's planner are not parameters here yet: labels.switch_kwargs refuses a label
-            # that turns one on, so none is on in a run that gets this far (wire them here when their PRs land)
-            "thorough": thorough is not None, "index_path": index_path, "switches": {},
+            # header switches are parameters of this function. causal_planner is not: select() has causal, and a label
+            # that turns the planner on still fails closed in labels.switch_kwargs.
+            "thorough": thorough is not None, "index_path": index_path,
+            "switches": {name: True for name, on in (("header_prompt", header_prompt), ("header_bm25", header_bm25),
+                                                     ("header_rerank", header_rerank)) if on},
             "lookup": lookup, "kb": kb_entries})
         if why:
             reasons = why + reasons

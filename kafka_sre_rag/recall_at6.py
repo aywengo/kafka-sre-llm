@@ -196,7 +196,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     parser.add_argument("--points", required=True, help="JSONL of question_id, point_id, covering_sets")
     parser.add_argument("--packs", required=True, help="JSONL of question_id, chunk_ids in pack order")
+    parser.add_argument("--header-bm25", action="store_true",
+                        help="off by default (M9-2b option b): the packs were built with the header's tokens in each "
+                             "BM25 document. The score is of the packs given; this does not retrieve")
+    parser.add_argument("--header-rerank", action="store_true",
+                        help="off by default (M9-2b option c): the packs were built with the reranker scoring the "
+                             "header and the text. The score is of the packs given; this does not retrieve")
     args = parser.parse_args(argv)
+    # The four arms (neither, b, c, both). Scoring stays a function of the two files; the arm is named on stderr.
+    arm = [name for name, on in (("header-bm25", args.header_bm25), ("header-rerank", args.header_rerank)) if on]
+    if arm:
+        print("recall arm: " + " ".join(arm), file=sys.stderr)
     try:
         report = recall_at_6_paths(args.points, args.packs)
     except RecallInputError as exc:
