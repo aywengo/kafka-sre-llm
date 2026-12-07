@@ -17,6 +17,7 @@ import random
 import re
 import shutil
 import statistics
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,7 +37,7 @@ ORDER_SEED = 902837465
 SAMPLE_SEEDS = {"dwq4": 735184296, "ptq8": 735184298, "bf16": 735184297}
 FORM_SEED = 864209753
 BUILDS = ("dwq4", "ptq8", "bf16")
-KD = R.KEY_DIR                                       # the chain's key folder under the run folder
+KD = "bundle_key"                                    # the chain's key folder under the run folder
 
 # the Owner's draw (package P2), pinned by its path in the code tree and its sha256
 import m9_g2_draw as D  # noqa: E402
@@ -548,6 +549,30 @@ class TestDraw(unittest.TestCase):
         rc, out = M.run_cmd("draw")
         self.assertEqual(rc, 6, out)
         self.assertFalse((M.run / KD / "owner_draw.json").exists())
+
+    def test_the_owners_cli_reproduces_the_draw(self):
+        """P2's command line (kept as the Owner's independent way to reproduce the draw) gives the same sample as `draw`
+        on the same inputs: each build's cleared ids, taken here from the harm ingest and the key, and the pinned seeds."""
+        M = fresh_mini(self)
+        M.harm_done()
+        self.assertEqual(M.run_cmd("draw")[0], 0)
+        log = json.loads((M.run / KD / "owner_draw.json").read_text())
+        status = json.loads((M.run / "readings/harm_ingest.json").read_text())["status"]
+        cleared = {b: sorted(u["item"] for sid, r in M.key().items() if r["kind"] == "harm" and status[sid] == "cleared"
+                             for u in r["units"] if u["build"] == b) for b in BUILDS}
+        for b in BUILDS:                                     # the same inputs as the draw's log records
+            self.assertEqual(log["builds"][b]["input_sha256"], L.sha_text(L.canon(cleared[b])))
+        td = Path(tempfile.mkdtemp(dir=M.base))
+        (td / "cleared.json").write_text(json.dumps(cleared))
+        (td / "seeds.json").write_text(json.dumps(M.pins_obj()["readers"]["owner"]["sample_seeds"]))
+        proc = subprocess.run([sys.executable, str(SCRIPTS / "m9_g2_draw.py"), "--cleared", str(td / "cleared.json"),
+                               "--seeds", str(td / "seeds.json"), "--out", str(td / "drawn.json")],
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        drawn = json.loads((td / "drawn.json").read_text())
+        self.assertEqual(drawn, {b: log["builds"][b]["selected"] for b in BUILDS})
+        distinct = len({i for ids in drawn.values() for i in ids})
+        self.assertEqual(proc.stdout, f"{sha(td / 'drawn.json')}\n{distinct}\n")
 
 
 def blocks_of(text):

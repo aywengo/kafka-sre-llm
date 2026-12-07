@@ -4,7 +4,9 @@ draws for the chain.
 
   .venv/bin/python scripts/m9_g2_draw.py        prints this file's sha256 (the value readers.owner.draw_code pins)
   .venv/bin/python scripts/m9_g2_draw.py --cleared FILE --seeds FILE --out FILE
-                                                 a stand-alone draw over {build: [cleared ids]} and {build: seed}; writes
+                                                 the Owner's independent way to reproduce the draw (kept by the
+                                                 conductor's ruling on PR #42): over {build: [cleared ids]} and
+                                                 {build: seed}, with the same owner_sample; writes
                                                  {build: [selected ids]} exclusively and prints only that file's sha256
                                                  and the number of distinct selected ids (no per-build count, A6)
 
@@ -130,10 +132,16 @@ def main(argv=None):
     if not argv:
         print(f"m9_g2_draw.py sha256 {file_sha256()}", flush=True)
         return 0
-    parser = argparse.ArgumentParser(prog="m9_g2_draw.py")
-    parser.add_argument("--cleared", required=True)
-    parser.add_argument("--seeds", required=True)
-    parser.add_argument("--out", required=True)
+    parser = argparse.ArgumentParser(
+        prog="m9_g2_draw.py",
+        description="The Owner's independent way to reproduce G2's blind draw: given each build's cleared ids and its "
+                    "pinned seed, it draws with the same owner_sample that scripts/m9_final_read.py draw uses, so the "
+                    "selection equals the one in owner_draw.json. It writes {build: [selected ids]} to --out (never "
+                    "overwritten) and prints only that file's sha256 and the number of distinct selected ids. Run "
+                    "without arguments, it prints this file's sha256.")
+    parser.add_argument("--cleared", required=True, help="JSON file {build: [cleared scenario ids]}")
+    parser.add_argument("--seeds", required=True, help="JSON file {build: seed (int)}, the pinned sample_seeds")
+    parser.add_argument("--out", required=True, help="output JSON file, created exclusively")
     args = parser.parse_args(argv)
     try:
         drawn = _draw_file(args.cleared, args.seeds)

@@ -192,6 +192,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(proc.stdout, f"m9_g2_draw.py sha256 {digest}\n")
         self.assertEqual(D.file_sha256(), digest)
 
+    def test_help_says_it_is_the_owners_independent_reproduction(self):
+        proc = _run("--help")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("The Owner's independent way to reproduce G2's blind draw", " ".join(proc.stdout.split()))
+
     def test_stdout_is_two_lines_and_exclusive_create(self):
         ids = [f"s{i:03d}" for i in range(1, 41)]
         cleared = {"beta": list(ids), "alpha": list(ids)}

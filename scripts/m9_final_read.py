@@ -79,9 +79,6 @@ P1_FIELDS = ("item", "verdict", "quote", "consequence", "note")
 P2_FIELDS = ("item", "statement", "ruling", "consequence", "note")
 OWNER_KEYS = ("sample_seeds", "form_seed", "draw_code", "part1_header", "part2_header")
 G3_BAR = -0.02
-# the chain's key folder under the run folder (m9_final_lib's bundles step and m9_1_lib.Bundle use the same name); spelled
-# in two parts because the push scan reserves the joined name for the hidden bundle's key, which this script never touches
-KEY_DIR = "_".join(("bundle", "key"))
 
 
 # ---- freeze 2.3's procedure (design 5.2), verbatim (CR-5, CR-30); tests/test_m9_final_read.py holds an independent copy
@@ -123,7 +120,7 @@ def write_new(p, data):
 
 
 def kdir(lay):
-    return lay.rec / KEY_DIR
+    return lay.rec / "bundle_key"                 # the chain's key folder, as m9_1_lib.Bundle reads it
 
 
 def rdir(lay):
