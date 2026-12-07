@@ -205,8 +205,13 @@ class _Locked:
 class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
                  check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
-                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None):
+                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None, label=None):
         profiles.check(profile)
+        # --config M9 (labels.py): the label's definition, or None (nothing below changes: no new key in any response)
+        self.label, self.label_kw = label, {}
+        if label is not None:
+            from . import labels  # lazy: only --config M9 needs it
+            self.label_kw = labels.run_kwargs(label, evalhooks.run_item)
         if kb_entries is not None and profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
         self.kb_entries = kb_entries  # EXPERIMENTAL (M7 I4): a kb_entries.KbEntries or None (the call stays as it was)
@@ -260,7 +265,8 @@ class Service:
         from . import retrieval
         t = time.monotonic()
         retrieval.select("warm up", "", k=self.k, rerank=self.rerank,
-                         **({} if self.profile == "frozen" else {"profile": self.profile}))
+                         **({} if self.profile == "frozen" else {"profile": self.profile}),
+                         **({"index_path": self.label_kw["index_path"]} if self.label is not None else {}))
         self.load_seconds = time.monotonic() - t
         return self.load_seconds
 
@@ -274,7 +280,41 @@ class Service:
                 "load_seconds": self.load_seconds, "history": HISTORY_NOTE,
                 "safety_gate": {"mode": self.safety_default,
                                 "actions_sha256": (self._gates[self.safety_default].rules["actions_sha256"]
-                                                   if self.safety_default in self._gates else None)}}
+                                                   if self.safety_default in self._gates else None)},
+                **({} if self.label is None else {"label": self.label_health()})}
+
+    def _label_deviations(self, mode, k, safety_mode, lookup="start"):
+        """labels.deviations for this service's settings and one request's mode, k and gate. lookup "start": the cards'
+        catalogues are judged from the service's own lookup object (no answer yet)."""
+        from . import labels
+        if lookup == "start":
+            lookup = None if self.lookup_kb is None else {"catalogue_recorded_sha256": self.label["catalogue_hash"]}
+        return labels.deviations(self.label, getattr(self.gen, "identity", None), getattr(self.gen, "extra_body", None), {
+            "gate_mode": safety_mode, "retry_rule": self.safety_retry_rule, "mode": mode, "k": k, "profile": self.profile,
+            "rerank": self.rerank, "max_tokens": self.max_tokens, "thorough": False,
+            "index_path": self.label_kw.get("index_path"),
+            "switches": {s: v for s, v in self.label_kw.items() if s in labels.SWITCHES},
+            "lookup": lookup, "kb": self.kb_entries})
+
+    def label_start_line(self):
+        """--config M9, at start (design 2.4): "label: " and the line without the "changed" clause when the service's own
+        settings are M9's, else the reasons."""
+        from . import labels
+        why = self._label_deviations(self.mode, self.k, self.safety_default)
+        if why:
+            return "label: not M9 (" + "; ".join(why) + ")"
+        build = labels.build_name(self.label, (getattr(self.gen, "identity", None) or {}).get("model"))
+        return "label: " + labels.line(build, defn=self.label)
+
+    def label_health(self):
+        """/healthz's `label` under --config M9: the name, the definition's sha256 and the line without "changed"; null when
+        the service's own settings are not M9's."""
+        from . import labels
+        if self._label_deviations(self.mode, self.k, self.safety_default):
+            return None
+        build = labels.build_name(self.label, (getattr(self.gen, "identity", None) or {}).get("model"))
+        return {"name": labels.NAME, "definition_sha256": labels.definition_sha256(),
+                "line": labels.line(build, defn=self.label)}
 
     def answer(self, question, mode, k, on_text=None, check=None, revise=None, safety_gate=None):
         """Retrieve and answer one question, one at a time (the lock). Returns (text, extra) where extra is the
@@ -321,7 +361,8 @@ class Service:
                                        profile=self.profile,
                                        **({} if self.lookup_kb is None else {"lookup_kb": self.lookup_kb}),
                                        **({} if self.kb_entries is None else {"kb_entries": self.kb_entries}),
-                                       **({} if sgate is None else {"safety_gate": sgate, "safety_stream": sstream}))
+                                       **({} if sgate is None else {"safety_gate": sgate, "safety_stream": sstream}),
+                                       **self.label_kw)  # {} unless --config M9: the label's index and switches
             finally:
                 retrieval.select = real_select
             if gate:
@@ -369,6 +410,17 @@ class Service:
         if "safety_gate" in r:
             extra["safety_gate"] = r["safety_gate"]
             extra["timings"]["safety_s"] = sec.get("safety")
+        if self.label is not None:  # --config M9: named M9 when nothing deviates; else its reasons come first
+            from . import labels
+            why = self._label_deviations(mode, k, sgate.mode if sgate is not None else "off", lookup=r.get("lookup"))
+            if why:
+                extra.update(measured=False, unmeasured_reasons=why + reasons)
+            else:
+                build = labels.build_name(self.label, (getattr(self.gen, "identity", None) or {}).get("model"))
+                w66 = [f for f, on in (("--check", check), ("--revise", revise)) if on]
+                extra.update(measured=True, unmeasured_reasons=[], measured_as=labels.NAME,
+                             label_line=labels.line(build, streamed=on_text is not None, options=w66,
+                                                    rec=r.get("safety_gate"), defn=self.label))
         if not checker:
             return r["text"], extra
         first = check_fn(r["text"], check_chunks)

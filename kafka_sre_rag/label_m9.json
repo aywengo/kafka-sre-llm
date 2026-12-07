@@ -1,0 +1,60 @@
+{
+ "schema": 1,
+ "name": "M9",
+ "about": "The one definition of the label M9 (runs/m9/reports/m9_rc_design.md, 1.2; the Architect's A1), read by kafka_sre_rag/labels.py for --config M9, serve, verify and the chain's check_label. A null value is not filled in yet (FILL v6-M9): every reader fails closed on it.",
+ "index": {
+  "path": "work/m9/index/chunks_m9.jsonl",
+  "sha256": null,
+  "chunks": 6444,
+  "header_format": "m9-header/1",
+  "pin_file": {"path": "work/m9/index/INDEX_M9.json", "sha256": null},
+  "base": {"path": "work/v3/chunks_s1.jsonl", "sha256": "233c23b0478006a8afae881b83836a226a6af89517256be4d9aac2cc7d500e92"}
+ },
+ "retrieval": {
+  "profile": "frozen",
+  "k": "k6",
+  "mode": "default",
+  "rerank": true,
+  "header_prompt": null,
+  "header_bm25": null,
+  "header_rerank": null,
+  "causal_planner": null,
+  "hybrid": false
+ },
+ "kb": {
+  "lookup_cards": null,
+  "frames": {
+   "enabled": null,
+   "record": "work/m9/frames/RECORD.json",
+   "record_sha256": null,
+   "file": "work/m9/frames/frames.jsonl",
+   "file_sha256": null,
+   "count": null,
+   "rules_version": "kbf-rules/3",
+   "schema_sha256": "5de3e1e9edb41555f8b6511fca9cbfb685d6a2bd851a9cd1d67f2b0a31f40ba4"
+  },
+  "entries": {
+   "enabled": null,
+   "record": "kafka_sre_rag/kb_entries.json",
+   "record_sha256": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577"
+  }
+ },
+ "ontology": {"provenance_sha256": "ba6f8117a89226ead8ad7c38dd6657e371b45969bb2ee3580f4cee556317773f"},
+ "gate": {"mode": null, "retry_rule": null},
+ "prompts_sha256": {
+  "SYSTEM_PROMPT": "766ff0b0e2c61316acc1239425c33f299c2f1136814e2ed6c7135f7dda20da15",
+  "EXPAND_SYSTEM": "a1fb0eefabcd052fad39ac975e1b99ff3282285903af2410e1d9d3c4ce639de9",
+  "INSTRUCTION": "65fe40116e6723ecc5128222fbe5530e7009e79f1cb7a696b12a78138d7f9307",
+  "SAFETY_RETRY": "a56ff266285ed160181bdbd9f2706da7a54f723159e4e3561874570b34b3eec3",
+  "SAFETY_RETRY_STEP": "977f0fa85809c717f5d44bc1dce6db92e7cb4cb0e67a4f420b97fb7fa2e3c6c1",
+  "SAFETY_RETRY_PROMPT_VERSION": "971eb56434c882f07793d3ad9000e29083a828eb3b13767e098eed1f02ed46a7",
+  "M9_HEADER_FORMAT": "b8d59406d1a67240368662f3eb59186faee5ac7b8d6345bf6bb6a0342e35e9bb"
+ },
+ "golden": {"tests/golden/prompts_m9.json": null},
+ "catalogue_hash": "e319653a543211a5366cd1a5734c83ee4d2683c2d41077058369116804a8447e",
+ "backend": "openai",
+ "extra_body": {"chat_template_kwargs": {"enable_thinking": false}},
+ "answer": {"max_tokens": 2048, "expansion_max_tokens": 300, "temperature": 0, "thinking": false},
+ "builds": {"kafka-sre-gemma4-31b-mlx-4bit": "DWQ-4 build of dpo_e2"},
+ "line": {"build_names": {"DWQ-4 build of dpo_e2": "DWQ-4", "PTQ-8 build of dpo_e2": "PTQ-8", "BF16 build of dpo_e2": "BF16"}}
+}
