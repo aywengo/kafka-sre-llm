@@ -20,8 +20,9 @@ Rules, in order (RULES; an entry is dropped when any fails; `entry_shape` failin
   quote_verbatim     each quote names one of the entry's sources and is a substring of that chunk as the model receives it (title
                      line, newline, text), with runs of white space read as one space and a backslash before - * _ # read as the
                      plain character (W27); every source has a quote
-  condition_present  when the title or the claim is conditional (CONDITION_CUE_RE: if, when, unless, only, requires as whole words,
-                     or VERSION_BOUND_RE: a version bound), the entry has a condition (applies_when)
+  condition_present  when the title or the claim is conditional (CONDITION_CUE_RE: if, unless, requires as whole words, the phrases
+                     "only if" and "only when", or VERSION_BOUND_RE: a version bound), the entry has a condition (applies_when);
+                     bare "when" and bare "only" are no cues (kbf-rules/2: they mark descriptive sentences too)
   no_new_identifier  every number, CLI flag and config key (dotted, or a camelCase name; IDENTIFIER_RES) of the claim, the title and the
                      condition occurs, as a whole token, in the entry's quotes or in its code-made fields (heading trail, lead-in,
                      admonition, version); backticks and emphasis underscores are ignored (kb_entry.unmark)
@@ -51,14 +52,16 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from kafka_sre_rag import kb_entries, kb_entry, kb_frames, prompts  # noqa: E402
 
-RULES_VERSION = "kbf-rules/1"
+RULES_VERSION = "kbf-rules/2"
 ALLOWED_LICENCE = "Apache-2.0"
 ENTRY_ID_RE = re.compile(r"^kbe-[0-9a-f]{16}$")
 CHUNK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 REASONS_KEPT = 3
 
-# condition_present: the cue words of the brief, as whole words in any case; a version bound
-CONDITION_CUE_RE = re.compile(r"\b(?:if|when|unless|only|requires)\b", re.IGNORECASE)
+# condition_present (kbf-rules/2, the conductor's ruling on M9-2a): "if", "unless", "requires" as whole words and the phrases
+# "only if", "only when", in any case; a version bound. Bare "when" and bare "only" (kbf-rules/1) are no cues: they also mark
+# descriptive sentences ("when a broker starts", "the only way") that lose no condition.
+CONDITION_CUE_RE = re.compile(r"\b(?:only\s+(?:if|when)|if|unless|requires)\b", re.IGNORECASE)
 VERSION_BOUND_RE = re.compile(
     r"\b(?:since|before|after|prior to|from|until|starting (?:with|from|in)|up to|as of)\s+(?:version\s+|v)?"
     r"(?:(?:apache\s+)?kafka\s+|strimzi\s+)?\d+\.\d+(?:\.\d+)?\b"

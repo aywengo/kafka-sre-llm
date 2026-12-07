@@ -128,11 +128,25 @@ class Rules(unittest.TestCase):
         e["applies_when"] = "the pool is enabled"
         e["rendered"] = K.render_text(e)
         self.assertEqual(self.fails(e), {})
-        for word in ("If", "when", "UNLESS", "only", "requires"):
+        for word in ("If", "UNLESS", "requires", "only if", "Only When", "only\nwhen"):
             e = F.entry("good_annotations")
             e["statement"] = f"{word} it is told so, the Widget operator never copies annotations of the Widget resource to its pods."
             e["rendered"] = K.render_text(e)
             self.assertIn("condition_present", self.fails(e), word)
+        self.assertEqual(B.is_conditional("Only when it is told so"), "Only when")
+        self.assertEqual(B.is_conditional("It runs only if it is told so"), "only if")
+        for word in ("When", "when", "Only", "only", "WHEN", "ONLY"):     # kbf-rules/2: bare "when" and bare "only" are no cues
+            e = F.entry("good_annotations")
+            e["statement"] = f"{word} it is told so, the Widget operator never copies annotations of the Widget resource to its pods."
+            e["rendered"] = K.render_text(e)
+            self.assertNotIn("condition_present", self.fails(e), word)
+            e = F.entry("good_annotations")
+            e["title"] = f"Annotations are not copied {word.lower()} the pods start"
+            self.assertNotIn("condition_present", self.fails(e), word)
+        for text in ("When a broker starts, it registers with the controller", "The only way is a restart",
+                     "Only the Widget operator writes the status", "It applies only to pods when they start",
+                     "only, if not stated otherwise"):
+            self.assertEqual(B.is_conditional(text), "if" if "if " in text else None, text)
         for bound in ("Widget 2.5 or later", "since 3.0", "before version 0.45", ">= 1.2"):
             e = F.entry("good_annotations")
             e["title"] = f"Annotations are not copied ({bound})"

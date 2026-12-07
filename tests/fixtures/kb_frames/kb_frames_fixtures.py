@@ -77,7 +77,7 @@ SPECS = [
       ("tool", "Run `gadget-tool.sh --describe` to list the gadgets."),
       ("tool", "Use \\--dry-run to print the plan without a change.")]),
     ("bad_condition", "pool", [], "fact", "Pool drain",
-     "When the pool is enabled, the Widget operator drains a pool pod before it removes the pod.", None,
+     "If the pool is enabled, the Widget operator drains a pool pod before it removes the pod.", None,
      [("pool", "When the pool is enabled, the Widget operator drains a pool pod before it removes the pod.")]),
     ("bad_identifier", "interval", [], "value", "Reconcile interval",
      "`spec.reconcileIntervalSeconds` sets the reconcile interval; set it to 300 with --force.", None,
