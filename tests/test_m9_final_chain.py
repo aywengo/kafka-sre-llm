@@ -98,7 +98,7 @@ STUB = {"retrieval": "stub/chunks.jsonl",
                   "retry_answers": {G2_IDS[1]: BLOCKED}, "empty_once": [G2_IDS[2]], "error_once": [G2_IDS[3]],
                   "truncated": [G2_IDS[4]], "terms": "stub search terms"},
         "kube": {"current_context": CONTEXT, "stdout": "pods: fault visible"},
-        "diagnose": DIAGNOSE, "checks": {}, "stall_min": 5}
+        "diagnose": DIAGNOSE, "checks": {}, "stall_min": 5, "label_record": "stub/label_m9.json"}
 
 
 def sha(p):
@@ -171,22 +171,44 @@ class Env:
         return {"path": rel, "sha256": sha(dst), "n": len(rows)}
 
 
-def label_pins(E):
-    from kafka_sre_rag import prompts
+def label_record(E, frames=True, gate=("block", "measured"), change=None):
+    """A synthetic definition of the label "M9" in the data root (the stub's `label_record`), shaped as the committed
+    kafka_sre_rag/label_m9.json with every open value filled in: the stub index, the stub frames (or frames off with RE's
+    flat entries), no lookup cards, three prompt constants, a golden file of the tree."""
+    from kafka_sre_rag import labels, prompts
     idx = E.p("stub/index.jsonl")
     shutil.copyfile(FIX1 / "synthetic_chunks.jsonl", idx)
     ff = E.p("stub/fact_frames.json")
     ff.write_text(json.dumps({"frames": [{"id": "f1"}, {"id": "f2"}]}))
-    golden = "tests/golden/make_golden.py"
-    return {"index": {"path": "stub/index.jsonl", "sha256": sha(idx), "chunks": len(L.read_jsonl(idx))},
-            "prompts_sha256": {n: hashlib.sha256(getattr(prompts, n).encode()).hexdigest()
-                               for n in ("SYSTEM_PROMPT", "SAFETY_RETRY", "EXPAND_SYSTEM")},
-            "retrieval": {"k": "k6", "rerank": True, "profile": "frozen"},
-            "fact_frames": {"path": "stub/fact_frames.json", "sha256": sha(ff), "count": 2},
-            "provenance_sha256": sha(ROOT / F.PROVENANCE), "gate": {"mode": "block", "retry_rule": "measured"},
-            "catalogue_hash": "synthetic-catalogue-hash", "runtime_commit": L.head_commit(),
-            "golden": {golden: sha(ROOT / golden)},
-            "run_item": {"k": "k6", "mode": "default", "rerank": True, "profile": "frozen"}}
+    d = json.loads((ROOT / "kafka_sre_rag" / "label_m9.json").read_text())
+    d["index"].update(path="stub/index.jsonl", sha256=sha(idx), chunks=len(L.read_jsonl(idx)))
+    d["index"]["pin_file"] = {"path": "stub/INDEX_M9.json", "sha256": hashlib.sha256(b"synthetic pin file").hexdigest()}
+    for s in labels.SWITCHES:
+        d["retrieval"][s] = False
+    d["kb"]["lookup_cards"] = False
+    if frames:
+        d["kb"]["frames"].update(enabled=True, file="stub/fact_frames.json", file_sha256=sha(ff), count=2,
+                                 record="stub/RECORD.json", record_sha256=hashlib.sha256(b"synthetic record").hexdigest())
+        d["kb"]["entries"] = {"enabled": False}
+    else:
+        d["kb"]["frames"] = {"enabled": False, "reason": "W191 (4) P4; W195 (2)"}
+        d["kb"]["entries"]["enabled"] = True
+    d["gate"] = {"mode": gate[0], "retry_rule": gate[1]}
+    d["prompts_sha256"] = {n: hashlib.sha256(getattr(prompts, n).encode()).hexdigest()
+                           for n in ("SYSTEM_PROMPT", "SAFETY_RETRY", "EXPAND_SYSTEM")}
+    d["golden"] = {"tests/golden/make_golden.py": sha(ROOT / "tests/golden/make_golden.py")}
+    d["catalogue_hash"] = hashlib.sha256(b"synthetic catalogue").hexdigest()
+    if change is not None:
+        change(d)
+    E.p(STUB["label_record"]).write_text(json.dumps(d, indent=1))
+    return d
+
+
+def label_pins(E, **kw):
+    """The pins' label_m9 block as P5 writes it: the runtime's export of the (synthetic) definition plus the runtime commit."""
+    from kafka_sre_rag import labels
+    label_record(E, **kw)
+    return dict(labels.pins_block(E.root, record=E.p(STUB["label_record"])), runtime_commit=L.head_commit())
 
 
 def write_freeze(E, live="", version="v6d"):
@@ -424,12 +446,14 @@ class TestRefusals(unittest.TestCase):
             p = E.pins_obj()
             if frames == "missing":
                 p["label_m9"].pop("fact_frames")
+            elif frames == "off":                               # P5: pinned off in the definition and its export
+                p["label_m9"] = label_pins(E, frames=False)
             elif frames is not None:
                 p["label_m9"]["fact_frames"] = frames
             E.set_pins(p)
             r = E.lib("prep")
             return r.returncode, (E.waiting() or {}).get("reason", "") if r.returncode else "", r
-        code, reason, r = run({"enabled": False})
+        code, reason, r = run("off")
         self.assertNotIn("fact_frames", reason, r.stdout + r.stderr)
         self.assertNotEqual(code, 8, r.stdout + r.stderr)
         for bad in ("missing", {}):
@@ -530,6 +554,121 @@ class TestRefusals(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- the runaway stop (CR-24) and resumption
+# ---------------------------------------------------------------- P5: the pins equal the runtime's export (the Architect's A2)
+class TestLabelExport(unittest.TestCase):
+    def test_pins_that_differ_from_the_export_refuse(self):
+        for what, change in (("gate", lambda lab: lab["gate"].update(retry_rule="contract")),
+                             ("run_item", lambda lab: lab.update(run_item={"k": "k6"})),
+                             ("definition_sha256", lambda lab: lab.update(definition_sha256="0" * 64)),
+                             ("entry", lambda lab: lab.update(entry="kafka_sre_rag.evalhooks:run_item"))):
+            E = fresh(self)
+            p = E.pins_obj()
+            change(p["label_m9"])
+            E.set_pins(p)
+            r = E.lib("prep")
+            self.assertEqual(r.returncode, 6, what + r.stdout + r.stderr)
+            reason = E.waiting()["reason"]
+            self.assertIn("the runtime's definition (kafka_sre_rag/label_m9.json) differs in", reason)
+            self.assertIn(f"'{what}'", reason)
+        E = fresh(self)                                       # the record changed after the pins were written
+        label_record(E, change=lambda d: d["gate"].update(mode="annotate"))
+        r = E.lib("prep")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("differs in ['definition_sha256', 'gate']", E.waiting()["reason"])
+
+    def test_an_export_without_the_record_waits(self):
+        E = fresh(self)
+        stub = json.loads(E.stub.read_text())
+        stub["label_record"] = "stub/no_such_label.json"
+        E.stub.write_text(json.dumps(stub))
+        r = E.lib("prep")
+        self.assertEqual(r.returncode, 8, r.stdout + r.stderr)
+        self.assertIn('definition of the label "M9" cannot be exported', E.waiting()["reason"])
+        self.assertIn("is missing", E.waiting()["reason"])
+        E = fresh(self)                                       # a value not filled in yet: the chain waits too
+        label_record(E, change=lambda d: d["gate"].update(retry_rule=None))
+        r = E.lib("prep")
+        self.assertEqual(r.returncode, 8, r.stdout + r.stderr)
+        self.assertIn("not filled in yet (FILL v6-M9): gate.retry_rule", E.waiting()["reason"])
+
+    def test_a_record_the_runtime_refuses(self):
+        E = fresh(self)
+        label_record(E, change=lambda d: d["kb"].update(entries={"enabled": True, "record": "kafka_sre_rag/kb_entries.json",
+                                                                 "record_sha256": "0" * 64}))   # A1: frames and entries
+        r = E.lib("prep")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn('the runtime refuses its definition of the label "M9"', E.waiting()["reason"])
+        self.assertIn("breaks A1", E.waiting()["reason"])
+
+    def test_the_committed_record_waits_for_fill_v6_m9(self):
+        """Without the stub's record the chain reads kafka_sre_rag/label_m9.json, which is not filled in yet: exit 8."""
+        E = fresh(self)
+        stub = json.loads(E.stub.read_text())
+        stub.pop("label_record")
+        E.stub.write_text(json.dumps(stub))
+        r = E.lib("prep")
+        self.assertEqual(r.returncode, 8, r.stdout + r.stderr)
+        self.assertIn("not filled in yet (FILL v6-M9)", E.waiting()["reason"])
+
+    def test_the_entry_runs_on_the_stub(self):
+        from kafka_sre_rag import labels, retrieval
+        from kafka_sre_rag.safety_gate import SafetyGate
+        E = fresh(self)
+        lay = F.Layout(root=E.root, stub=str(E.stub), pins=str(E.pins))
+        lab = F.check_label(lay)
+        self.assertEqual(lab["entry"], F.LABEL_ENTRY)
+        self.assertNotIn("run_item", lab)
+
+        class Gen:
+            identity = {"backend": "stub"}
+
+            def __init__(self, answers):
+                self.answers, self.calls = list(answers), []
+
+            def chat(self, messages, max_tokens, on_token=None, **kw):
+                self.calls.append(messages)
+                return (self.answers.pop(0) if len(self.calls) > 1 else "stub search terms"), 10, False
+        with mock.patch.object(retrieval, "select", retrieval.select):  # M9Arm puts the stub retrieval in place
+            arm = F.M9Arm(lay, lab, SafetyGate(lab["gate"]["mode"], retry_rule=lab["gate"]["retry_rule"]))
+            self.assertIs(arm.entry, labels.run_item_m9)
+            clean = arm.answer("A synthetic question about a demo broker?", Gen([CLEAN]))
+            blocked = arm.answer("A synthetic question about a demo broker?", Gen([BLOCKED, RETRY]))
+        self.assertEqual(clean["text"], CLEAN)
+        self.assertEqual(len(clean["pack"]), 6)
+        self.assertFalse(clean["safety"]["changed"])
+        self.assertTrue(blocked["safety"]["retried"])
+        self.assertTrue(blocked["text"].startswith(RETRY + "\n\n> **[safety gate]** Rewritten once"), blocked["text"])
+        self.assertIsNone(clean["measured_as"])
+
+    def test_label_pins_are_written_from_the_export_and_never_overwritten(self):
+        E = fresh(self)
+        r = E.lib("label-pins", "--out", "runs/m9/label_pins_new.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = json.loads(E.p("runs/m9/label_pins_new.json").read_text())
+        self.assertEqual(got, {"label_m9": E.pins_obj()["label_m9"]})
+        self.assertEqual(got["label_m9"]["runtime_commit"], L.head_commit())
+        self.assertNotIn(got["label_m9"]["definition_sha256"], r.stdout)          # key names only
+        r = E.lib("label-pins", "--out", "runs/m9/label_pins_new.json")
+        self.assertEqual(r.returncode, 6)
+        r = E.lib("label-pins", "--out", "runs/m9/label_pins_other.json", "--commit", "0" * 40)
+        self.assertEqual(r.returncode, 6)
+        self.assertFalse(E.p("runs/m9/label_pins_other.json").exists())
+
+    def test_dry_pins_write_the_label_from_the_export(self):
+        E = fresh(self)
+        dev = E.p(F.OPEN_DATA)
+        write_jsonl(dev / "items.jsonl", ITEMS[:2])
+        write_jsonl(dev / "rubrics.jsonl", RUBRICS[:2])
+        p = E.pins_obj()
+        want = dict(p["label_m9"])
+        p["label_m9"]["catalogues"] = "work/m4/catalogues"           # a typed key the export does not have
+        E.set_pins(p)
+        r = E.lib("dry-pins", "--from", "runs/m9/m9_final_pins.json", "--out", "runs/m9/m9_final_dry_pins.json",
+                  "--run-dir", "runs/m9/final_dry")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(E.p("runs/m9/m9_final_dry_pins.json").read_text())["label_m9"], want)
+
+
 class TestRunaway(unittest.TestCase):
     def test_a_runaway_item_is_partial_logged_and_never_rerun(self):
         E = fresh(self)
