@@ -424,17 +424,23 @@ class Layout:
         return (self.stub.get("checks") or {}).get(name, "pass")
 
 
+def chain_name(lay):
+    """The chain's name in printed and heartbeat lines: "M9-1" unless the layout names another chain (the final chain,
+    scripts/m9_final_lib.py, reuses these functions with its own layout)."""
+    return getattr(lay, "chain", None) or "M9-1"
+
+
 def waiting(lay, step, code, why, decides="the conductor", build=None):
     rec = {"at": iso(), "step": step, "build": build, "exit": code, "reason": why, "decides": decides}
     atomic_json(lay.waiting, rec)
-    say(f"M9-1 WAITING step={step}{' build=' + build if build else ''} exit={code}: {why}")
+    say(f"{chain_name(lay)} WAITING step={step}{' build=' + build if build else ''} exit={code}: {why}")
     return code
 
 
 def heartbeat(lay, title, lines=()):
     lay.heartbeat.parent.mkdir(parents=True, exist_ok=True)
     with open(lay.heartbeat, "a", encoding="utf-8") as f:
-        f.write(f"\n### {iso()} — M9-1 chain: {title}\n" + "".join(f"{x}\n" for x in lines))
+        f.write(f"\n### {iso()} — {chain_name(lay)} chain: {title}\n" + "".join(f"{x}\n" for x in lines))
 
 
 # ---------------------------------------------------------------- the ledger (section 6; freeze 5)
@@ -612,7 +618,9 @@ def live_sections(text):
     return "\n".join("\n".join(lines[a:b]) for a, b in zip(marks[0::2], marks[1::2]))
 
 
-def check_freeze(lay):
+def check_freeze(lay, open_slot=OPEN_SLOT):
+    """The signed freeze: its sha256 is FREEZE.sha256's, no open slot (`open_slot`, default M9-1's W, H and G1) in its live
+    sections, the pins file's sha256 and every build's tree hash in its text."""
     if not lay.freeze.exists() or not lay.freeze_sha.exists():
         raise Refusal(EXIT_REFUSED, "FREEZE.md or FREEZE.sha256 is not there")
     got = sha_file(lay.freeze)
@@ -624,7 +632,7 @@ def check_freeze(lay):
     if live is None:
         raise Refusal(EXIT_REFUSED, "the freeze's live sections (## 1. to ### 6.2, ## 7. to ## 8.) cannot be found, each "
                                     "heading once and in that order")
-    m = OPEN_SLOT.search(live)
+    m = open_slot.search(live)
     if m:
         raise Refusal(EXIT_REFUSED, f"an open slot remains in the freeze's live sections: {m.group(0)!r}")
     if not lay.pins_path.exists() or sha_file(lay.pins_path) not in text:
@@ -826,15 +834,47 @@ def run_test_set(lay):
     r = subprocess.run([lay.py(), "-m", "unittest", "-v", *spec["modules"]], cwd=str(ROOT), capture_output=True, text=True,
                        timeout=7200, env=env)
     out = r.stdout + r.stderr
-    skipped = re.findall(r"^(\S+) \(([\w.]+)\)[^\n]*\.\.\. skipped", out, re.M)
-    names = {f"{cls}.{t}" for t, cls in skipped}
-    extra = sorted(names - set(spec.get("allowed_skips") or []))
+    names, summary = skipped_tests(out)
+    extra = sorted(set(names) - set(spec.get("allowed_skips") or []))
     bad = []
     if r.returncode != 0:
         bad.append(f"unittest rc={r.returncode}")
+    if summary is not None and summary != len(names):
+        bad.append(f"unittest's summary counts {summary} skips, the parser found {len(names)} (fails closed)")
     if extra:
         bad.append(f"skips not on the reviewed list: {extra[:5]}")
     return bad
+
+
+_TEST_LINE = re.compile(r"^(\S+) \(([\w.]+)\)(.*)$")
+_SKIP_SUMMARY = re.compile(r"^(?:OK|FAILED) \((?:[^)]*?, )?skipped=(\d+)", re.M)
+
+
+def skipped_tests(out):
+    """-> ([full test names], the skip count of unittest's summary line or None): the tests `unittest -v` reports as skipped,
+    each as module.Class.test. Both forms of the test line are read: `name (module.Class)` (Python up to 3.10) and
+    `name (module.Class.name)` (3.11 and later; the defect of freeze v6d 1.2 (c), cause 2, was reading it as
+    module.Class.name.name). A test with a docstring prints the docstring's first line on the next line, and "... skipped"
+    ends that line. The caller compares the count with the summary line's skipped=N, so a form this parser misses fails
+    closed."""
+    lines = out.split("\n")
+    names = []
+    for i, line in enumerate(lines):
+        m = _TEST_LINE.match(line)
+        if not m:
+            continue
+        t, ref, rest = m.groups()
+        if " ... " in rest:
+            tail = rest
+        elif rest == "" and i + 1 < len(lines) and not _TEST_LINE.match(lines[i + 1]):
+            tail = lines[i + 1]
+        else:
+            continue
+        if not re.search(r"\.\.\. skipped\b", tail):
+            continue
+        names.append(ref if ref.endswith("." + t) else f"{ref}.{t}")
+    ms = _SKIP_SUMMARY.findall(out)
+    return names, (int(ms[-1]) if ms else None)
 
 
 def _offline_env():
