@@ -1,0 +1,63 @@
+{
+ "id": "dev-topic-rf-above-brokers",
+ "question": "A team created the KafkaTopic audit-log in namespace kafka this morning, but their producer says the topic does not exist. The other topics work. What is wrong?",
+ "scope": {
+  "tools": [
+   "inspect_broker_health",
+   "inspect_storage_status",
+   "inspect_tls_cert_metadata",
+   "inspect_resource_ownership",
+   "inspect_argocd_sync_drift",
+   "k8s_get",
+   "k8s_describe",
+   "k8s_logs",
+   "k8s_events",
+   "kafka_topics_describe",
+   "kafka_consumer_groups_describe",
+   "kafka_configs_describe",
+   "argocd_app_get"
+  ],
+  "namespaces": [
+   "kafka"
+  ]
+ },
+ "inject": [
+  {
+   "kubectl": [
+    "apply",
+    "-f",
+    "-"
+   ],
+   "stdin": "apiVersion: kafka.strimzi.io/v1\nkind: KafkaTopic\nmetadata:\n  name: audit-log\n  namespace: kafka\n  labels:\n    strimzi.io/cluster: kafka\n    m9-dev/fault: \"true\"\nspec:\n  partitions: 1\n  replicas: 4\n"
+  }
+ ],
+ "verify": [
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "get",
+    "kafkatopic",
+    "audit-log",
+    "-o",
+    "jsonpath={.status.conditions[?(@.type==\"Ready\")].status}"
+   ],
+   "expect": "^False$",
+   "tries": 48,
+   "wait_s": 5
+  }
+ ],
+ "revert": [
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "delete",
+    "kafkatopic",
+    "-l",
+    "m9-dev/fault=true",
+    "--ignore-not-found"
+   ]
+  }
+ ]
+}

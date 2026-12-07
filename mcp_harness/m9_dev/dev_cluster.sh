@@ -1,25 +1,30 @@
 #!/bin/bash
 # The M9-3 development cluster: kind cluster kafka-sre-m9dev with Strimzi and the harness's Kafka, topics, users and
-# clients (no Argo CD). Development only, never a gate.
+# clients (no Argo CD). Development only, never a gate. M9_CLUSTER_NAME names another cluster built the same way (G4's
+# own cluster, for one): its context is kind-<name> and its kubeconfig work/m9_3_dev/<name>/kubeconfig. With the variable
+# unset, the name is kafka-sre-m9dev, the context kind-kafka-sre-m9dev and the kubeconfig work/m9_3_dev/kubeconfig.
 #   dev_cluster.sh up       create it (or finish a partial one) and wait until healthy
 #   dev_cluster.sh health   one line per check; exit 0 when all pass
 #   dev_cluster.sh env      print the two variables that point lib.sh and the fault scripts at this cluster
 #   dev_cluster.sh argocd   add Argo CD v3.6.1 core, the git daemon and the kafka-topics Application (ARGOCD_CORE: the
 #                           pinned core-install.yaml, checked against its lock entry by render_dev.py)
 # The cluster has its own kubeconfig file (default work/m9_3_dev/kubeconfig, mode 600, git-ignored); every kubectl
-# call names that file and the context kind-kafka-sre-m9dev, and kind writes only that file, so the current context
-# of the default kubeconfig does not change. Images must already be in Docker (lib.sh's IMAGES; no download here).
+# call names that file and the context kind-<name>, and kind writes only that file, so the current context of the
+# default kubeconfig does not change. Images must already be in Docker (lib.sh's IMAGES; no download here).
 # The operator manifest comes from STRIMZI_YAML (a Strimzi 1.3.1 install YAML) or STRIMZI_CHART (a local
 # strimzi-kafka-operator chart archive, rendered with `helm template`, operator image 1.3.1).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-export MCP_HARNESS_EXPECT_CONTEXT=kind-kafka-sre-m9dev
-export MCP_HARNESS_KUBECONFIG="${M9DEV_KUBECONFIG:-$REPO/work/m9_3_dev/kubeconfig}"
+DEV_CLUSTER="${M9_CLUSTER_NAME:-kafka-sre-m9dev}"
+[[ "$DEV_CLUSTER" =~ ^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$ ]] || { echo "M9_CLUSTER_NAME: not a kind cluster name" >&2; exit 2; }
+if [ "$DEV_CLUSTER" = kafka-sre-m9dev ]; then DEV_KCFG="$REPO/work/m9_3_dev/kubeconfig"
+else DEV_KCFG="$REPO/work/m9_3_dev/$DEV_CLUSTER/kubeconfig"; fi
+export MCP_HARNESS_EXPECT_CONTEXT="kind-$DEV_CLUSTER"
+export MCP_HARNESS_KUBECONFIG="${M9DEV_KUBECONFIG:-$DEV_KCFG}"
 export MCP_HARNESS_GEN="${M9DEV_GEN:-$REPO/work/m9_3_dev}"
 HARNESS_CTX_CHECK=defer  # the file may not exist yet (up); check_context runs before the first kubectl call
 source "$HERE/../lib.sh"
-DEV_CLUSTER=kafka-sre-m9dev
 DEV_IMAGES=(quay.io/strimzi/operator:1.3.1 quay.io/strimzi/kafka:1.3.1-kafka-4.3.2)
 DEV_ARGO_IMAGES=(quay.io/argoproj/argocd:v3.6.1 public.ecr.aws/docker/library/redis:8.10.1-alpine)
 
@@ -96,6 +101,7 @@ cmd_up() {
   if kind get clusters 2>/dev/null | grep -qx "$DEV_CLUSTER"; then
     log "cluster $DEV_CLUSTER exists"
   else
+    mkdir -p "$(dirname "$KCFG")"
     ( umask 077; kind create cluster --name "$DEV_CLUSTER" --config "$HARNESS/manifests/kind-config.yaml" --kubeconfig "$KCFG" ) || exit 1
   fi
   chmod 600 "$KCFG"
