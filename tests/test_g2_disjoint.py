@@ -171,6 +171,58 @@ class TestRun(Base):
         self.assertNotIn("\nflag ", "\n" + out)
 
 
+class TestDotted(Base):
+    def nested(self, rows, **kw):
+        items = self.jl("n.jsonl", rows)
+        spec = {"name": "old", "items": items, "question_field": "input.question", "rubrics": None,
+                "must_field": None, "must_text_key": None}
+        spec.update(kw)
+        return spec
+
+    def cand(self, q):
+        return self.half("A", {"a1": q}, {"a1": [("m", "x y")]})
+
+    def test_dotted_path(self):
+        q = toks("w", 8)
+        ref = self.nested([{"id": "r1", "input": {"question": q}}])
+        code, out, _ = self.run_cfg([self.cand(q)], [ref])
+        self.assertEqual(code, 1)
+        self.assertIn("flag a1 question old", out)
+
+    def test_dotted_must_path(self):
+        m = toks("p", 8)
+        items = self.jl("n.jsonl", [{"id": "r1", "input": {"question": "k"},
+                                     "gold": {"pts": [{"meta": {"t": m}}]}}])
+        ref = {"name": "old", "items": items, "question_field": "input.question", "rubrics": None,
+               "must_field": "gold.pts", "must_text_key": "meta.t"}
+        A = self.half("A", {"a1": toks("u", 8)}, {"a1": [("ma", m)]})
+        code, out, _ = self.run_cfg([A], [ref])
+        self.assertEqual(code, 1)
+        self.assertIn("flag a1 must ma old", out)
+
+    def test_path_through_non_object_is_absent(self):
+        self.assertEqual(g.get_path({"input": "text"}, "input.question"), (False, None))
+        ref = self.nested([{"id": "r1", "input": "text"}])
+        code, out, err = self.run_cfg([self.cand(toks("w", 8))], [ref])
+        self.assertEqual(code, 2)
+        self.assertIn("field input.question", err)
+
+    def test_skip_missing_true_counts(self):
+        q = toks("w", 8)
+        ref = self.nested([{"id": "r1", "input": {"question": q}}, {"id": "r2", "input": "text"},
+                           {"id": "r3"}, {"id": "r4", "input": {"question": None}}], skip_missing=True)
+        code, out, err = self.run_cfg([self.cand(q)], [ref])
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn("counts A vs old question: pairs=1 flagged=1 rows without the field: 3", out)
+
+    def test_skip_missing_false_exits_2(self):
+        ref = self.nested([{"id": "r1", "input": {"question": toks("w", 8)}}, {"id": "r2"}], skip_missing=False)
+        code, out, err = self.run_cfg([self.cand(toks("w", 8))], [ref])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("line 2", err)
+        self.assertIn("field input.question", err)
+
+
 class TestNoLeak(Base):
     def test_nothing_secret_printed(self):
         q = f"{SECRET} {toks('s', 8)}"
@@ -244,6 +296,20 @@ class TestFields(Base):
         self.assertIn("key tags: list", out)
         self.assertIn("  elements: str", out)
         self.assertIn("key n: int|null", out)
+
+    def test_nested_objects(self):
+        p = self.jl("n.jsonl", [{"id": "r1", "input": {"question": SECRET, "meta": {"src": SECRET, "deep": {"x": 1}}},
+                                 "items": [{"a": 1, "b": {"c": SECRET}}]}])
+        code, out, err = self.call(["--fields", p])
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("zebrafish", out)
+        self.assertIn("key input: object", out)
+        self.assertIn("key input.question: str", out)
+        self.assertIn("key input.meta: object", out)
+        self.assertIn("key input.meta.src: str", out)
+        self.assertIn("key input.meta.deep: object", out)
+        self.assertNotIn("input.meta.deep.x", out)
+        self.assertIn("  element key b: object", out)
 
     def test_fields_enc(self):
         key = self.dir / "key"

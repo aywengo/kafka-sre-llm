@@ -14,7 +14,13 @@ Config (JSON):
                                          plain .jsonl or sealed .enc. Question = item.question plus item.evidence
                                          when that is a non-empty string; must points = rubric.must[].text
                                          (the must id is rubric.must[].id).
-  references: [{name, items, question_field, rubrics, must_field, must_text_key}]
+  references: [{name, items, question_field, rubrics, must_field, must_text_key, skip_missing}]
+                                         question_field, must_field and must_text_key may be dotted paths
+                                         (input.question) walking nested objects; a missing key or a non-object on
+                                         the way is absent. skip_missing (optional, default false): a row whose
+                                         question path is absent or null is skipped and counted on that reference's
+                                         question count line ("rows without the field: n"); otherwise absent is an
+                                         input error. Candidates keep their fixed fields.
                                          rubrics, must_field, must_text_key may be null. A field value may be a
                                          string, a list of strings, or a list of objects (must_text_key names the
                                          text). Rows are matched to rubric rows by id. With rubrics null, must_field
@@ -121,6 +127,16 @@ def numbered(path):
     return rows
 
 
+def get_path(row, path):
+    """Walk a dotted path through nested objects -> (found, value). A missing key or a non-object on the way is absent."""
+    cur = row
+    for part in path.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return False, None
+        cur = cur[part]
+    return True, cur
+
+
 def texts_of(value, key, path, line, field):
     """A string, a list of strings, or a list of objects (text under key) -> list of strings."""
     if value is None:
@@ -133,9 +149,9 @@ def texts_of(value, key, path, line, field):
     for el in value:
         if isinstance(el, str):
             out.append(el)
-        elif isinstance(el, dict) and key and isinstance(el.get(key), str):
-            out.append(el[key])
-        elif isinstance(el, dict) and key and el.get(key) is None:
+        elif isinstance(el, dict) and key and isinstance(get_path(el, key)[1], str):
+            out.append(get_path(el, key)[1])
+        elif isinstance(el, dict) and key and get_path(el, key)[1] is None:
             continue
         else:
             raise InputError(path, line, field)
@@ -143,14 +159,19 @@ def texts_of(value, key, path, line, field):
 
 
 def load_set(spec, candidate, cfg):
-    """-> (questions {id: grams}, musts {id: [(must_id, grams)]}) for one set."""
+    """-> (questions {id: grams}, musts {id: [(must_id, grams)]}, rows skipped for a missing question field)."""
     where = f"{'candidates' if candidate else 'references'}[{spec['_i']}]"
     for k in ("name", "items"):
         if not isinstance(spec.get(k), str) or not spec[k]:
             raise InputError(cfg, None, f"{where}.{k}")
     items_path = spec["items"]
     items = numbered(items_path)
-    questions, must_rows = [], []
+    questions, skipped = [], 0
+    skip_missing = False
+    if not candidate:
+        skip_missing = spec.get("skip_missing", False)
+        if not isinstance(skip_missing, bool):
+            raise InputError(cfg, None, f"{where}.skip_missing")
     for n, row in items:
         rid = row.get("id")
         if not isinstance(rid, str) or not rid:
@@ -167,9 +188,13 @@ def load_set(spec, candidate, cfg):
             field = spec.get("question_field")
             if not isinstance(field, str) or not field:
                 raise InputError(cfg, None, f"{where}.question_field")
-            if field not in row:
+            found, val = get_path(row, field)
+            if not found or val is None:
+                if skip_missing:
+                    skipped += 1
+                    continue
                 raise InputError(items_path, n, field)
-            texts = texts_of(row[field], spec.get("must_text_key"), items_path, n, field)
+            texts = texts_of(val, spec.get("must_text_key"), items_path, n, field)
         questions.append((rid, texts))
     musts = {}
     rpath = spec.get("rubrics")
@@ -195,7 +220,7 @@ def load_set(spec, candidate, cfg):
                 raise InputError(srcpath, n, "id")
             if candidate and rid not in ids:
                 raise InputError(srcpath, n, "id")
-            raw = row.get(mfield)
+            raw = row.get(mfield) if candidate else get_path(row, mfield)[1]
             if raw is None and not candidate:
                 continue
             if not isinstance(raw, list):
@@ -203,7 +228,7 @@ def load_set(spec, candidate, cfg):
             lst = []
             for i, el in enumerate(raw):
                 if isinstance(el, dict):
-                    t = el.get(mkey) if mkey else None
+                    t = (el.get(mkey) if candidate else get_path(el, mkey)[1]) if mkey else None
                     if not isinstance(t, str):
                         raise InputError(srcpath, n, mfield)
                     mid = el.get("id") if isinstance(el.get("id"), str) and el.get("id") else f"#{i + 1}"
@@ -220,7 +245,7 @@ def load_set(spec, candidate, cfg):
     q = {}
     for rid, texts in questions:
         q.setdefault(rid, []).extend(grams(t) for t in texts)
-    return q, musts
+    return q, musts, skipped
 
 
 def check_list(cfg, cfgpath, key):
@@ -283,8 +308,14 @@ def run(cfgpath, out):
         names.append(s.get("name"))
     if len(set(names)) != len(names):
         raise InputError(cfgpath, None, "name")
-    loaded_c = [(s["name"], load_set(s, True, cfgpath)) for s in cands]
-    loaded_r = [(s["name"], load_set(s, False, cfgpath)) for s in refs]
+    loaded_c, loaded_r, extra = [], [], {}
+    for s in cands:
+        loaded_c.append((s["name"], load_set(s, True, cfgpath)[:2]))
+    for s in refs:
+        q, m, skipped = load_set(s, False, cfgpath)
+        loaded_r.append((s["name"], (q, m)))
+        if s.get("skip_missing") is True:
+            extra[s["name"]] = skipped
     anyflag = False
     lines, flags = [], []
     for cname, cdata in loaded_c:
@@ -293,7 +324,8 @@ def run(cfgpath, out):
             res = compare(cdata, odata)
             for kind in ("question", "must"):
                 pairs, fl = res[kind]
-                lines.append(f"counts {cname} vs {oname} {kind}: pairs={pairs} flagged={len(fl)}")
+                tail = f" rows without the field: {extra[oname]}" if kind == "question" and oname in extra else ""
+                lines.append(f"counts {cname} vs {oname} {kind}: pairs={pairs} flagged={len(fl)}{tail}")
                 for rid, what in fl:
                     flags.append(f"flag {rid} {what} {oname}")
                     anyflag = True
@@ -320,19 +352,29 @@ def tname(v):
     return "object"
 
 
+FIELDS_DEPTH = 3
+
+
 def fields(path, out):
     rows = [r for _, r in numbered(path)]
     keys = {}
+
+    def walk(path_, v, depth):
+        e = keys.setdefault(path_, {"types": set(), "elems": set(), "okeys": {}})
+        e["types"].add(tname(v))
+        if isinstance(v, list):
+            for el in v:
+                e["elems"].add(tname(el))
+                if isinstance(el, dict):
+                    for ok, ov in el.items():
+                        e["okeys"].setdefault(ok, set()).add(tname(ov))
+        elif isinstance(v, dict) and depth < FIELDS_DEPTH:
+            for k, sub in v.items():
+                walk(f"{path_}.{k}", sub, depth + 1)
+
     for r in rows:
         for k, v in r.items():
-            e = keys.setdefault(k, {"types": set(), "elems": set(), "okeys": {}})
-            e["types"].add(tname(v))
-            if isinstance(v, list):
-                for el in v:
-                    e["elems"].add(tname(el))
-                    if isinstance(el, dict):
-                        for ok, ov in el.items():
-                            e["okeys"].setdefault(ok, set()).add(tname(ov))
+            walk(k, v, 1)
     print(f"rows {len(rows)}", file=out)
     for k in sorted(keys):
         e = keys[k]
