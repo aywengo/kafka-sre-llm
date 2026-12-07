@@ -64,7 +64,9 @@ class BuilderTests(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "build_m9_index.py"),
              "--index", str(self.index), "--sha256", "0" * 64,
-             "--sources", str(self.sources), "--out-dir", str(self.out)],
+             "--sources", str(self.sources),
+             "--out", str(self.out / "chunks_m9.jsonl"),
+             "--pin", str(self.out / "INDEX_M9.json")],
             capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("sha256 mismatch", proc.stderr)
@@ -78,8 +80,8 @@ class BuilderTests(unittest.TestCase):
     def test_round_trip_header_order_counts_and_pin(self):
         pin = self.mod.build_index(self.index, hashlib.sha256(INDEX.encode("utf-8")).hexdigest(),
                                    self.sources, self.out)
-        out_path = self.out / "tiny.jsonl"
-        pin_path = self.out / "tiny.pin.json"
+        out_path = self.out / "chunks_m9.jsonl"
+        pin_path = self.out / "INDEX_M9.json"
         out_bytes = out_path.read_bytes()
         self.assertEqual(hashlib.sha256(out_bytes).hexdigest(), pin["output_sha256"])
         stripped = []
@@ -122,6 +124,41 @@ class BuilderTests(unittest.TestCase):
         self.assertTrue(text.startswith('{\n  "header_format"'))
         self.assertEqual(pin["output_sha256"], PINNED_OUTPUT_SHA256)
         self.assertTrue(out_bytes.split(b"\n", 1)[0].startswith(b'{ "source" : "apache-kafka"'))
+
+    def test_default_names_pass_check_index_m9(self):
+        """The label's two paths, on a synthetic input whose lines are ordinary json.dumps."""
+        from kafka_sre_rag.assets import check_index_m9
+
+        rows = [
+            {"source": "apache-kafka", "path": "docs/ops/consumer.md", "title": "Poll loop",
+             "text": "Set max.poll.interval.ms."},
+            {"source": "strimzi", "path": "documentation/ops/rolling.md", "title": "Roll",
+             "text": "Use maxUnavailable."},
+        ]
+        raw = "".join(json.dumps(row) + "\n" for row in rows).encode("utf-8")
+        index = self.root / "chunks_s1.jsonl"
+        index.write_bytes(raw)
+        out_rel = "work/m9/index/chunks_m9.jsonl"
+        pin_rel = "work/m9/index/INDEX_M9.json"
+        pin = self.mod.build_index(index, hashlib.sha256(raw).hexdigest(), self.sources,
+                                   out_path=self.root / out_rel, pin_path=self.root / pin_rel)
+        self.assertEqual(pin["input_name"], "chunks_s1.jsonl")
+        self.assertEqual(set(pin), PIN_KEYS)
+        spec = {
+            "path": out_rel,
+            "sha256": pin["output_sha256"],
+            "chunks": pin["rows"],
+            "header_format": "m9-header/1",
+            "pin_file": {"path": pin_rel, "sha256": hashlib.sha256((self.root / pin_rel).read_bytes()).hexdigest()},
+            "base": {"path": "work/v3/chunks_s1.jsonl", "sha256": pin["input_sha256"]},
+        }
+        report = check_index_m9(self.root, spec)
+        self.assertEqual(report["rows"], 2)
+        self.assertTrue(report["header_on_every_row"])
+        self.assertTrue(report["round_trip"])
+        self.assertEqual(report["round_trip_sha256"], pin["input_sha256"])
+        self.assertEqual(report["pin_file"], "INDEX_M9.json")
+        self.assertFalse((self.root / "work/v3/chunks_s1.jsonl").exists())
 
 
 if __name__ == "__main__":

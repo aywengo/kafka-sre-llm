@@ -57,20 +57,31 @@ def pack_text(chunks):
 M9_HEADER_FORMAT = "m9-header/1"
 
 
+def _kb_item(c):
+    """A knowledge-base entry or frame appended after the index pack. Those items have no header."""
+    return bool(c.get("entry") or c.get("frame"))
+
+
+def _header_block(c):
+    """One excerpt. An index chunk needs a non-empty header string. A KB item is pack_text alone."""
+    if _kb_item(c):
+        return pack_text([c])
+    header = c.get("header")
+    if not isinstance(header, str) or header == "":
+        raise RuntimeError("header_prompt requires an index with a header field")
+    return c["header"] + "\n" + pack_text([c])
+
+
 def pack_text_m9(chunks):
-    """Header line, then the source and title line pack_text renders, then the text. One block per chunk."""
-    parts = []
-    for c in chunks:
-        parts.append(c["header"] + "\n" + pack_text([c]))
-    return "\n\n".join(parts)
+    """Header line, then the source and title line pack_text renders, then the text. One block per chunk.
+    A KB entry or frame is the source and title line and the text, with no header line."""
+    return "\n\n".join(_header_block(c) for c in chunks)
 
 
 def _excerpts(chunks, header_prompt=False):
     """pack_text, or pack_text_m9 when the header prompt is on. Off: pack_text, unchanged."""
     if not header_prompt:
         return pack_text(chunks)
-    if any(not isinstance(c.get("header"), str) for c in chunks):
-        raise RuntimeError("header_prompt requires an index with a header field")
     return pack_text_m9(chunks)
 
 

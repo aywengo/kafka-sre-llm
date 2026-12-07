@@ -6,9 +6,10 @@ the same on Python 3.9 through 3.13: each output line is the input line with
 ``, "header": <json string>`` inserted before its final ``}``, newline line endings,
 and ``json.dumps`` of the header called with fixed arguments.
 
-Writes ``<out-dir>/<input file name>`` and, beside it, ``<out-dir>/<input stem>.pin.json``.
-The pin is one flat JSON object, ``sort_keys=True``, ``indent=2``, UTF-8, trailing newline.
-A sha256 mismatch or a failed check writes nothing.
+Writes ``work/m9/index/chunks_m9.jsonl`` and ``work/m9/index/INDEX_M9.json`` unless
+``--out`` and ``--pin`` name other paths. The pin's ``input_name`` is the input
+file's own name. The pin is one flat JSON object, ``sort_keys=True``, ``indent=2``,
+UTF-8, trailing newline. A sha256 mismatch or a failed check writes nothing.
 """
 from __future__ import annotations
 
@@ -25,6 +26,10 @@ if str(_ROOT) not in sys.path:
 
 from kafka_sre_rag.chunk_header import header, versions  # noqa: E402
 from kafka_sre_rag.prompts import M9_HEADER_FORMAT  # noqa: E402
+
+# The names in kafka_sre_rag/label_m9.json. The pin's input_name stays the input file's name.
+DEFAULT_OUT_REL = "work/m9/index/chunks_m9.jsonl"
+DEFAULT_PIN_REL = "work/m9/index/INDEX_M9.json"
 
 
 class BuildError(Exception):
@@ -67,12 +72,25 @@ def _write(path, data):
         raise
 
 
-def build_index(index_path, expected_sha256, sources_yaml, out_dir):
+def _output_paths(out_dir, out_path, pin_path):
+    """``out_dir`` writes the record's two file names in that folder. Otherwise ``--out`` and ``--pin``."""
+    if out_dir is not None and out_path is None and pin_path is None:
+        folder = Path(out_dir)
+        return folder / "chunks_m9.jsonl", folder / "INDEX_M9.json"
+    if out_path is None:
+        out_path = _ROOT / DEFAULT_OUT_REL
+    if pin_path is None:
+        pin_path = _ROOT / DEFAULT_PIN_REL
+    return Path(out_path), Path(pin_path)
+
+
+def build_index(index_path, expected_sha256, sources_yaml, out_dir=None, out_path=None, pin_path=None):
     """Write the M9 index and its pin. Returns the pin object.
 
     Checks the input sha256 first and raises :class:`BuildError` before writing anything
     when it does not match, or when the round trip fails. ``round_trip`` is written only
-    after that check has passed.
+    after that check has passed. Default paths are the label record's
+    ``chunks_m9.jsonl`` and ``INDEX_M9.json``.
     """
     index_path = Path(index_path)
     raw = index_path.read_bytes()
@@ -143,9 +161,7 @@ def build_index(index_path, expected_sha256, sources_yaml, out_dir):
         "header_format": M9_HEADER_FORMAT,
     }
     pin_text = json.dumps(pin, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
-    out_dir = Path(out_dir)
-    index_out = out_dir / index_path.name
-    pin_out = out_dir / (index_path.stem + ".pin.json")
+    index_out, pin_out = _output_paths(out_dir, out_path, pin_path)
     try:
         _write(index_out, out_bytes)
         _write(pin_out, pin_text.encode("utf-8"))
@@ -164,10 +180,13 @@ def main(argv=None):
     p.add_argument("--index", required=True, help="frozen index jsonl")
     p.add_argument("--sha256", required=True, help="sha256 the index file must have")
     p.add_argument("--sources", required=True, help="sources.yaml")
-    p.add_argument("--out-dir", required=True, help="folder for the index and the pin")
+    p.add_argument("--out", default=str(_ROOT / DEFAULT_OUT_REL),
+                   help="output index path (default: work/m9/index/chunks_m9.jsonl)")
+    p.add_argument("--pin", default=str(_ROOT / DEFAULT_PIN_REL),
+                   help="pin path (default: work/m9/index/INDEX_M9.json)")
     a = p.parse_args(argv)
     try:
-        build_index(a.index, a.sha256, a.sources, a.out_dir)
+        build_index(a.index, a.sha256, a.sources, out_path=a.out, pin_path=a.pin)
     except BuildError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 1

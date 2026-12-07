@@ -269,11 +269,8 @@ class Service:
         warm = {} if self.profile == "frozen" else {"profile": self.profile}
         if self.label is not None:
             warm["index_path"] = self.label_kw["index_path"]
-        for name in ("header_prompt", "header_bm25", "header_rerank"):
-            if self.label_kw.get(name):
-                warm[name] = self.label_kw[name]
-        if self.header_prompt or self.header_bm25 or self.header_rerank:  # off: the call stays exactly as it was
-            warm.update(header_prompt=self.header_prompt, header_bm25=self.header_bm25, header_rerank=self.header_rerank)
+        # On switches only. A CLI flag that is off must not write False over a label switch that is on.
+        warm.update(self._effective_switches())
         retrieval.select("warm up", "", k=self.k, rerank=self.rerank, **warm)
         self.load_seconds = time.monotonic() - t
         return self.load_seconds

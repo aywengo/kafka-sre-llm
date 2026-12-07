@@ -156,6 +156,26 @@ class PackTextM9Tests(unittest.TestCase):
         chunks = [{"source": "apache-kafka", "title": "T", "path": "a/b.md", "text": "x"}]
         with self.assertRaisesRegex(RuntimeError, "header_prompt"):
             P.user_message("q", chunks, header_prompt=True)
+        empty = {"source": "apache-kafka", "title": "T", "path": "a/b.md", "text": "x", "header": ""}
+        entry = {"source": "kb", "title": "Fact", "path": "kb/entry.json", "text": "an entry", "entry": True}
+        with self.assertRaisesRegex(RuntimeError, "header_prompt"):
+            P.pack_text_m9([empty, entry])
+        with self.assertRaisesRegex(RuntimeError, "header_prompt"):
+            P.user_message("q", [chunks[0], entry], header_prompt=True)
+
+    def test_header_prompt_renders_kb_items_without_a_header(self):
+        chunk = {"source": "apache-kafka", "title": "Consumer configs", "path": "raw/a/b.md",
+                 "text": "Set max.poll.interval.ms.", "header": "apache-kafka 4.3.2 | b | Consumer configs"}
+        entry = {"source": "kb", "title": "Fact", "path": "kb/entry.json", "text": "an entry", "entry": True}
+        frame = {"source": "kb", "title": "Frame", "path": "kb/frame.json", "text": "a frame", "frame": True}
+        chunks = [chunk, entry, frame]
+        got = P.pack_text_m9(chunks)
+        self.assertEqual(got, chunk["header"] + "\n" + P.pack_text([chunk]) + "\n\n"
+                         + P.pack_text([entry]) + "\n\n" + P.pack_text([frame]))
+        message = P.user_message("q", chunks, header_prompt=True)
+        self.assertIn(got, message)
+        self.assertIn("an entry", message)
+        self.assertIn("a frame", message)
 
     def test_prompts_module_stays_stdlib(self):
         tree = ast.parse((ROOT / "kafka_sre_rag" / "prompts.py").read_text(encoding="utf-8"))
