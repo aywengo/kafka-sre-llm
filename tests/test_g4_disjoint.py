@@ -167,7 +167,11 @@ class TestDerive(Base):
 
     def test_kind_aliasing(self):
         for raw, plural in (("Pod", "pods"), ("pods", "pods"), ("KafkaTopic", "kafkatopics"),
-                            ("kafkatopics", "kafkatopics"), ("kt", "kafkatopics"), ("Secret", "secrets")):
+                            ("kafkatopics", "kafkatopics"), ("kt", "kafkatopics"), ("Secret", "secrets"),
+                            # kinds G4's writer brief lets a fault create in kafka that KIND_ALIASES lacks
+                            ("ResourceQuota", "resourcequotas"), ("resourcequotas", "resourcequotas"),
+                            ("quota", "resourcequotas"), ("LimitRange", "limitranges"),
+                            ("limitranges", "limitranges"), ("limits", "limitranges")):
             self.assertEqual(g.to_plural(raw, self.tables), plural)
         self.assertIsNone(g.to_plural("widget", self.tables))
         self.assertIsNone(g.to_plural("", self.tables))

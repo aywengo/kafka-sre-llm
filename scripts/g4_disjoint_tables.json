@@ -33,7 +33,9 @@
     ["bad_manifest", "apply_manifest"],
     ["bad_manifest", "git_commit"]
   ],
-  "extra_kind_aliases": {"secret": "secrets", "secrets": "secrets"},
+  "extra_kind_aliases": {"secret": "secrets", "secrets": "secrets",
+                         "resourcequota": "resourcequotas", "resourcequotas": "resourcequotas", "quota": "resourcequotas",
+                         "limitrange": "limitranges", "limitranges": "limitranges", "limits": "limitranges"},
   "cause_keywords": {
     "ksre:root-cause/cfs-quota-too-low": ["cfs", "cpu quota", "cpu limit", "cpu throttl", "throttl"],
     "ksre:root-cause/disk-iops-exhausted": ["iops", "disk throughput", "volume throughput", "disk i/o", "disk write latency"],
