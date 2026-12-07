@@ -793,7 +793,7 @@ class TestVerify(unittest.TestCase):
         self.assertFalse(failed, lines)
         self.assertIn(f"m9 frames    off (pinned off: {FRAMES_REASON})", lines)
         self.assertTrue(any(l.startswith("m9 entries   match") for l in lines))
-        self.assertEqual(env.calls, ["check_index_m9", "check_ontology"])
+        self.assertEqual(env.calls, list(labels.P2_CHECKS))  # P2's check_frames_pinned takes the off form too
 
     def test_failures(self):
         d = filled()
