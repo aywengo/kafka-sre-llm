@@ -73,6 +73,12 @@ def kb_entries_option(p):
                         "(start serve with it instead)")
     p.add_argument("--kb-entries-record", metavar="FILE", default=None,
                    help="with --kb-entries: the entries record to use (default kafka_sre_rag/kb_entries.json)")
+    p.add_argument("--kb-frames", metavar="RECORD", default=None,
+                   help="EXPERIMENTAL and UNMEASURED, off by default (M9-2a): use fact frames where --kb-entries uses the "
+                        "entries: only the entries that passed the deterministic rejector of scripts/kb_build_frames.py, "
+                        "rendered as the entries are, within the same limits. RECORD is the RECORD.json of a frames build "
+                        "(hash, count, order and schema checked). Not with --kb-entries; not part of any measured "
+                        "configuration. Frozen profile only; not available with --service-url (start serve with it instead)")
 
 
 def answer_profile_options(p):
@@ -556,6 +562,17 @@ def main(argv=None):
     if getattr(a, "kb_entries", False) and a.profile != "frozen":
         print("error: --kb-entries composes with --profile frozen only (not measured with a candidate profile)", file=sys.stderr)
         return 2
+    if getattr(a, "kb_frames", None) is not None:  # EXPERIMENTAL (M9-2a); off: none of these checks runs
+        if a.kb_entries:
+            print("error: --kb-frames takes the place of --kb-entries: give one of them", file=sys.stderr)
+            return 2
+        if a.cmd == "ask" and a.service_url:
+            print("error: --kb-frames is not available with --service-url: start the service with `serve --kb-frames`",
+                  file=sys.stderr)
+            return 2
+        if a.profile != "frozen":
+            print("error: --kb-frames composes with --profile frozen only", file=sys.stderr)
+            return 2
     if a.cmd == "ask" and a.service_url and a.mark_destructive:
         print("error: --mark-destructive is not available with --service-url", file=sys.stderr)
         return 2
@@ -640,6 +657,14 @@ def main(argv=None):
         try:
             from .kb_entries import KbEntries, KbEntriesError
             a.kb_entries_obj = KbEntries.load(a.kb_entries_record)
+        except KbEntriesError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    if getattr(a, "kb_frames", None) is not None:  # EXPERIMENTAL (M9-2a): the frames take the entries' place; checked at load
+        try:
+            from .kb_entries import KbEntriesError
+            from .kb_frames import KbFrames
+            a.kb_entries_obj = KbFrames.load(a.kb_frames)
         except KbEntriesError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
