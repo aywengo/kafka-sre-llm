@@ -1,5 +1,6 @@
 """M9-2a: G5's draw (scripts/g5_draw.py) on synthetic frames only; the expected samples are recomputed in this file.
-Drafted by a Grok worker with the script; reviewed and extended (class WithRuntimeFrames)."""
+Drafted by a Grok worker with the script; reviewed and extended (class WithRuntimeFrames). Fix round 1 of PR #32: the
+re-audit runs on a rebuilt frame set (a repaired or dropped frame), provenance only through --first-frames."""
 
 import contextlib
 import hashlib
@@ -31,12 +32,14 @@ REAUDIT_KEYS = [
     "seed",
     "frames",
     "frames_sha256",
+    "first_sample",
     "excluded",
     "first_sha256",
     "population",
     "sample",
     "sample_sha256",
 ]
+REAUDIT_FF_KEYS = REAUDIT_KEYS[:7] + ["first_frames", "first_frames_sha256"] + REAUDIT_KEYS[7:]
 MARKERS = ("Synthetic claim", "synthetic:fact", "größe")
 
 
@@ -83,6 +86,13 @@ def independent_reaudit(frames, n_first, n):
     banned = {sha(frame) for frame in first}
     remaining = [frame for frame in ordered if sha(frame) not in banned]
     return first, random.Random(1).sample(remaining, n)
+
+
+def independent_reaudit_from(rebuilt, first, n):
+    """The re-audit draw of a rebuilt set: every frame whose sha256 is not a first-sample frame's sha256 is eligible."""
+    banned = {sha(frame) for frame in first}
+    remaining = [frame for frame in sorted(rebuilt, key=sha) if sha(frame) not in banned]
+    return random.Random(1).sample(remaining, n)
 
 
 def sample_bytes(frames) -> bytes:
@@ -242,8 +252,11 @@ class G5DrawTests(unittest.TestCase):
         self.assertEqual(len(set(ids(first) + ids(got))), 400)
         swapped = list(first)
         swapped[0], swapped[1] = swapped[1], swapped[0]
+        # Without provenance only the set of first-sample frames counts, not its order.
+        self.assertEqual(ids(g5_draw.draw_reaudit(frames, swapped, 200)), ids(second))
+        self.assertEqual(ids(g5_draw.draw_reaudit(frames, first, 200, original=frames)), ids(second))
         with self.assertRaises(g5_draw.DrawError):
-            g5_draw.draw_reaudit(frames, swapped, 50)
+            g5_draw.draw_reaudit(frames, swapped, 50, original=frames)
 
     def test_n_equal_to_population_is_allowed(self):
         frames = make_frames(12)
@@ -379,6 +392,7 @@ class G5DrawTests(unittest.TestCase):
         self.assertEqual(report["mode"], "reaudit")
         self.assertEqual(report["seed"], "1")
         self.assertEqual(report["frames"], "500")
+        self.assertEqual(report["first_sample"], "200")
         self.assertEqual(report["excluded"], "200")
         self.assertEqual(report["population"], "300")
         self.assertEqual(report["sample"], "200")
@@ -404,8 +418,9 @@ class G5DrawTests(unittest.TestCase):
         swapped = list(lines)
         swapped[0], swapped[1] = swapped[1], swapped[0]
         rotated = lines[1:] + lines[:1]
-        # A shorter file is refused when its lines are not the recomputed first
-        # draw of that length. Dropping the head or an interior frame does that.
+        # With --first-frames (provenance against the original set), a shorter
+        # file is refused when its lines are not the recomputed first draw of
+        # that length. Dropping the head or an interior frame does that.
         # Dropping only the final frame is sample(200)[:-1], which equals
         # sample(199) on CPython 3.11+ and is then a valid shorter draw.
         truncated_head = lines[1:]
@@ -433,13 +448,29 @@ class G5DrawTests(unittest.TestCase):
                     str(refused_out),
                     "--reaudit",
                     str(bad),
+                    "--first-frames",
+                    str(frames_path),
                     "--n",
                     "200",
                 ],
                 refused_out,
-                contains="does not match",
+                contains="does not match" if edited else "first sample is empty",
                 label=name,
             )
+            # Without --first-frames the first sample is never compared with a draw: its frames are excluded as given.
+            free_out = self.root / ("free-%s.jsonl" % name)
+            free_args = ["--frames", str(frames_path), "--out", str(free_out), "--reaudit", str(bad), "--n", "200"]
+            if not edited:
+                self.assert_refused(free_args, free_out, contains="first sample is empty", label=name)
+                continue
+            code, stdout, stderr = self.run_main(free_args)
+            self.assertEqual(code, 0, "%s %s" % (name, stderr))
+            report = self.assert_report(stdout, REAUDIT_KEYS)
+            given = [json.loads(line) for line in edited]
+            self.assertEqual(report["first_sample"], str(len(edited)), name)
+            self.assertEqual(report["excluded"], str(len(edited)), name)
+            self.assertEqual(report["population"], str(500 - len(edited)), name)
+            self.assertEqual(free_out.read_bytes(), sample_bytes(independent_reaudit_from(frames, given, 200)), name)
         # A cut through the last line is malformed, not a shorter draw.
         chopped = first_path.read_bytes()[:-8]
         chopped_path = self.write_raw("first-chopped.jsonl", chopped)
@@ -471,6 +502,8 @@ class G5DrawTests(unittest.TestCase):
             str(prefix_out),
             "--reaudit",
             str(prefix_path),
+            "--first-frames",
+            str(frames_path),
             "--n",
             "50",
         ]
@@ -480,7 +513,7 @@ class G5DrawTests(unittest.TestCase):
             self.assertEqual(code, 0, stderr)
             _prefix, prefix_second = independent_reaudit(frames, len(prefix_lines), 50)
             self.assertEqual(prefix_out.read_bytes(), sample_bytes(prefix_second))
-            report = self.assert_report(stdout, REAUDIT_KEYS)
+            report = self.assert_report(stdout, REAUDIT_FF_KEYS)
             self.assertEqual(report["excluded"], str(len(prefix_lines)))
             self.assertEqual(report["population"], str(500 - len(prefix_lines)))
         else:
@@ -511,6 +544,7 @@ class G5DrawTests(unittest.TestCase):
         self.assertEqual(report["mode"], "reaudit")
         self.assertEqual(report["seed"], "1")
         self.assertEqual(report["frames"], "30")
+        self.assertEqual(report["first_sample"], "10")
         self.assertEqual(report["excluded"], "10")
         self.assertEqual(report["population"], "20")
         self.assertEqual(report["sample"], "8")
@@ -736,6 +770,128 @@ class G5DrawTests(unittest.TestCase):
             self.root / "re-bad.jsonl",
             contains="invalid JSON",
         )
+
+    def reaudit_cli(self, frames_path, first_path, out_name, n, first_frames=None):
+        out_path = self.root / out_name
+        args = ["--frames", str(frames_path), "--out", str(out_path), "--reaudit", str(first_path), "--n", str(n)]
+        if first_frames is not None:
+            args += ["--first-frames", str(first_frames)]
+        code, stdout, stderr = self.run_main(args)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        report = self.assert_report(stdout, REAUDIT_KEYS if first_frames is None else REAUDIT_FF_KEYS)
+        self.assertEqual(report["sample_sha256"], hashlib.sha256(out_path.read_bytes()).hexdigest())
+        self.assertEqual(int(report["frames"]), int(report["excluded"]) + int(report["population"]))
+        return report, out_path.read_bytes()
+
+    def first_draw_file(self, frames_path, n):
+        first_path = self.root / "first.jsonl"
+        code, _stdout, stderr = self.run_main(["--frames", str(frames_path), "--out", str(first_path), "--n", str(n)])
+        self.assertEqual(code, 0, stderr)
+        return first_path
+
+    def test_reaudit_on_a_rebuilt_set_with_a_repaired_frame(self):
+        """Freeze 2.5 "On a miss" (CR-18): a first-sample frame repaired after the first audit stays eligible."""
+        frames = make_frames(10)
+        first = g5_draw.draw_first(frames, 4)
+        repaired = dict(first[0], claim="Synthetic claim repaired")
+        rebuilt = [repaired if frame["id"] == first[0]["id"] else frame for frame in frames]
+        self.assertNotEqual(sha(repaired), sha(first[0]))
+        self.assertIn(sha(repaired), [sha(frame) for frame in g5_draw.reaudit_population(rebuilt, first)])
+        got = g5_draw.draw_reaudit(rebuilt, first, 7)          # 10 rebuilt frames, 3 excluded: all 7 eligible ones
+        self.assertIn(canonical(repaired), [canonical(frame) for frame in got])
+        self.assertEqual([canonical(f) for f in got], [canonical(f) for f in independent_reaudit_from(rebuilt, first, 7)])
+        self.assertTrue(set(ids(got)).isdisjoint(ids(first[1:])))
+        with self.assertRaises(g5_draw.DrawError):
+            g5_draw.draw_reaudit(rebuilt, first, 8)
+        self.assertEqual(ids(g5_draw.draw_reaudit(rebuilt, first, 7, original=frames)), ids(got))
+        with self.assertRaises(g5_draw.DrawError):                  # provenance is never checked against the rebuilt set
+            g5_draw.draw_reaudit(rebuilt, first, 7, original=rebuilt)
+
+        frames_path = self.write_jsonl("frames.jsonl", frames)
+        rebuilt_path = self.write_jsonl("rebuilt.jsonl", rebuilt, reverse_lines=True)
+        first_path = self.first_draw_file(frames_path, 4)
+        self.assertEqual(first_path.read_bytes(), sample_bytes(first))
+        report, written = self.reaudit_cli(rebuilt_path, first_path, "second.jsonl", 7)
+        self.assertEqual(written, sample_bytes(got))
+        self.assertEqual((report["frames"], report["first_sample"], report["excluded"], report["population"], report["sample"]),
+                         ("10", "4", "3", "7", "7"))
+        self.assertEqual(report["frames_sha256"], hashlib.sha256(rebuilt_path.read_bytes()).hexdigest())
+        report, written = self.reaudit_cli(rebuilt_path, first_path, "second-ff.jsonl", 7, first_frames=frames_path)
+        self.assertEqual(written, sample_bytes(got))
+        self.assertEqual(report["first_frames"], "10")
+        self.assertEqual(report["first_frames_sha256"], hashlib.sha256(frames_path.read_bytes()).hexdigest())
+        self.assert_refused(
+            ["--frames", str(rebuilt_path), "--out", str(self.root / "ff-rebuilt.jsonl"), "--reaudit", str(first_path),
+             "--first-frames", str(rebuilt_path), "--n", "7"],
+            self.root / "ff-rebuilt.jsonl", contains="does not match")
+
+        big = make_frames(500)                                    # the same at G5's size: the repaired frame is eligible
+        big_first = g5_draw.draw_first(big, 200)
+        fixed = dict(big_first[7], claim="Synthetic claim fixed")
+        big_rebuilt = [fixed if frame["id"] == big_first[7]["id"] else frame for frame in big]
+        population = g5_draw.reaudit_population(big_rebuilt, big_first)
+        self.assertEqual(len(population), 301)
+        self.assertIn(sha(fixed), [sha(frame) for frame in population])
+        self.assertEqual(ids(g5_draw.draw_reaudit(big_rebuilt, big_first, 200)),
+                         ids(independent_reaudit_from(big_rebuilt, big_first, 200)))
+
+    def test_reaudit_on_a_rebuilt_set_with_a_dropped_frame(self):
+        """A frame dropped by a stricter rejector changes the set size; the re-audit draws from what is left."""
+        frames = make_frames(500)
+        frames_path = self.write_jsonl("frames.jsonl", frames)
+        first_path = self.first_draw_file(frames_path, 200)
+        first = g5_draw.draw_first(frames, 200)
+        first_ids = set(ids(first))
+        outside = next(frame for frame in sorted(frames, key=sha) if frame["id"] not in first_ids)
+        cases = {   # name: (rebuilt set, frames, excluded, population)
+            "outside": ([frame for frame in frames if frame["id"] != outside["id"]], "499", "200", "299"),
+            "inside": ([frame for frame in frames if frame["id"] != first[0]["id"]], "499", "199", "300"),
+        }
+        for name, (rebuilt, n_frames, n_excluded, n_population) in cases.items():
+            got = g5_draw.draw_reaudit(rebuilt, first, 200)
+            expected = independent_reaudit_from(rebuilt, first, 200)
+            self.assertEqual(ids(got), ids(expected), name)
+            self.assertTrue(set(ids(got)).isdisjoint(first_ids), name)
+            rebuilt_path = self.write_jsonl("rebuilt-%s.jsonl" % name, rebuilt)
+            report, written = self.reaudit_cli(rebuilt_path, first_path, "second-%s.jsonl" % name, 200)
+            self.assertEqual(written, sample_bytes(expected), name)
+            self.assertEqual((report["frames"], report["first_sample"], report["excluded"], report["population"]),
+                             (n_frames, "200", n_excluded, n_population), name)
+            report, written = self.reaudit_cli(rebuilt_path, first_path, "second-ff-%s.jsonl" % name, 200,
+                                               first_frames=frames_path)
+            self.assertEqual(written, sample_bytes(expected), name)
+            self.assertEqual(report["first_frames"], "500", name)
+        self.assert_refused(
+            ["--frames", str(self.root / "rebuilt-inside.jsonl"), "--out", str(self.root / "ff-inside.jsonl"),
+             "--reaudit", str(first_path), "--first-frames", str(self.root / "rebuilt-inside.jsonl")],
+            self.root / "ff-inside.jsonl", contains="does not match")
+
+    def test_first_frames_and_first_sample_refusals(self):
+        frames = make_frames(20)
+        frames_path = self.write_jsonl("frames.jsonl", frames)
+        first_path = self.first_draw_file(frames_path, 5)
+        out = self.root / "out.jsonl"
+        self.assert_refused(["--frames", str(frames_path), "--out", str(out), "--first-frames", str(frames_path), "--n", "3"],
+                            out, contains="--first-frames needs --reaudit")
+        self.assert_refused(["--frames", str(frames_path), "--out", str(out), "--reaudit", str(first_path),
+                             "--first-frames", str(self.root / "absent.jsonl"), "--n", "3"],
+                            out, contains="first frames: cannot read file")
+        short = self.write_jsonl("short.jsonl", frames[:3])
+        self.assert_refused(["--frames", str(frames_path), "--out", str(out), "--reaudit", str(first_path),
+                             "--first-frames", str(short), "--n", "3"], out, contains="does not match")
+        lines = first_path.read_text(encoding="utf-8").splitlines()
+        doubled = self.write_raw("first-doubled.jsonl", "\n".join(lines + lines[:1]) + "\n")
+        for extra in ([], ["--first-frames", str(frames_path)]):
+            self.assert_refused(["--frames", str(frames_path), "--out", str(out), "--reaudit", str(doubled), "--n", "3"] + extra,
+                                out, contains="duplicate frame in first sample")
+        empty = self.write_raw("first-empty.jsonl", "")
+        self.assert_refused(["--frames", str(frames_path), "--out", str(out), "--reaudit", str(empty), "--n", "3"],
+                            out, contains="first sample is empty")
+        with self.assertRaises(g5_draw.DrawError):
+            g5_draw.draw_reaudit(frames, [], 3)
+        with self.assertRaises(g5_draw.DrawError):
+            g5_draw.draw_reaudit(frames, [frames[0], reorder_keys(frames[0])], 3)
 
     def test_extra_blank_line_does_not_change_the_draw_or_raw_hash(self):
         frames = make_frames(15)

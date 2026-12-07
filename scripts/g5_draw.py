@@ -2,18 +2,25 @@
 """M9-2a: G5's draw (freeze 2.5, CR-18, CR-35) as code. Draws the reproducible audit sample of the shipped fact frames.
 
     python scripts/g5_draw.py --frames FRAMES.jsonl --out SAMPLE.jsonl [--n 200]
-    python scripts/g5_draw.py --frames FRAMES.jsonl --out SAMPLE2.jsonl --reaudit SAMPLE.jsonl [--n 200]
+    python scripts/g5_draw.py --frames REBUILT.jsonl --out SAMPLE2.jsonl --reaudit SAMPLE.jsonl
+                              [--first-frames ORIGINAL.jsonl] [--n 200]
 
 Frames are opaque JSON objects (one per line, UTF-8); the draw never reads their fields. A frame's identity is its canonical
 JSON, json.dumps(frame, sort_keys=True, separators=(",", ":"), ensure_ascii=False) in UTF-8 (kb_frames.canonical), and the
 sha256 of it. The first draw sorts the frames by that sha256 (ascending hex) and takes random.Random(0).sample(sorted, n).
-The re-audit draw first checks that the given first sample is exactly the first draw of its size from the same frames, then
-takes random.Random(1).sample of the sorted frames whose sha256 is not in the first sample.
+
+The re-audit draw (freeze 2.5 "On a miss", CR-18) runs on the rebuilt shipped set, which may differ from the set the first
+sample was drawn from: it sorts the --frames given, leaves out every frame whose sha256 is a first-sample frame's sha256,
+and takes random.Random(1).sample of the rest. A first-sample frame that was repaired has a new sha256 and stays eligible; one
+that was dropped is simply absent. The first sample must be non-empty and hold no duplicate frame; it is never compared with
+the draw of --frames. With --first-frames ORIGINAL it is also checked to be exactly the first draw of its size, in order,
+from the original frame set (provenance); never from the rebuilt set.
 
 The sample file holds one canonical line per frame in draw order; it is never overwritten (written to a temporary file in
-the same folder, then moved into place). Only counts and sha256 values are printed, never frame content. Exit codes: 0
-written, 2 refused (bad input, duplicate frames, n out of range, an existing --out, a first sample that is not the first
-draw). Standard library only.
+the same folder, then moved into place). Only counts and sha256 values are printed, never frame content. In a re-audit,
+first_sample is the number of first-sample frames and excluded the number of rebuilt frames left out (frames - population).
+Exit codes: 0 written, 2 refused (bad input, duplicate frames, n out of range, an existing --out, an empty first sample,
+--first-frames without --reaudit, a first sample that is not the first draw of --first-frames). Standard library only.
 
 Not run on the real frames in M9-2a: the conductor runs it once the frame set is pinned (FILL v6-G5). Drafted by a Grok
 worker (.claude/cursor-worker.sh) from a written spec; reviewed and tested here (tests/test_g5_draw.py).
@@ -142,25 +149,49 @@ def draw_first(frames, n: int = DEFAULT_N) -> list:
     return random.Random(SEED_FIRST).sample(sorted_frames, n)
 
 
-def draw_reaudit(frames, first, n: int = DEFAULT_N) -> list:
-    """Draw a sample disjoint from ``first``.
+def check_first(first) -> None:
+    """``first`` is a usable first sample: at least one frame and no duplicate (canonical JSON)."""
+    if len(first) < 1:
+        raise DrawError("first sample is empty")
+    seen = set()
+    for frame in first:
+        canon = canonical_json(frame)
+        if canon in seen:
+            raise DrawError("duplicate frame in first sample")
+        seen.add(canon)
 
-    ``first`` must be exactly the first draw of ``len(first)`` frames, in that
-    order. ``len(first)`` is the number of frame lines in the first sample
-    (a single empty final line is not a frame). Comparison is the sequence of
+
+def check_provenance(original, first) -> None:
+    """``first`` is exactly the first draw of ``len(first)`` frames from ``original``, in that order.
+
+    ``original`` is the frame set the first sample was drawn from, never the rebuilt set. Comparison is the sequence of
     canonical lines, so key order inside an object does not matter.
     """
-    sorted_frames = sort_frames(frames)
-    n_first = len(first)
-    if n_first < 1 or n_first > len(sorted_frames):
-        raise DrawError("first sample does not match recomputed first draw")
-    expected = random.Random(SEED_FIRST).sample(sorted_frames, n_first)
-    got_lines = [canonical_json(frame) for frame in first]
-    expected_lines = [canonical_json(frame) for frame in expected]
-    if got_lines != expected_lines:
-        raise DrawError("first sample does not match recomputed first draw")
+    sorted_original = sort_frames(original)
+    if len(first) > len(sorted_original):
+        raise DrawError("first sample does not match the first draw of --first-frames")
+    expected = random.Random(SEED_FIRST).sample(sorted_original, len(first))
+    if [canonical_json(frame) for frame in first] != [canonical_json(frame) for frame in expected]:
+        raise DrawError("first sample does not match the first draw of --first-frames")
+
+
+def reaudit_population(frames, first) -> list:
+    """The sorted frames of ``frames`` whose sha256 is not the sha256 of a frame of ``first``."""
     excluded = {frame_sha256(frame) for frame in first}
-    remaining = [frame for frame in sorted_frames if frame_sha256(frame) not in excluded]
+    return [frame for frame in sort_frames(frames) if frame_sha256(frame) not in excluded]
+
+
+def draw_reaudit(frames, first, n: int = DEFAULT_N, original=None) -> list:
+    """Draw a sample of ``frames`` (the rebuilt shipped set) disjoint from ``first`` by sha256.
+
+    ``first`` is not compared with the first draw of ``frames``: a frame repaired after the first audit has a new sha256
+    and stays eligible, and a dropped frame is absent. When ``original`` (the frame set the first sample was drawn from)
+    is given, ``first`` must be exactly its first draw of ``len(first)`` frames.
+    """
+    check_first(first)
+    if original is not None:
+        check_provenance(original, first)
+    remaining = reaudit_population(frames, first)
     _require_n(n, len(remaining))
     return random.Random(SEED_REAUDIT).sample(remaining, n)
 
@@ -210,6 +241,7 @@ def main(argv=None) -> int:
     parser.add_argument("--frames", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--reaudit", default=None)
+    parser.add_argument("--first-frames", default=None)
     parser.add_argument("--n", type=int, default=DEFAULT_N)
     if argv is None:
         argv = sys.argv[1:]
@@ -227,6 +259,8 @@ def main(argv=None) -> int:
     try:
         frames, frames_bytes = _load(args.frames)
         frames_sha = hashlib.sha256(frames_bytes).hexdigest()
+        if args.first_frames is not None and args.reaudit is None:
+            raise DrawError("--first-frames needs --reaudit")
         if args.reaudit is None:
             sample = draw_first(frames, args.n)
             pairs = [
@@ -242,18 +276,29 @@ def main(argv=None) -> int:
                 first, first_bytes = _load(args.reaudit)
             except DrawError as exc:
                 raise DrawError(f"first sample: {exc}") from exc
-            sample = draw_reaudit(frames, first, args.n)
-            excluded = {frame_sha256(frame) for frame in first}
-            population = sum(
-                1 for frame in frames if frame_sha256(frame) not in excluded
-            )
+            original = None
+            if args.first_frames is not None:
+                try:
+                    original, original_bytes = _load(args.first_frames)
+                except DrawError as exc:
+                    raise DrawError(f"first frames: {exc}") from exc
+            sample = draw_reaudit(frames, first, args.n, original)
+            population = len(reaudit_population(frames, first))
             pairs = [
                 ("mode", "reaudit"),
                 ("seed", SEED_REAUDIT),
                 ("frames", len(frames)),
                 ("frames_sha256", frames_sha),
-                ("excluded", len(first)),
+                ("first_sample", len(first)),
+                ("excluded", len(frames) - population),
                 ("first_sha256", hashlib.sha256(first_bytes).hexdigest()),
+            ]
+            if original is not None:
+                pairs += [
+                    ("first_frames", len(original)),
+                    ("first_frames_sha256", hashlib.sha256(original_bytes).hexdigest()),
+                ]
+            pairs += [
                 ("population", population),
                 ("sample", len(sample)),
             ]
