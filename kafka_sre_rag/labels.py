@@ -297,6 +297,183 @@ def gate_words(defn):
     return mode + (RETRY_WORDS[rule] if mode == "block" else "")
 
 
+def setting_words(mode, rule):
+    """gate_words for a mode and a retry rule. A missing rule is the measured one."""
+    if rule is None:
+        rule = DEFAULT_RETRY_RULE
+    try:
+        return gate_words({"gate": {"mode": mode, "retry_rule": rule}})
+    except (KeyError, TypeError):
+        return "%s, %s" % (mode, rule)
+
+
+# ---------------------------------------------------------------- the release setting (REL)
+# The installed manifest's safety_gate, when this tree was installed. ask, chat, serve and verify all read it here.
+REL_REFUSAL = ("error: the release manifest's gate setting differs from the label's and has no Owner decision")
+REL_UNREADABLE = ("error: the release manifest has a gate setting, but the label M9 record cannot be read")
+
+
+def _manifest(root=None):
+    """The installed release manifest, or None when this tree was not installed."""
+    from . import assets
+    m = assets.installed_manifest(Path(root) if root is not None else config.ROOT)
+    return m if isinstance(m, dict) else None
+
+
+def release_block(root=None):
+    """REL: the installed manifest's safety_gate object, or None when there is no release setting."""
+    m = _manifest(root)
+    block = m.get("safety_gate") if isinstance(m, dict) else None
+    return block if isinstance(block, dict) else None
+
+
+def _owner(block):
+    decision = block.get("owner_decision") if isinstance(block, dict) else None
+    return isinstance(decision, str) and decision.strip() != ""
+
+
+def label_gate_pair(defn):
+    """(mode, retry rule) of a label record, or (None, None) when it has no gate object."""
+    if not isinstance(defn, dict) or not isinstance(defn.get("gate"), dict):
+        return (None, None)
+    return (defn["gate"].get("mode"), defn["gate"].get("retry_rule"))
+
+
+def _read_label(root=None):
+    """The label record (nulls kept), or None when it cannot be read."""
+    path = RECORD if root is None else Path(root) / RECORD_REL
+    try:
+        return load(path)
+    except LabelError:
+        return None
+
+
+def code_default_pair():
+    """(mode, retry rule) of safety_gate's own defaults."""
+    from . import safety_gate as sg
+    return (sg.DEFAULT_MODE, sg.DEFAULT_RETRY_RULE)
+
+
+def resolve_gate(explicit_mode=None, explicit_rule=None, *, m9=False, label=None, root=None):
+    """The gate's effective mode and retry rule. One order, used by ask, chat, serve and verify:
+
+    1. an explicit command-line flag, or the request field passed as `explicit_mode`;
+    2. REL, the installed manifest's safety_gate, in a tree that was installed;
+    3. under `--config M9` (`m9`), the label's gate;
+    4. the code's defaults.
+
+    Mode and retry rule fall through separately: a flag that sets only the mode leaves the rule to the next level.
+    `label` is the definition already loaded for `--config M9` or for verify; when REL is present and `label` is
+    omitted, the record on disk is read. Returns a dict. `refused` is true when REL differs from the label's gate
+    and names no Owner decision (ask, chat and serve then exit 2; verify reports the line and exits 1).
+    When that refusal is because the record on disk cannot be read, `label_unreadable` is true and the
+    message is REL_UNREADABLE. `mode` / `retry_rule` are the concrete values, including the code
+    default. They are never null when a level supplied them."""
+    manifest = _manifest(root)
+    block = manifest.get("safety_gate") if isinstance(manifest, dict) else None
+    if not isinstance(block, dict):
+        block = None
+    defn = label
+    label_unreadable = False
+    if defn is None and block is not None:
+        defn = _read_label(root)
+        label_unreadable = defn is None
+    lab = label_gate_pair(defn)
+    rel = (block.get("mode"), block.get("retry_rule")) if block is not None else None
+    code_mode, code_rule = code_default_pair()
+    if explicit_mode is not None:
+        mode, mode_source = explicit_mode, "explicit"
+    elif rel is not None and rel[0] is not None:
+        mode, mode_source = rel[0], "release"
+    elif m9 and lab[0] is not None:
+        mode, mode_source = lab[0], "label"
+    else:
+        mode, mode_source = code_mode, "code"
+    if explicit_rule is not None:
+        rule, rule_source = explicit_rule, "explicit"
+    elif rel is not None and rel[1] is not None:
+        rule, rule_source = rel[1], "release"
+    elif m9 and lab[1] is not None:
+        rule, rule_source = lab[1], "label"
+    else:
+        rule, rule_source = code_rule, "code"
+    refused = bool(rel is not None and rel != lab and not _owner(block))
+    return {"mode": mode, "retry_rule": rule, "mode_source": mode_source, "rule_source": rule_source,
+            "refused": refused, "label_unreadable": label_unreadable,
+            "release": None if rel is None else {"mode": rel[0], "retry_rule": rel[1]},
+            "label_gate": None if defn is None else {"mode": lab[0], "retry_rule": lab[1]},
+            "installed": manifest is not None, "manifest_config": manifest.get("config") if manifest else None}
+
+
+def apply_resolved_gate(a, explicit_mode, explicit_rule, root=None):
+    """ask, chat and serve: write the resolved gate onto the parsed arguments. An explicit flag is already there.
+    REL overrides the label and the code default. When REL equals the code default and no label flag was set, the
+    flag stays unset, so the run is the one the code already made. Raises assets.AssetError (exit 2) when REL
+    differs from the label and has no Owner decision. When that refusal is because the label record cannot be
+    read, the message is REL_UNREADABLE."""
+    r = resolve_gate(explicit_mode, explicit_rule, m9=getattr(a, "config", None) == "M9",
+                     label=getattr(a, "label_defn", None), root=root)
+    if r["refused"]:
+        from . import assets
+        raise assets.AssetError(REL_UNREADABLE if r["label_unreadable"] else REL_REFUSAL)
+    if r["mode_source"] == "release" and explicit_mode is None:
+        code_mode, _ = code_default_pair()
+        # no label flag and REL is the code default: leave the flag unset (byte-identical)
+        if not (r["mode"] == code_mode and getattr(a, "label_defn", None) is None):
+            a.safety_gate = r["mode"]
+    if r["rule_source"] == "release" and explicit_rule is None:
+        # "measured" is the unset option; a label that set "contract" is overridden back
+        a.safety_retry_rule = None if r["retry_rule"] == DEFAULT_RETRY_RULE else r["retry_rule"]
+    return r
+
+
+def _effective_default(defn, manifest_config):
+    """The gate the configuration being verified uses before a release override. M9: the label. Anything else,
+    including a tree that was not installed: the code default."""
+    if manifest_config == NAME:
+        pair = label_gate_pair(defn)
+        if pair[0] is not None and pair[1] is not None:
+            return pair
+    return code_default_pair()
+
+
+def _base_gate_line(defn):
+    """The safety-gate line verify printed before a release setting existed. Byte-identical, including the two spaces."""
+    return f"safety gate  code default block, one retry; label M9 {gate_words(defn)} (applied under --config M9)"
+
+
+def safety_gate_line(defn, root=None):
+    """verify's one safety-gate line, in the position that line already had. Returns (line, failed).
+
+    No install record: the existing line, and it does not fail. An installed manifest with a safety_gate block:
+    that line replaced by the release comparison. It ends `differs` (and verify exits 1) when REL differs from the
+    effective default of the configuration being verified, or from the label with no Owner decision. An installed
+    manifest with no safety_gate block and config M9: the line says the setting is MISSING, and verify exits 1.
+    Any other installed manifest with no block (one from before the release setting): the existing line."""
+    from . import assets
+    root_path = Path(root) if root is not None else config.ROOT
+    manifest = assets.installed_manifest(root_path)
+    if not isinstance(manifest, dict):
+        return _base_gate_line(defn), False
+    block = manifest.get("safety_gate")
+    if not isinstance(block, dict):
+        if manifest.get("config") == NAME:
+            code = setting_words(*code_default_pair())
+            label_w = setting_words(*label_gate_pair(defn))
+            return ("safety gate  code default %s; label M9 %s; release setting MISSING in the installed manifest"
+                    % (code, label_w)), True
+        return _base_gate_line(defn), False
+    info = resolve_gate(None, None, m9=False, label=defn, root=root)
+    code = setting_words(*code_default_pair())
+    label_w = setting_words(*label_gate_pair(defn))
+    rel = info["release"]
+    words = setting_words(rel["mode"], rel["retry_rule"])
+    eff = _effective_default(defn, info["manifest_config"])
+    differs = (rel["mode"], rel["retry_rule"]) != eff or info["refused"]
+    return ("safety gate  code default %s; label M9 %s; release setting %s: %s"
+            % (code, label_w, words, "differs" if differs else "match")), differs
+
+
 def index_path(defn, root=None):
     return str(Path(root or config.ROOT) / defn["index"]["path"])
 
@@ -666,7 +843,9 @@ def verify_report(root=None, environ=None, record=None):
         lines.append(f"m9 golden    {'match' if got == want else ('MISSING' if got is None else 'MISMATCH')}  {rel}  "
                      f"{got or want}")
         failed = failed or got != want
-    lines.append(f"safety gate  code default block, one retry; label M9 {gate_words(defn)} (applied under --config M9)")
+    gate_line, gate_failed = safety_gate_line(defn, root)
+    lines.append(gate_line)
+    failed = failed or gate_failed
     lines.append(f"label        M9 definition {sha}  filled in; lookup cards {'on' if defn['kb']['lookup_cards'] else 'off'}; "
                  f"builds {', '.join(sorted(defn['line']['build_names'][b] for b in set(defn['builds'].values())))}")
     return lines, failed

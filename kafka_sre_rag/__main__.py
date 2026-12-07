@@ -621,6 +621,10 @@ def main(argv=None):
             print(f"error: {why}", file=sys.stderr)
             return 2
     a.label_defn = None
+    # the flags as given, before --config M9 fills in the label's gate (resolve_gate's first level)
+    explicit_gate = explicit_rule = None
+    if a.cmd in ("ask", "chat", "serve"):
+        explicit_gate, explicit_rule = a.safety_gate, a.safety_retry_rule
     if getattr(a, "config", None) == "M9":  # before anything else is checked or loaded; without it nothing here runs
         why = label_refusal(a)
         if why:
@@ -632,6 +636,14 @@ def main(argv=None):
         except LabelError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+        except assets.AssetError as e:
+            print(e, file=sys.stderr)
+            return e.code
+    # REL, then the label, then the code default. ask --service-url loads nothing here: the service's own tree answers.
+    if a.cmd in ("ask", "chat", "serve") and not (a.cmd == "ask" and getattr(a, "service_url", None)):
+        from . import labels
+        try:
+            labels.apply_resolved_gate(a, explicit_gate, explicit_rule)
         except assets.AssetError as e:
             print(e, file=sys.stderr)
             return e.code

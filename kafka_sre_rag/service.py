@@ -284,17 +284,49 @@ class Service:
                 "backend": ident.get("backend"), "model": ident.get("model"), "adapter": ident.get("adapter"),
                 "verify_passed": self.verified, "default_mode": self.mode,
                 "load_seconds": self.load_seconds, "history": HISTORY_NOTE,
-                "safety_gate": {"mode": self.safety_default,
-                                "actions_sha256": (self._gates[self.safety_default].rules["actions_sha256"]
-                                                   if self.safety_default in self._gates else None)},
+                "safety_gate": self._safety_gate_health(),
                 **({} if self.label is None else {"label": self.label_health()})}
+
+    def _safety_gate_health(self):
+        """/healthz `safety_gate`. Always these keys: mode, retry_rule, actions_sha256, label, release, equals_release.
+        mode and actions_sha256 are the values this object has always had. label is null when the service is not under
+        --config M9. release is null when this tree was not installed, or the installed manifest has no safety_gate.
+        equals_release is false when release is null."""
+        from . import labels
+        sha = (self._gates[self.safety_default].rules["actions_sha256"]
+               if self.safety_default in self._gates else None)
+        block = labels.release_block()
+        rule = self.safety_retry_rule or labels.DEFAULT_RETRY_RULE
+        if self.label is None:
+            label = None
+        else:
+            mode, retry = labels.label_gate_pair(self.label)
+            label = {"name": labels.NAME, "mode": mode, "retry_rule": retry}
+        if block is None:
+            release, equals = None, False
+        else:
+            release = {"mode": block.get("mode"), "retry_rule": block.get("retry_rule")}
+            equals = (self.safety_default, rule) == (release["mode"], release["retry_rule"])
+        return {"mode": self.safety_default, "retry_rule": rule, "actions_sha256": sha,
+                "label": label, "release": release, "equals_release": equals}
+
+    def _startup_lookup(self):
+        """The catalogue hash the lookup object actually loaded, for labels.deviations at start.
+        Lookup off: None, as before. A loaded catalogue carries catalogue_sha256; that value is what is compared
+        with the label, so a different catalogue is a deviation. A stand-in with no such attribute keeps today's
+        reading (the label's own hash)."""
+        if self.lookup_kb is None:
+            return None
+        if hasattr(self.lookup_kb, "catalogue_sha256"):
+            return {"catalogue_recorded_sha256": self.lookup_kb.catalogue_sha256}
+        return {"catalogue_recorded_sha256": self.label["catalogue_hash"]}
 
     def _label_deviations(self, mode, k, safety_mode, lookup="start"):
         """labels.deviations for this service's settings and one request's mode, k and gate. lookup "start": the cards'
         catalogues are judged from the service's own lookup object (no answer yet)."""
         from . import labels
         if lookup == "start":
-            lookup = None if self.lookup_kb is None else {"catalogue_recorded_sha256": self.label["catalogue_hash"]}
+            lookup = self._startup_lookup()
         return labels.deviations(self.label, getattr(self.gen, "identity", None), getattr(self.gen, "extra_body", None), {
             "gate_mode": safety_mode, "retry_rule": self.safety_retry_rule, "mode": mode, "k": k, "profile": self.profile,
             "rerank": self.rerank, "max_tokens": self.max_tokens, "thorough": False,
