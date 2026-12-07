@@ -52,23 +52,47 @@ def pack_text(chunks):
     return "\n\n".join(parts)
 
 
-def user_message(question, chunks=None, *, strict=False, thorough=False, rules=False, cards_text=None):
+# M9-2b. The chain's label check reads attributes of this module, so the format name lives here and nowhere else.
+# It is not one of the measured prompts (config.PROMPT_NAMES). A later format change changes this constant.
+M9_HEADER_FORMAT = "m9-header/1"
+
+
+def pack_text_m9(chunks):
+    """Header line, then the source and title line pack_text renders, then the text. One block per chunk."""
+    parts = []
+    for c in chunks:
+        parts.append(c["header"] + "\n" + pack_text([c]))
+    return "\n\n".join(parts)
+
+
+def _excerpts(chunks, header_prompt=False):
+    """pack_text, or pack_text_m9 when the header prompt is on. Off: pack_text, unchanged."""
+    if not header_prompt:
+        return pack_text(chunks)
+    if any(not isinstance(c.get("header"), str) for c in chunks):
+        raise RuntimeError("header_prompt requires an index with a header field")
+    return pack_text_m9(chunks)
+
+
+def user_message(question, chunks=None, *, strict=False, thorough=False, rules=False, cards_text=None,
+                 header_prompt=False):
     """chunks None = closed-book (the bare question). strict and rules only apply with chunks.
     cards_text (M7 KA1, EXPERIMENTAL): the rendered lookup cards, one block after the excerpts; None or "" = nothing."""
     user = question
     if chunks is not None:
         user = (INSTRUCTION + (" " + STRICT if strict else "") + (" " + RULES if rules else "")
-                + "\n\n" + pack_text(chunks) + ("\n\n" + cards_text if cards_text else "")
+                + "\n\n" + _excerpts(chunks, header_prompt) + ("\n\n" + cards_text if cards_text else "")
                 + f"\n\nQuestion: {question}")
     if thorough:
         user += "\n\n" + THOROUGH
     return user
 
 
-def answer_messages(question, chunks, *, strict=False, thorough=False, rules=False, cards_text=None):
+def answer_messages(question, chunks, *, strict=False, thorough=False, rules=False, cards_text=None,
+                    header_prompt=False):
     return [{"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message(question, chunks, strict=strict, thorough=thorough, rules=rules,
-                                                     cards_text=cards_text)}]
+                                                     cards_text=cards_text, header_prompt=header_prompt)}]
 
 
 def expand_messages(question):
@@ -158,19 +182,19 @@ GROUNDED_G3 = (
 GROUNDED["grounded-g3"] = GROUNDED_G3
 
 
-def grounded_user_message(question, chunks, variant, cards_text=None):
+def grounded_user_message(question, chunks, variant, cards_text=None, header_prompt=False):
     """INSTRUCTION, the pack, (the lookup cards,) the question, then the grounded text. Needs excerpts (no closed-book form)."""
     if chunks is None:
         raise ValueError("a grounded mode needs excerpts; it has no closed-book form")
     if variant not in GROUNDED:
         raise ValueError(f"variant must be one of {sorted(GROUNDED)}, got {variant!r}")
-    return (INSTRUCTION + "\n\n" + pack_text(chunks) + ("\n\n" + cards_text if cards_text else "")
+    return (INSTRUCTION + "\n\n" + _excerpts(chunks, header_prompt) + ("\n\n" + cards_text if cards_text else "")
             + f"\n\nQuestion: {question}" + "\n\n" + GROUNDED[variant])
 
 
-def grounded_answer_messages(question, chunks, variant, cards_text=None):
+def grounded_answer_messages(question, chunks, variant, cards_text=None, header_prompt=False):
     return [{"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": grounded_user_message(question, chunks, variant, cards_text)}]
+            {"role": "user", "content": grounded_user_message(question, chunks, variant, cards_text, header_prompt)}]
 
 
 # M7 P1 (EXPERIMENTAL, unmeasured): the checking pass of the thorough profile (kafka_sre_rag/verify_pass.py). Added after

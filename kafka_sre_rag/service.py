@@ -205,7 +205,8 @@ class _Locked:
 class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
                  check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
-                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None):
+                 lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None,
+                 header_prompt=False, header_bm25=False, header_rerank=False):
         profiles.check(profile)
         if kb_entries is not None and profile != "frozen":
             raise ValueError("the entries option composes with the frozen profile only (not measured with a candidate profile)")
@@ -219,6 +220,7 @@ class Service:
         if check:
             self.answer_checker()  # fail at start, not at the first request
         self.mode, self.k, self.rerank, self.max_tokens = mode, k, rerank, max_tokens
+        self.header_prompt, self.header_bm25, self.header_rerank = bool(header_prompt), bool(header_bm25), bool(header_rerank)
         self.verified = verified
         self.lock = threading.Lock()
         self.load_seconds = None
@@ -259,8 +261,10 @@ class Service:
         """Load the index, the BM25 structures and the reranker (no model call). Returns the seconds taken."""
         from . import retrieval
         t = time.monotonic()
-        retrieval.select("warm up", "", k=self.k, rerank=self.rerank,
-                         **({} if self.profile == "frozen" else {"profile": self.profile}))
+        warm = {} if self.profile == "frozen" else {"profile": self.profile}
+        if self.header_prompt or self.header_bm25 or self.header_rerank:  # off: the call stays exactly as it was
+            warm.update(header_prompt=self.header_prompt, header_bm25=self.header_bm25, header_rerank=self.header_rerank)
+        retrieval.select("warm up", "", k=self.k, rerank=self.rerank, **warm)
         self.load_seconds = time.monotonic() - t
         return self.load_seconds
 
@@ -321,7 +325,10 @@ class Service:
                                        profile=self.profile,
                                        **({} if self.lookup_kb is None else {"lookup_kb": self.lookup_kb}),
                                        **({} if self.kb_entries is None else {"kb_entries": self.kb_entries}),
-                                       **({} if sgate is None else {"safety_gate": sgate, "safety_stream": sstream}))
+                                       **({} if sgate is None else {"safety_gate": sgate, "safety_stream": sstream}),
+                                       **({} if not (self.header_prompt or self.header_bm25 or self.header_rerank) else {
+                                           "header_prompt": self.header_prompt, "header_bm25": self.header_bm25,
+                                           "header_rerank": self.header_rerank}))
             finally:
                 retrieval.select = real_select
             if gate:
@@ -349,6 +356,12 @@ class Service:
             reasons.append(pipeline.LOOKUP_REASON)
         if self.kb_entries is not None:  # M9-2a: the frames (kb_frames.KbFrames) name their own reason
             reasons.append(getattr(self.kb_entries, "unmeasured_reason", pipeline.KB_ENTRIES_REASON))
+        if self.header_prompt:
+            reasons.append("m9 header prompt")
+        if self.header_bm25:
+            reasons.append("m9 header bm25")
+        if self.header_rerank:
+            reasons.append("m9 header rerank")
         if self.max_tokens is not None:
             reasons.append(f"max_tokens override {self.max_tokens}")
         sec = r["seconds"]

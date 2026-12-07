@@ -183,6 +183,17 @@ def build_parser():
                             "configuration (RE's line says so)")
         p.add_argument("--no-safety-gate", dest="safety_gate", action="store_const", const="off",
                        help="the same as --safety-gate off")
+        p.add_argument("--header-prompt", action="store_true",
+                       help="off by default (M9-2b, unmeasured): put each chunk's header line before the source and "
+                            "title line in the prompt. Needs an index whose rows have a header field; it does not "
+                            "fall back when the field is missing")
+        p.add_argument("--header-bm25", action="store_true",
+                       help="off by default (M9-2b, unmeasured): add the header's tokens once to each chunk's BM25 "
+                            "document. Needs an index whose rows have a header field")
+        p.add_argument("--header-rerank", action="store_true",
+                       help="off by default (M9-2b, unmeasured): the reranker scores the header and the text, cut at "
+                            "1,500 characters, instead of the title and the text. Needs an index whose rows have a "
+                            "header field")
         p.add_argument("--safety-retry-rule", choices=list(safety_mod.RETRY_RULES), default=None,
                        help="off by default (measured): the contract rule retries only on a repair verdict (never on a hard "
                             "block, a credential hit, an escalate or a failed verification), shares its one retry with "
@@ -354,6 +365,10 @@ def serve(a, cfg, checker=None):
                           safety_gate=safety_mod.resolve_mode(getattr(a, "safety_gate", None)),
                           **({} if getattr(a, "safety_retry_rule", None) is None else
                              {"safety_retry_rule": a.safety_retry_rule, "safety_verifier": getattr(a, "safety_verifier_obj", None)}),
+                          **({} if not (getattr(a, "header_prompt", False) or getattr(a, "header_bm25", False)
+                                        or getattr(a, "header_rerank", False)) else
+                             {"header_prompt": bool(a.header_prompt), "header_bm25": bool(a.header_bm25),
+                              "header_rerank": bool(a.header_rerank)}),
                           **({"lookup_kb": a.lookup_kb} if getattr(a, "lookup_kb", None) is not None else {}),
                           **({"kb_entries": a.kb_entries_obj} if getattr(a, "kb_entries_obj", None) is not None else {}))
     print("loading the index, the BM25 structures and the reranker ...", file=sys.stderr, flush=True)
@@ -397,6 +412,9 @@ def run_one(question, gen, cfg, a, checker=None):
         stream = sstream.feed
     kw = dict(k=a.k, mode=a.mode, on_token=stream, rerank=not (a.dry_run and a.no_rerank_in_dry_run),
               max_tokens=a.max_tokens)
+    if getattr(a, "header_prompt", False) or getattr(a, "header_bm25", False) or getattr(a, "header_rerank", False):
+        kw.update(header_prompt=bool(a.header_prompt), header_bm25=bool(a.header_bm25),
+                  header_rerank=bool(a.header_rerank))  # off: the call stays exactly as it was
     if getattr(a, "lookup_cards", False):  # off: the call stays exactly as it was
         kw.update(lookup_cards=True, lookup_kb=a.lookup_kb)
     if getattr(a, "kb_entries_obj", None) is not None:  # off: the call stays exactly as it was
@@ -548,6 +566,11 @@ def main(argv=None):
     if a.cmd == "serve" and a.mode.startswith("grounded"):
         print(f"error: --mode {a.mode} cannot be used with serve: the service has no grounded mode "
               "(a request would be answered in the default mode)", file=sys.stderr)
+        return 2
+    if a.cmd == "ask" and a.service_url and (getattr(a, "header_prompt", False) or getattr(a, "header_bm25", False)
+                                              or getattr(a, "header_rerank", False)):
+        print("error: the header options belong to the service when using --service-url; start serve with them",
+              file=sys.stderr)
         return 2
     if a.cmd == "ask" and a.service_url and a.lookup_cards:
         print("error: --lookup-cards is not available with --service-url: start the service with `serve --lookup-cards`", file=sys.stderr)
