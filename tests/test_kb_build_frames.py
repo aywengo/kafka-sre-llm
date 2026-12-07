@@ -40,7 +40,9 @@ class Rules(unittest.TestCase):
 
     def test_rules_are_named_and_in_order(self):
         self.assertEqual(B.RULES, ("entry_shape", "source_pinned", "version_pinned", "chunk_reproduced", "quote_verbatim",
-                                   "condition_present", "no_new_identifier", "frame_schema", "render_roundtrip"))
+                                   "condition_present", "quote_condition_carried", "no_new_identifier", "frame_schema",
+                                   "render_roundtrip"))
+        self.assertEqual(B.RULES_VERSION, "kbf-rules/3")
 
     def test_entry_shape_stops_the_other_rules(self):
         for mut in (lambda e: e.pop("statement"), lambda e: e.update(id="kbe-XYZ"), lambda e: e.update(kind="rumour"),
@@ -153,6 +155,84 @@ class Rules(unittest.TestCase):
             self.assertIn("condition_present", self.fails(e), bound)
         for text in ("Notification and whence are no cues", "The Widget operator lists the pods"):
             self.assertIsNone(B.is_conditional(text), text)
+
+    def carried_case(self, quote, statement, applies=None):
+        """good_pool with one quote `quote` (added to the pool chunk), the claim `statement` and the condition `applies`."""
+        chunks = F.deep(F.CH)
+        pool = F.BY["pool"]
+        chunks[pool]["text"] += " " + quote
+        e = F.entry("good_pool")
+        e["quotes"] = [{"chunk": pool, "text": quote}]
+        e["statement"] = statement
+        e.pop("applies_when", None)
+        if applies is not None:
+            e["applies_when"] = applies
+        e["rendered"] = K.render_text(e)
+        return e, ctx(chunks)
+
+    def test_cue_kinds(self):
+        self.assertEqual(B.cue_kinds("Only if it is paused, if it is idle; it requires a lock since 3.0, unless told."),
+                         {"only if", "if", "requires", "version bound", "unless"})
+        self.assertEqual(B.cue_kinds("It runs ONLY\nWHEN it is idle"), {"only when"})
+        self.assertEqual(B.cue_kinds("It runs only  if it is idle"), {"only if"})
+        self.assertEqual(B.cue_kinds("2.5 or later"), {"version bound"})
+        for text in ("When a broker starts, only the operator writes", "Notification and whence", "", None, "==1.3.1"):
+            self.assertEqual(B.cue_kinds(text), set(), text)
+
+    def test_quote_condition_carried(self):
+        quote = "If the pool is paused, the Widget operator skips the drain."
+        # kept: the claim carries the quote's "if"; or the condition does
+        e, c = self.carried_case(quote, "If the pool is paused, the Widget operator skips the drain.",
+                                 applies="the pool is paused")      # condition_present wants a condition for an "If" claim
+        self.assertEqual(self.fails(e, c), {})
+        e, c = self.carried_case("Unless the pool is paused, the Widget operator drains the pool pods.",
+                                 "The Widget operator drains the pool pods.", applies="unless the pool is paused")
+        self.assertEqual(self.fails(e, c), {})
+        # dropped: the claim and the condition do not carry it (this rule only; condition_present does not see the quote)
+        e, c = self.carried_case(quote, "The Widget operator skips the drain.")
+        self.assertEqual(self.fails(e, c), {"quote_condition_carried": [
+            "a quote's condition cue 'if' is in neither the claim nor the condition"]})
+        frame, fails = self.judge(e, c)
+        self.assertIsNone(frame)
+        # dropped although a condition is there: the same-kind test reads cue words, not meaning
+        e, c = self.carried_case(quote, "The Widget operator skips the drain.", applies="the pool is paused")
+        self.assertEqual(list(self.fails(e, c)), ["quote_condition_carried"])
+        for kind, q in (("requires", "The drain requires a paused pool."),
+                        ("unless", "Unless the pool is paused, the Widget operator drains the pool pods."),
+                        ("only when", "Only when the pool is paused, the Widget operator skips the drain."),
+                        ("version bound", "Since 3.0 the Widget operator skips the drain.")):
+            e, c = self.carried_case(q, "The Widget operator skips the drain.")
+            self.assertEqual(self.fails(e, c), {"quote_condition_carried": [
+                f"a quote's condition cue {kind!r} is in neither the claim nor the condition"]}, kind)
+
+    def test_quote_condition_carried_is_same_kind_only(self):
+        # a quote's "only if" is not carried by the claim's "if", nor a quote's "if" by the claim's "only if"
+        e, c = self.carried_case("Only if the pool is paused, the Widget operator skips the drain.",
+                                 "If the pool is paused, the Widget operator skips the drain.", applies="the pool is paused")
+        self.assertEqual(self.fails(e, c), {"quote_condition_carried": [
+            "a quote's condition cue 'only if' is in neither the claim nor the condition"]})
+        e, c = self.carried_case("If the pool is paused, the Widget operator skips the drain.",
+                                 "Only if the pool is paused, the Widget operator skips the drain.", applies="the pool is paused")
+        self.assertEqual(self.fails(e, c), {"quote_condition_carried": [
+            "a quote's condition cue 'if' is in neither the claim nor the condition"]})
+        e, c = self.carried_case("Only if the pool is paused, the Widget operator skips the drain.",
+                                 "Only if the pool is paused, the Widget operator skips the drain.", applies="the pool is paused")
+        self.assertEqual(self.fails(e, c), {})
+        # two kinds in the quote, one carried: the other is reported
+        e, c = self.carried_case("If the pool is paused, the drain requires a lock.", "If the pool is paused, a lock is taken.",
+                                 applies="the pool is paused")
+        self.assertEqual(self.fails(e, c), {"quote_condition_carried": [
+            "a quote's condition cue 'requires' is in neither the claim nor the condition"]})
+
+    def test_quote_condition_carried_without_any_cue(self):
+        # no cue in the quote: kept, whatever the claim says; bare "when" and "only" are no cues
+        e, c = self.carried_case("The Widget operator drains the pool pods.", "The Widget operator drains the pool pods.")
+        self.assertEqual(self.fails(e, c), {})
+        e, c = self.carried_case("When the pool is enabled, only the Widget operator drains the pool pods.",
+                                 "The Widget operator drains the pool pods.")
+        self.assertEqual(self.fails(e, c), {})
+        for key in F.GOOD:
+            self.assertEqual(B.rule_quote_condition_carried(F.entry(key), None), [], key)
 
     def test_no_new_identifier(self):
         fails = self.fails(F.entry("bad_identifier"))
