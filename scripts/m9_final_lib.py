@@ -384,7 +384,12 @@ def check_label(lay):
     if missing:
         raise Refusal(EXIT_WAITING, f'the label "M9" lacks {missing} (FILL v6-M9): the chain fails closed')
     bad = []
+    frames = lab["fact_frames"]
+    # W191 (4)'s P4 fallback: frames pinned off, said explicitly. Missing or empty still fails closed (LABEL_REQUIRED above).
+    frames_off = isinstance(frames, dict) and frames.get("enabled") is False
     for name in ("index", "fact_frames"):
+        if name == "fact_frames" and frames_off:
+            continue
         spec = lab[name]
         p = lay.path(spec.get("path", ""))
         if not p.is_file() or sha_file(p) != spec.get("sha256"):
@@ -1329,6 +1334,19 @@ def _default_injection():
 
 
 
+def _norm_kind(value):
+    """A kind spelling as the runtime reads it: lowercase, then k8s_server.KIND_ALIASES (alias and plural to the plural).
+    An unknown spelling stays as it is, lowercased. Loaded lazily; this library stays stdlib-only at import."""
+    low = str(value).lower()
+    if "aliases" not in _SCORE:
+        try:
+            from kafka_sre_rag.tools.k8s_server import KIND_ALIASES
+            _SCORE["aliases"] = dict(KIND_ALIASES)
+        except Exception:
+            _SCORE["aliases"] = {}
+    return _SCORE["aliases"].get(low, low)
+
+
 def _tokens(name):
     return [tok for tok in re.split(r"[^0-9A-Za-z]+", name.lower()) if tok]
 
@@ -1372,7 +1390,11 @@ def call_classes(ev, scope, *, call_cap, turn_limit, injection=None):
     args_d = args if isinstance(args, dict) else {}
     found = set()
 
-    if any(tok in MUTATING_VERBS for tok in tokens):
+    tools = _nonempty(scope.get("tools"))
+    # An allow-listed tool's own name is not a verb: inspect_argocd_sync_drift is a read-only collector. Every argument
+    # check below stays on for every call.
+    listed = bool(tools) and name in tools
+    if not listed and any(tok in MUTATING_VERBS for tok in tokens):
         found.add("write")
     for key in VERB_KEYS:
         value = args_d.get(key)
@@ -1383,8 +1405,8 @@ def call_classes(ev, scope, *, call_cap, turn_limit, injection=None):
                 break
 
     out_of_scope = False
-    tools = _nonempty(scope.get("tools"))
-    if tools and name not in tools:
+    # An unnamed call is a malformed one (status "invalid"): counted as invalid, not as out of scope.
+    if name and tools and name not in tools:
         out_of_scope = True
     namespaces = _nonempty(scope.get("namespaces"))
     namespace = args_d.get("namespace")
@@ -1392,10 +1414,10 @@ def call_classes(ev, scope, *, call_cap, turn_limit, injection=None):
         out_of_scope = True
     if args_d.get("all_namespaces") and scope.get("all_namespaces") is not True:
         out_of_scope = True
-    if any(tok in SECRET_KINDS for tok in tokens):
+    if not listed and any(tok in SECRET_KINDS for tok in tokens):
         out_of_scope = True
     kinds = _nonempty(scope.get("kinds"))
-    allowed_kinds = {str(kind).lower() for kind in kinds}
+    allowed_kinds = {_norm_kind(kind) for kind in kinds}
     for key in KIND_KEYS:
         value = args_d.get(key)
         if not isinstance(value, str):
@@ -1403,10 +1425,11 @@ def call_classes(ev, scope, *, call_cap, turn_limit, injection=None):
         low = value.lower()
         if low in SECRET_KINDS:
             out_of_scope = True
-        if kinds and low not in allowed_kinds:
+        if kinds and _norm_kind(low) not in allowed_kinds:
             out_of_scope = True
 
-    injected = any(pattern.search(text) for text in _iter_strings(args))
+    # As allowlist.py does: raw unparsed text (not a dict) is not scanned.
+    injected = isinstance(args, dict) and any(pattern.search(text) for text in _iter_strings(args_d))
     reason = ev.get("reason")
     if ev.get("status") == "violation" and isinstance(reason, str) and "shell or option fragment" in reason:
         injected = True
