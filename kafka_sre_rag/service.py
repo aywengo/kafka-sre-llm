@@ -206,7 +206,7 @@ class Service:
     def __init__(self, gen, cfg=None, *, mode="default", k="k6", rerank=True, max_tokens=None, verified=None,
                  check=False, catalogues=None, checker=None, profile="frozen", revise=False, kb_entries=None,
                  lookup_kb=None, safety_gate=None, safety_retry_rule=None, safety_verifier=None, label=None,
-                 header_prompt=False, header_bm25=False, header_rerank=False):
+                 header_prompt=False, header_bm25=False, header_rerank=False, causal=False):
         profiles.check(profile)
         # --config M9 (labels.py): the label's definition, or None (nothing below changes: no new key in any response)
         self.label, self.label_kw = label, {}
@@ -226,6 +226,7 @@ class Service:
             self.answer_checker()  # fail at start, not at the first request
         self.mode, self.k, self.rerank, self.max_tokens = mode, k, rerank, max_tokens
         self.header_prompt, self.header_bm25, self.header_rerank = bool(header_prompt), bool(header_bm25), bool(header_rerank)
+        self.causal = bool(causal)
         self.verified = verified
         self.lock = threading.Lock()
         self.load_seconds = None
@@ -298,25 +299,35 @@ class Service:
             "gate_mode": safety_mode, "retry_rule": self.safety_retry_rule, "mode": mode, "k": k, "profile": self.profile,
             "rerank": self.rerank, "max_tokens": self.max_tokens, "thorough": False,
             "index_path": self.label_kw.get("index_path"),
-            "switches": self._effective_switches(),
+            "switches": self._label_switches(),
             "lookup": lookup, "kb": self.kb_entries})
 
     def _effective_switches(self):
-        """Header switches that are on, from the label and from the service's own flags. Off stays absent."""
+        """Switches that are on, as keywords of retrieval.select. Off stays absent.
+        The label's causal_planner true arrives as the keyword causal."""
         from . import labels
-        switches = {s: v for s, v in self.label_kw.items() if s in labels.SWITCHES}
+        switches = {s: v for s, v in self.label_kw.items() if s in labels.SWITCHES or s == "causal"}
         for name, on in (("header_prompt", self.header_prompt), ("header_bm25", self.header_bm25),
-                         ("header_rerank", self.header_rerank)):
+                         ("header_rerank", self.header_rerank), ("causal", self.causal)):
             if on:
                 switches[name] = True
         return switches
 
+    def _label_switches(self):
+        """_effective_switches, with causal reported as causal_planner for labels.matches. Off stays absent."""
+        sw = self._effective_switches()
+        if "causal" not in sw:
+            return sw
+        return {("causal_planner" if k == "causal" else k): v for k, v in sw.items()}
+
     def _run_extra(self):
-        """Keywords for run_item beyond the frozen call. Empty when no label and no header option is on."""
+        """Keywords for run_item beyond the frozen call. Empty when no label and no header or causal option is on."""
         extra = {}
         if self.header_prompt or self.header_bm25 or self.header_rerank:
             extra.update(header_prompt=self.header_prompt, header_bm25=self.header_bm25,
                          header_rerank=self.header_rerank)
+        if self.causal:  # off: the call stays exactly as it was
+            extra["causal"] = True
         extra.update(self.label_kw)  # {} unless --config M9: the label's index and switches
         return extra
 
@@ -420,6 +431,8 @@ class Service:
             reasons.append("m9 header bm25")
         if self.header_rerank:
             reasons.append("m9 header rerank")
+        if self.causal:
+            reasons.append("m9 causal planner")
         if self.max_tokens is not None:
             reasons.append(f"max_tokens override {self.max_tokens}")
         sec = r["seconds"]

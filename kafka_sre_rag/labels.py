@@ -13,7 +13,8 @@ A null value in the record is not filled in yet (FILL v6-M9): --config M9 is ref
 Stubs, until their PRs are on origin/main:
   * M9-2b's header switches (header_prompt, header_bm25, header_rerank) and M9-4's planner (causal_planner) have the design's
     names here. A switch that is off is not passed at all, so the call stays as it was; a switch that is on is passed only to
-    a function that takes it, else LabelError ("unsupported"): the label fails closed.
+    a function that takes the keyword, else LabelError ("unsupported"): the label fails closed. causal_planner true is the
+    keyword causal; a setting object keeps the name causal_planner.
   * prompts.M9_HEADER_FORMAT (A4) is added by M9-2b's PR; it is read with getattr and a clear error.
   * P2's load checks (assets.check_index_m9, check_frames_pinned, check_ontology) are called through one hook, load_check(),
     which fails closed when the function is missing.
@@ -305,9 +306,10 @@ def frames_on(defn):
 
 
 def switch_kwargs(defn, target):
-    """The header switches and the planner that are on, as keywords of `target` (pipeline.ask or evalhooks.run_item). A switch
-    that is off is not passed, so the call stays as it was. LabelError ('unsupported') when a switch is on and `target` does
-    not take it: M9-2b's and M9-4's options are not in this runtime yet, and the label fails closed."""
+    """The header switches and the planner that are on, as keywords of `target` (pipeline.ask, evalhooks.run_item or
+    service.Service). A switch that is off is not passed, so the call stays as it was. retrieval.causal_planner true is the
+    keyword causal=True. A setting object keeps the name causal_planner. LabelError ('unsupported') when a switch is on and
+    `target` does not take that keyword: the label fails closed."""
     import inspect
     params = inspect.signature(target).parameters
     out = {}
@@ -315,10 +317,12 @@ def switch_kwargs(defn, target):
         v = defn["retrieval"][s]
         if v is None or v is False:
             continue
-        if s not in params:
+        # true is the parameter these functions pass to retrieval.select; a setting object keeps today's name
+        key = "causal" if s == "causal_planner" and v is True else s
+        if key not in params:
             raise LabelError(f"the label M9 turns on {s}, which this runtime does not have yet ({SWITCH_OWNER[s]}): "
                              "it fails closed", "unsupported")
-        out[s] = v
+        out[key] = v
     return out
 
 
