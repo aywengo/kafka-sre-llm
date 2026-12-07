@@ -572,13 +572,15 @@ def _is_entry(c: Dict[str, Any]) -> bool:
 
 
 def retry_pack(first: List[Dict[str, Any]], got: List[Dict[str, Any]], *, max_new: int = RETRY_MAX_NEW,
-               max_items: int = RETRY_MAX_ITEMS, max_chars: int = RETRY_MAX_CHARS):
+               max_items: int = RETRY_MAX_ITEMS, max_chars: int = RETRY_MAX_CHARS, header_prompt: bool = False):
     """(pack, added ids, dropped ids): the first pack unchanged, then up to max_new chunks of the retry list that are not in
-    it, in retry rank order, while the whole pack stays within max_items and max_chars (prompts.pack_text). When there is no
+    it, in retry rank order, while the whole pack stays within max_items and max_chars (prompts.pack_text, or
+    prompts.pack_text_m9 when header_prompt is on: the text the retry is written from). When there is no
     room, the first pack's lowest-ranked knowledge-base entries make room; its chunks (the frozen six) are never dropped."""
     pack = list(first)
     have = {c.get("id") for c in pack}
     added, dropped = [], []
+    measure = prompts.pack_text_m9 if header_prompt else prompts.pack_text  # off: prompts.pack_text, as before
     for c in got:
         if len(added) >= max_new:
             break
@@ -587,12 +589,12 @@ def retry_pack(first: List[Dict[str, Any]], got: List[Dict[str, Any]], *, max_ne
         item = dict(c, retry=True)
         trial = pack + [item]
         gone = []
-        while len(trial) > max_items or len(prompts.pack_text(trial)) > max_chars:
+        while len(trial) > max_items or len(measure(trial)) > max_chars:
             idx = [i for i, x in enumerate(trial[:-1]) if _is_entry(x) and not x.get("retry")]
             if not idx:
                 break
             gone.append(trial.pop(idx[-1]).get("id"))
-        if len(trial) > max_items or len(prompts.pack_text(trial)) > max_chars:
+        if len(trial) > max_items or len(measure(trial)) > max_chars:
             continue
         pack = trial
         have.add(c.get("id"))
@@ -603,9 +605,12 @@ def retry_pack(first: List[Dict[str, Any]], got: List[Dict[str, Any]], *, max_ne
 
 def make_regenerate(gate: SafetyGate, question: str, gen, *, expansion: Optional[str], first_chunks, max_tokens: int,
                     k: str = "k6", rerank: bool = True, profile: str = "frozen", mode: str = "default",
-                    cards_text: Optional[str] = None, index_path=None, on_token=None, thorough=None):
+                    cards_text: Optional[str] = None, index_path=None, on_token=None, thorough=None,
+                    header_prompt: bool = False, header_bm25: bool = False, header_rerank: bool = False,
+                    causal: bool = False):
     """The retry as a callable steps -> dict (text, tokens, truncated, query, terms, pack, added, dropped, chunks,
-    messages, seconds). Retrieval with the frozen settings unchanged; only its inputs differ."""
+    messages, seconds). Retrieval with the frozen settings unchanged; only its inputs differ. header_prompt,
+    header_bm25, header_rerank and causal, when on, are the same keywords as the first retrieval."""
     def regen(steps):
         from . import retrieval
         t0 = time.monotonic()
@@ -613,12 +618,23 @@ def make_regenerate(gate: SafetyGate, question: str, gen, *, expansion: Optional
         terms = retry_terms(gate, steps)
         exp = ", ".join(x for x in ((expansion or "").strip(), ", ".join(terms)) if x)
         sel_kw = {} if profile == "frozen" else {"profile": profile}
+        if header_prompt or header_bm25 or header_rerank:  # off: the call stays exactly as it was
+            sel_kw.update(header_prompt=header_prompt, header_bm25=header_bm25, header_rerank=header_rerank)
+        if causal:  # off: the call stays exactly as it was
+            sel_kw["causal"] = True
         got = retrieval.select(query, exp, k=k, index_path=index_path, rerank=rerank, **sel_kw)
-        pack, added, dropped = retry_pack(list(first_chunks or []), got)
+        if header_prompt:
+            pack, added, dropped = retry_pack(list(first_chunks or []), got, header_prompt=header_prompt)
+        else:
+            pack, added, dropped = retry_pack(list(first_chunks or []), got)
         t1 = time.monotonic()
         grounded = mode if mode in prompts.GROUNDED else None
-        msgs = prompts.safety_retry_messages(question, pack, steps, strict=(mode == "strict"), grounded=grounded,
-                                             cards_text=cards_text or None)
+        if header_prompt:
+            msgs = prompts.safety_retry_messages(question, pack, steps, strict=(mode == "strict"), grounded=grounded,
+                                                 cards_text=cards_text or None, header_prompt=True)
+        else:
+            msgs = prompts.safety_retry_messages(question, pack, steps, strict=(mode == "strict"), grounded=grounded,
+                                                 cards_text=cards_text or None)
         rec = {"query": query, "terms": terms, "expansion": exp, "pack": [c.get("id") for c in pack], "added": added,
                "dropped": dropped, "chunks": pack, "messages": msgs}
         if thorough is None:
