@@ -347,8 +347,8 @@ class Service:
             reasons.append(profiles.unmeasured_reason(self.profile))
         if self.lookup_kb is not None:  # the order of pipeline.ask: the cards before the entries
             reasons.append(pipeline.LOOKUP_REASON)
-        if self.kb_entries is not None:
-            reasons.append(pipeline.KB_ENTRIES_REASON)
+        if self.kb_entries is not None:  # M9-2a: the frames (kb_frames.KbFrames) name their own reason
+            reasons.append(getattr(self.kb_entries, "unmeasured_reason", pipeline.KB_ENTRIES_REASON))
         if self.max_tokens is not None:
             reasons.append(f"max_tokens override {self.max_tokens}")
         sec = r["seconds"]
