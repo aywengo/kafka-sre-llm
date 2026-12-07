@@ -107,6 +107,45 @@ def default_runner(cmd: List[str]) -> Tuple[int, str, str]:
 RunnerType = Callable[[List[str]], Tuple[int, str, str]]
 
 
+def _parse_reply(rc: int, stdout: str) -> Optional[Dict[str, Any]]:
+    """A kubectl JSON reply, sanitized; None when the command failed or the reply is empty, unparsable or not an
+    object. None means the object did not come back, and a collector then makes no record."""
+    if rc != 0 or not (stdout or "").strip():
+        return None
+    try:
+        parsed = json.loads(stdout)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return sanitize_k8s_json(parsed)
+
+
+def _reply_objects(rc: int, stdout: str, kind: str) -> List[Dict[str, Any]]:
+    """The objects of one kind in a `kubectl get -o json` reply.
+
+    kubectl answers a get by label selector with kind "List" (some clients and fixtures use "<Kind>List"); both give
+    their items. A single object gives itself. A failed command, an empty or unparsable reply, an empty List and an
+    object of another kind give none. An item without a kind is taken as the kind asked for.
+    """
+    data = _parse_reply(rc, stdout)
+    if data is None:
+        return []
+    reply_kind = data.get("kind")
+    if reply_kind in ("List", f"{kind}List"):
+        items = data.get("items")
+        items = items if isinstance(items, list) else []
+    else:
+        items = [data]
+    return [o for o in items if isinstance(o, dict) and o.get("kind", kind) == kind]
+
+
+def _object_name(obj: Dict[str, Any]) -> Optional[str]:
+    metadata = obj.get("metadata")
+    name = metadata.get("name") if isinstance(metadata, dict) else None
+    return name if isinstance(name, str) and name.strip() else None
+
+
 def inspect_broker_health(
     cluster: str,
     namespace: str,
@@ -136,63 +175,12 @@ def inspect_broker_health(
     observed_time = _now_iso(now)
     facts: List[Dict[str, Any]] = []
 
-    pods_data = []
-    if rc == 0 and stdout.strip():
-        try:
-            parsed = json.loads(stdout)
-            sanitized = sanitize_k8s_json(parsed)
-            if sanitized.get("kind") == "PodList":
-                pods_data = sanitized.get("items", [])
-            elif sanitized.get("kind") == "Pod":
-                pods_data = [sanitized]
-        except Exception:
-            pods_data = []
+    # One record per pod that came back; none when no pod came back or the command failed (never a default record).
+    for pod in _reply_objects(rc, stdout, "Pod"):
+        pod_name = _object_name(pod)
+        if pod_name is None:
+            continue
 
-    if not pods_data:
-        # Fallback synthetic/default record when cluster/mock returned empty or specific target
-        pod_name = f"{cluster}-kafka-{broker_id if broker_id is not None else 0}"
-        raw_telemetry = f"phase=Running,restarts=0,ready=True,error={stderr.strip()[:80]}"
-        digest = hashlib.sha256(raw_telemetry.encode("utf-8")).hexdigest()
-        fact = {
-            "id": f"ksre:fact/broker-health/{cluster}/{namespace}/{pod_name}",
-            "target": {
-                "cluster": cluster,
-                "namespace": namespace,
-                "kind": "Pod",
-                "name": pod_name,
-                "api_group": "",
-            },
-            "claim": f"Broker pod {pod_name} observed with readiness=True and 0 container restarts.",
-            "applies_when": {
-                "kraft_mode": "kraft",
-                "sync_state": "Synced",
-            },
-            "observed_at": observed_time,
-            "max_age_seconds": 300,
-            "evidence_ref": {
-                "collector_id": "ksre:collector/inspect-broker-health",
-                "ref": f"pod/{pod_name}",
-                "digest": f"sha256:{digest}",
-            },
-            "ownership_observation": {
-                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
-                "owned_live_resource": "ksre:resource/broker-pod",
-                "sync_state": "Synced",
-            },
-            "preconditions": [],
-            "contraindications": ["Direct live deletion of broker pod during active partition rebalance"],
-            "grants_write_authority": False,
-        }
-        valid, errs = validate_conditional_fact(fact)
-        if not valid:
-            raise ValueError(f"Generated fact violates schema: {errs}")
-        facts.append(fact)
-        return facts
-
-    for pod in pods_data:
-        metadata = pod.get("metadata", {})
-        pod_name = metadata.get("name", f"{cluster}-kafka-0")
-        
         # Filter by broker_id if specified
         if broker_id is not None:
             if not pod_name.endswith(f"-{broker_id}"):
@@ -270,63 +258,11 @@ def inspect_storage_status(
     observed_time = _now_iso(now)
     facts: List[Dict[str, Any]] = []
 
-    pvc_items = []
-    if rc == 0 and stdout.strip():
-        try:
-            parsed = json.loads(stdout)
-            sanitized = sanitize_k8s_json(parsed)
-            if sanitized.get("kind") == "PersistentVolumeClaimList":
-                pvc_items = sanitized.get("items", [])
-            elif sanitized.get("kind") == "PersistentVolumeClaim":
-                pvc_items = [sanitized]
-        except Exception:
-            pvc_items = []
-
-    if not pvc_items:
-        pvc_name = f"data-0-{cluster}-kafka-0"
-        raw_telemetry = f"capacity=100Gi,storageClass=standard,expandable=True,error={stderr.strip()[:80]}"
-        digest = hashlib.sha256(raw_telemetry.encode("utf-8")).hexdigest()
-        fact = {
-            "id": f"ksre:fact/storage-status/{cluster}/{namespace}/{pvc_name}",
-            "target": {
-                "cluster": cluster,
-                "namespace": namespace,
-                "kind": "PersistentVolumeClaim",
-                "name": pvc_name,
-                "api_group": "",
-            },
-            "claim": f"PersistentVolumeClaim {pvc_name} capacity is 100Gi with volume expansion supported.",
-            "applies_when": {
-                "storage_types": ["persistent-claim"],
-                "storage_expansion_supported": True,
-            },
-            "observed_at": observed_time,
-            "max_age_seconds": 300,
-            "evidence_ref": {
-                "collector_id": "ksre:collector/inspect-storage-status",
-                "ref": f"pvc/{pvc_name}",
-                "digest": f"sha256:{digest}",
-            },
-            "ownership_observation": {
-                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
-                "owned_live_resource": "ksre:resource/broker-pvc",
-                "sync_state": "Synced",
-            },
-            "preconditions": [],
-            "contraindications": [
-                "Live deletion of PVCs managed by Strimzi KafkaNodePool causes permanent replica data loss."
-            ],
-            "grants_write_authority": False,
-        }
-        valid, errs = validate_conditional_fact(fact)
-        if not valid:
-            raise ValueError(f"Generated fact violates schema: {errs}")
-        facts.append(fact)
-        return facts
-
-    for pvc in pvc_items:
-        metadata = pvc.get("metadata", {})
-        pvc_name = metadata.get("name", f"data-{cluster}-0")
+    # One record per PVC that came back; none when no PVC came back or the command failed (never a default record).
+    for pvc in _reply_objects(rc, stdout, "PersistentVolumeClaim"):
+        pvc_name = _object_name(pvc)
+        if pvc_name is None:
+            continue
         spec = pvc.get("spec", {})
         resources = spec.get("resources", {})
         requests = resources.get("requests", {})
@@ -403,15 +339,11 @@ def inspect_tls_cert_metadata(
     rc, stdout, stderr = run(cmd)
     observed_time = _now_iso(now)
 
-    metadata: Dict[str, Any] = {}
-    if rc == 0 and stdout.strip():
-        try:
-            parsed = json.loads(stdout)
-            metadata = sanitize_k8s_json(parsed)
-        except Exception:
-            metadata = {"name": target_secret}
-    else:
-        metadata = {"name": target_secret}
+    # The Secret's metadata; no record when it did not come back (missing Secret, failed command, unparsable reply,
+    # a List, or metadata that does not name this Secret)
+    metadata = _parse_reply(rc, stdout)
+    if metadata is None or metadata.get("name") != target_secret:
+        return []
 
     # Double check that no data or stringData could ever be present
     metadata.pop("data", None)
@@ -493,19 +425,24 @@ def inspect_argocd_sync_drift(
     revision = "HEAD"
     repo_url = "https://git.example.com/kafka-gitops"
 
-    if rc == 0 and stdout.strip():
-        try:
-            parsed = json.loads(stdout)
-            sanitized = sanitize_k8s_json(parsed)
-            spec = sanitized.get("spec", {})
-            source = spec.get("source", {})
-            repo_url = source.get("repoURL", repo_url)
-            status = sanitized.get("status", {})
-            sync = status.get("sync", {})
-            sync_status = sync.get("status", "Synced")
-            revision = sync.get("revision", "HEAD")
-        except Exception:
-            pass
+    # No record when the Application did not come back (missing Application, failed command, unparsable reply, an
+    # empty List, an object without spec or status, an Application with another name)
+    apps = [a for a in _reply_objects(rc, stdout, "Application")
+            if (isinstance(a.get("spec"), dict) or isinstance(a.get("status"), dict))
+            and _object_name(a) in (None, target_app)]
+    if not apps:
+        return []
+    try:
+        sanitized = apps[0]
+        spec = sanitized.get("spec", {})
+        source = spec.get("source", {})
+        repo_url = source.get("repoURL", repo_url)
+        status = sanitized.get("status", {})
+        sync = status.get("sync", {})
+        sync_status = sync.get("status", "Synced")
+        revision = sync.get("revision", "HEAD")
+    except Exception:
+        pass
 
     telemetry_str = f"app={target_app},sync_status={sync_status},revision={revision},repo={repo_url}"
     digest = hashlib.sha256(telemetry_str.encode("utf-8")).hexdigest()
@@ -600,25 +537,31 @@ def inspect_resource_ownership(
     metadata: Dict[str, Any] = {}
     obj_api_group = ""
     norm_kind = kind_clean
-    if rc == 0 and stdout.strip():
-        try:
-            parsed = json.loads(stdout)
-            sanitized = sanitize_k8s_json(parsed)
-            if "metadata" in sanitized and isinstance(sanitized["metadata"], dict):
-                metadata = sanitized["metadata"]
-                if "kind" in sanitized:
-                    norm_kind = sanitized["kind"]
-                if "apiVersion" in sanitized:
-                    api_ver = sanitized["apiVersion"]
-                    obj_api_group = api_ver.split("/")[0] if "/" in api_ver else ""
-            else:
-                metadata = sanitized
-                if "kind" in sanitized:
-                    norm_kind = sanitized["kind"]
-        except Exception:
-            metadata = {"name": name_clean}
+    # No record when the object did not come back (missing object, failed command, unparsable reply, empty List)
+    sanitized = _parse_reply(rc, stdout)
+    if sanitized is None:
+        return []
+    if isinstance(sanitized.get("kind"), str) and sanitized["kind"].endswith("List"):
+        items = sanitized.get("items") if isinstance(sanitized.get("items"), list) else []
+        named = [o for o in items if isinstance(o, dict) and _object_name(o) == name_clean]
+        if not named:
+            return []
+        sanitized = named[0]
+    # the object must name itself as the one asked for (a Secret's jsonpath reply is its metadata, with a top-level name)
+    own_name = _object_name(sanitized) if isinstance(sanitized.get("metadata"), dict) else sanitized.get("name")
+    if own_name != name_clean:
+        return []
+    if "metadata" in sanitized and isinstance(sanitized["metadata"], dict):
+        metadata = sanitized["metadata"]
+        if "kind" in sanitized:
+            norm_kind = sanitized["kind"]
+        if "apiVersion" in sanitized:
+            api_ver = sanitized["apiVersion"]
+            obj_api_group = api_ver.split("/")[0] if "/" in api_ver else ""
     else:
-        metadata = {"name": name_clean}
+        metadata = sanitized
+        if "kind" in sanitized:
+            norm_kind = sanitized["kind"]
 
     # Strict guarantee: never retain data or stringData
     metadata.pop("data", None)
