@@ -378,6 +378,45 @@ def load_set(lay, spec, what):
     return out
 
 
+VERIFY_RE = ("index", "prompt", "reranker", "catalogues")             # RE's lines: m9_1_lib.run_verify's strict check
+VERIFY_M9 = ("m9 ", "ontology", "safety gate", "label", "warning:")    # the label M9's lines (labels.verify_report)
+VERIFY_M9_BAD = ("MISMATCH", "MISSING", "REFUSED", "NOT CHECKED")
+VERIFY_M9_OPEN = ("not filled in", "not installed")                    # fail in measured mode only
+
+
+def verify_problems(stdout, returncode, dry):
+    """`kafka_sre_rag verify`'s output judged for prep (1.2 (c), first half): [] when it passes, else the problems.
+    RE's lines (and any line of no known kind) keep m9_1_lib.run_verify's strict check: "match" on every line but the
+    reranker's, no MISMATCH. The label M9's lines (design 3.4) fail on MISMATCH, MISSING, REFUSED or NOT CHECKED, and in
+    measured mode (not dry) also on "not filled in" or "not installed"; "safety gate ...", "label M9 definition ... filled
+    in" and "m9 frames off (pinned off: ...)" pass. A non-zero exit, no output, or no "label" line (a runtime without the
+    label's verify) fails."""
+    lines = [x for x in (stdout or "").splitlines() if x.strip()]
+    bad = []
+    for x in lines:
+        w = x.split()
+        if x.startswith(VERIFY_M9):
+            what = "warning" if x.startswith("warning:") else x[:12].strip()
+            hit = [t for t in VERIFY_M9_BAD if t in x] + ([] if dry else [t for t in VERIFY_M9_OPEN if t in x])
+            if hit:
+                bad.append(f"{what}: {hit[0]}")
+        elif "MISMATCH" in x or ("match" not in x and not x.startswith("reranker")):
+            bad.append(w[0] + " " + (w[2] if len(w) > 2 else ""))
+    if lines and not any(x.startswith("label") for x in lines):
+        bad.append('no "label" line (the runtime has no label M9 verify)')
+    if returncode != 0 or not lines or bad:
+        return [f"verify rc={returncode}"] + bad
+    return []
+
+
+def run_verify(lay):
+    """1.2 (c), first half, for the label M9 (P5): `python -m kafka_sre_rag verify` judged by verify_problems. It replaces
+    m9_1_lib.run_verify here, whose rule ("match" on every line) refuses the label M9's own lines."""
+    r = subprocess.run([lay.py(), "-m", "kafka_sre_rag", "verify"], cwd=str(ROOT), capture_output=True, text=True,
+                       timeout=600, env=L._offline_env())
+    return verify_problems(r.stdout, r.returncode, lay.dry)
+
+
 def label_record(lay):
     """The label's definition file: kafka_sre_rag/label_m9.json of the code tree; in stub mode (tests) the stub's synthetic
     record in the data root when the stub names one (`label_record`)."""
@@ -1964,7 +2003,7 @@ def cmd_prep(lay, a):
     else:
         say("PREP 4 DRY RUN: no test set pinned (1.2 (c) not run)")
     st = lay.check("verify")
-    bad = L.run_verify(lay) if st is None else ([] if st == "pass" else ["stub"])
+    bad = run_verify(lay) if st is None else ([] if st == "pass" else ["stub"])
     if bad:
         raise Refusal(EXIT_CHECK, f"verify failed: {bad[:5]}")
     say("PREP 5 verify ok")

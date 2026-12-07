@@ -669,6 +669,136 @@ class TestLabelExport(unittest.TestCase):
         self.assertEqual(json.loads(E.p("runs/m9/m9_final_dry_pins.json").read_text())["label_m9"], want)
 
 
+def verify_output(record=None, p2=None, golden_gone=False):
+    """`python -m kafka_sre_rag verify`'s stdout and exit code, made in process by the real code: RE's lines printed by
+    __main__ from a synthetic report (a test tree has no frozen index and no catalogues), then the real
+    labels.verify_report() on `record` (None: the committed skeleton), with P2's three load checks as `p2` (name -> function;
+    default: a pass), prompts.M9_HEADER_FORMAT (M9-2b's) set, and no KSRE_ONTOLOGY_PATH."""
+    import contextlib
+    import io
+    from kafka_sre_rag import __main__ as cli, assets, config, labels, prompts
+    rep = {"index": {"match": True, "sha256": "a" * 64},
+           "prompts": {n: {"match": True, "sha256": "b" * 64} for n in config.PROMPT_NAMES},
+           "reranker": {"revision": "c" * 40, "cached": None, "match": None}}
+    real = labels.verify_report
+
+    def report(root=None, environ=None, record_=None):
+        return real(root, {} if environ is None else environ, record if record_ is None else record_)
+
+    out = io.StringIO()
+    with contextlib.ExitStack() as st:
+        st.enter_context(mock.patch.object(config, "verify", return_value=rep))
+        st.enter_context(mock.patch.object(config, "catalogues_line", return_value="catalogues: match  " + "d" * 64))
+        st.enter_context(mock.patch.object(labels, "verify_report", report))
+        st.enter_context(mock.patch.object(prompts, labels.HEADER_ATTR, "m9-header/1", create=True))
+        for n in labels.P2_CHECKS:
+            st.enter_context(mock.patch.object(assets, n, (p2 or {}).get(n, lambda *a: {}), create=True))
+        st.enter_context(contextlib.redirect_stdout(out))
+        st.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        rc = cli.main(["verify"])
+    return out.getvalue(), rc
+
+
+class FakeLay:
+    def __init__(self, dry):
+        self.dry = dry
+
+    def py(self):
+        return sys.executable
+
+
+class TestVerifyForPrep(unittest.TestCase):
+    """prep's verify (P5, the Architect's review of PR #41): RE's lines keep m9_1_lib.run_verify's strict rule; the label
+    M9's lines (labels.verify_report, design 3.4) fail only on a failing word, and on an open value in measured mode."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory(prefix="m9f_verify_")
+        self.E = Env(self.td.name)
+        self.E.p("stub").mkdir(parents=True)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def record(self, **kw):
+        label_record(self.E, **kw)
+        return self.E.p(STUB["label_record"])
+
+    def judged(self, out, rc):
+        """F.run_verify on this output (subprocess.run replaced), in a dry run and in measured mode."""
+        done = subprocess.CompletedProcess([], rc, stdout=out, stderr="")
+        with mock.patch.object(F.subprocess, "run", return_value=done) as run:
+            got = (F.run_verify(FakeLay(True)), F.run_verify(FakeLay(False)))
+        self.assertEqual(run.call_args[0][0][1:], ["-m", "kafka_sre_rag", "verify"])
+        return got
+
+    def test_the_open_skeleton_passes_a_dry_run_and_fails_a_measured_one(self):
+        out, rc = verify_output()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("not filled in (FILL v6-M9)", out)
+        dry, measured = self.judged(out, rc)
+        self.assertEqual(dry, [])
+        self.assertEqual(measured, ["verify rc=0", "label: not filled in"])
+
+    def test_m9_filled_with_frames_on_and_off_passes(self):
+        for frames in (True, False):
+            out, rc = verify_output(self.record(frames=frames))
+            self.assertEqual(rc, 0, out)
+            self.assertIn("safety gate  code default block, one retry; label M9 block, one retry", out)
+            self.assertIn("filled in; lookup cards off", out)
+            if not frames:
+                self.assertIn("m9 frames    off (pinned off: W191 (4) P4; W195 (2))", out)
+            self.assertEqual(self.judged(out, rc), ([], []), out)
+            with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], rc, stdout=out, stderr="")):
+                old = L.run_verify(FakeLay(False))          # the defect: M9-1's rule refuses the label's own lines
+            self.assertIn("label definition", old)
+
+    def test_each_failing_word_fails_both_modes(self):
+        from kafka_sre_rag import assets
+
+        def differs(*a):
+            raise assets.AssetError("the M9 index differs from its pin", "differs")
+
+        cases = (("MISMATCH", "m9 index: MISMATCH", dict(p2={"check_index_m9": differs})),
+                 ("MISSING", "m9 golden: MISSING", dict(change=lambda d: d["golden"].update(
+                     {"tests/golden/no_such_golden_file.json": "e" * 64}))),
+                 ("NOT CHECKED", "ontology: NOT CHECKED", dict(p2={"check_ontology": None})),
+                 ("REFUSED", "label: REFUSED", dict(change=lambda d: d["kb"]["entries"].update(enabled=True))))
+        for word, problem, kw in cases:
+            rec = self.record(change=kw.get("change"))
+            out, rc = verify_output(rec, p2=kw.get("p2"))
+            self.assertIn(word, out)
+            self.assertEqual(rc, 1, out)
+            for got in self.judged(out, rc):
+                self.assertEqual(got[0], "verify rc=1", word)
+                self.assertIn(problem, got, word)
+
+    def test_not_installed_passes_a_dry_run_only(self):
+        from kafka_sre_rag import assets
+
+        def gone(*a):
+            raise assets.AssetError("the M9 index is not there", "missing")
+
+        out, rc = verify_output(self.record(), p2={"check_index_m9": gone})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("m9 index     not installed", out)
+        dry, measured = self.judged(out, rc)
+        self.assertEqual(dry, [])
+        self.assertEqual(measured, ["verify rc=0", "m9 index: not installed"])
+
+    def test_res_lines_keep_the_strict_rule_and_output_must_be_whole(self):
+        out, rc = verify_output(self.record())
+        res = out.replace("catalogues: match", "catalogues: not built", 1)
+        self.assertEqual(F.verify_problems(res, 0, True), ["verify rc=0", "catalogues: built"])
+        res = out.replace("index    match", "index    MISMATCH", 1)
+        self.assertEqual(F.verify_problems(res, 0, True), ["verify rc=0", "index " + "a" * 64])
+        self.assertEqual(F.verify_problems("", 0, True), ["verify rc=0"])
+        self.assertEqual(F.verify_problems(out, 1, True), ["verify rc=1"])
+        re_only = "\n".join(l for l in out.splitlines() if l.startswith(F.VERIFY_RE))
+        self.assertEqual(F.verify_problems(re_only, 0, True),
+                         ["verify rc=0", 'no "label" line (the runtime has no label M9 verify)'])
+        self.assertEqual(F.verify_problems(out + "something else entirely\n", 0, True), ["verify rc=0", "something entirely"])
+
+
 class TestRunaway(unittest.TestCase):
     def test_a_runaway_item_is_partial_logged_and_never_rerun(self):
         E = fresh(self)
