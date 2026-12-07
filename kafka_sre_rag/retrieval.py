@@ -211,10 +211,9 @@ def _lookup(path):
     return _LOOKUPS[path]
 
 
-def select(question, expansion, *, k="k6", index_path=None, rerank=True, profile="frozen", settings=None,
-           header_prompt=False, header_bm25=False, header_rerank=False):
-    """profile r1 / r2 (candidate.json, unmeasured) take their own pack size; k must stay k6 then. rerank=False skips the cross-encoder (unmeasured). Chunk dicts with full text, best first; the ids are exactly those retrieve.retrieve() returns for k
-    (k6 = 6 / 14,000 chars, k3 = 3 / 6,000). Each dict also has bm25_rank (1 = best) and ce_score."""
+def _select_pack(question, expansion, *, k="k6", index_path=None, rerank=True, profile="frozen", settings=None,
+                 header_prompt=False, header_bm25=False, header_rerank=False):
+    """The pack select() has always built. Header options off: the same calls as before."""
     if profiles.check(profile) != profiles.FROZEN:
         if k != "k6":
             raise ValueError(f"profile {profile} sets its own pack size; k must be 'k6', got {k!r}")
@@ -248,3 +247,109 @@ def select(question, expansion, *, k="k6", index_path=None, rerank=True, profile
     pos = {i: j for j, i in enumerate(cand)}
     sel = BP.select(ranked, chunks, size["k"], size["max_chars"])
     return [{**chunks[i], "bm25_rank": pos[i] + 1, "ce_score": round(float(ce[pos[i]]), 6)} for i in sel]
+
+
+# Of the k6 slots, the first four stay the ordinary ranking. At most two slots are chunks that the
+# ordinary pack did not already contain: the best BM25 hit of each investigation query (a node's label,
+# then its description, in Kahn order), skipping a query whose best hit is already selected. Those new
+# chunks sit immediately after the four-slot head. A causal slot that nothing fills is given back to the
+# next ordinary chunk, so the pack does not shrink. The character budget is the same room rule as
+# scripts/build_packs_v3.select_ranked (stop when fewer than 500 characters remain). Off, or with no
+# symptom match, select() does not take this path.
+CAUSAL_SLOTS = 2
+_MIN_ROOM = 500
+
+
+def merge_k6(ordinary, causal_hits, *, k=6, max_causal=CAUSAL_SLOTS, max_chars=14000):
+    """Merge new causal chunks into a k6 pack. No new chunk placed: return ordinary itself."""
+    if max_causal < 0 or max_causal > k:
+        raise ValueError(f"max_causal must be between 0 and {k}, got {max_causal}")
+    ordinary_ids = {c["id"] for c in ordinary}
+    head = list(ordinary[: max(0, min(len(ordinary), k - max_causal))])
+    placed = []
+    chosen = list(head)
+    for hit in causal_hits:
+        if len(placed) >= max_causal:
+            break
+        if hit["id"] in ordinary_ids or hit["id"] in {c["id"] for c in placed}:
+            continue
+        trial = chosen + [hit]
+        if not _within_budget(trial, max_chars):
+            continue
+        placed.append(hit)
+        chosen.append(hit)
+    if not placed:
+        return ordinary
+    have = {c["id"] for c in chosen}
+    for chunk in ordinary:
+        if len(chosen) >= k:
+            break
+        if chunk["id"] in have:
+            continue
+        trial = chosen + [chunk]
+        if not _within_budget(trial, max_chars):
+            continue
+        chosen.append(chunk)
+        have.add(chunk["id"])
+    return chosen
+
+
+def _within_budget(chunks, max_chars):
+    used = 0
+    for chunk in chunks:
+        room = max_chars - used
+        if room < _MIN_ROOM:
+            return False
+        used += min(len(chunk["text"]), room)
+    return True
+
+
+def _apply_causal(question, pack, index_path, header_bm25=False):
+    """Extra BM25 queries from the plan. No symptom, or no new chunk that fits: pack, the same object.
+    header_bm25 off: the same scores() call as before."""
+    from . import causal_plan
+    symptoms = causal_plan.detect_symptoms(question)
+    if not symptoms:
+        return pack
+    queries = causal_plan.expansion_queries(symptoms)
+    if not queries:
+        return pack
+    cfg = config.load()
+    path = str(index_path or config.index_file(cfg))
+    size = cfg["retrieval"]["k6"]
+    chunks = RT.index(path)[0]
+    seen = {c.get("id") for c in pack}
+    hits = []
+    for query in queries:
+        ranked = _scores(query, path, header_bm25).most_common()
+        if not ranked:
+            continue
+        chunk = chunks[ranked[0][0]]
+        if chunk["id"] in seen:
+            continue
+        seen.add(chunk["id"])
+        hits.append({**chunk, "bm25_rank": 1, "ce_score": None})
+    return merge_k6(pack, hits, k=size["k"], max_causal=CAUSAL_SLOTS, max_chars=size["max_chars"])
+
+
+def select(question, expansion, *, k="k6", index_path=None, rerank=True, profile="frozen", settings=None,
+           causal=False, header_prompt=False, header_bm25=False, header_rerank=False):
+    """profile r1 / r2 (candidate.json, unmeasured) take their own pack size; k must stay k6 then. rerank=False skips the cross-encoder (unmeasured). Chunk dicts with full text, best first; the ids are exactly those retrieve.retrieve() returns for k
+    (k6 = 6 / 14,000 chars, k3 = 3 / 6,000). Each dict also has bm25_rank (1 = best) and ce_score.
+
+    causal is off by default and is not part of any measured configuration. Off, the return value is the
+    pack above, the same object. On, and only for the frozen profile and k6, a symptom match may replace
+    up to CAUSAL_SLOTS tail slots with chunks from the plan's node labels and descriptions. No match leaves
+    the pack unchanged."""
+    if causal and profile != profiles.FROZEN:
+        raise ValueError("causal retrieval composes with the frozen profile only")
+    if causal and k != "k6":
+        raise ValueError("causal retrieval merges into the k6 pack only")
+    pack_kw = {}
+    if header_prompt or header_bm25 or header_rerank:  # off: the call stays exactly as it was
+        pack_kw.update(header_prompt=header_prompt, header_bm25=header_bm25, header_rerank=header_rerank)
+    pack = _select_pack(question, expansion, k=k, index_path=index_path, rerank=rerank, profile=profile,
+                        settings=settings, **pack_kw)
+    if not causal:
+        return pack
+    return _apply_causal(question, pack, index_path, header_bm25=header_bm25)

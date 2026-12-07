@@ -1,0 +1,9 @@
+{"question_id": "q-tie-b", "point_id": "p1", "covering_sets": [["b"]]}
+{"question_id": "q-pair", "point_id": "p-saved", "covering_sets": [["in1", "out7"], ["in3"]]}
+{"question_id": "q-pair", "point_id": "p-empty", "covering_sets": []}
+{"question_id": "q-dup", "point_id": "p-tail", "covering_sets": [["tail"]]}
+{"question_id": "q-pair", "point_id": "p-half", "covering_sets": [["in1", "out7"]]}
+{"question_id": "q-tie-a", "point_id": "p1", "covering_sets": [["a"], ["a"]]}
+{"question_id": "q-dup", "point_id": "p-both", "covering_sets": [["dup", "tail"]]}
+{"question_id": "q-dup", "point_id": "p-dup", "covering_sets": [["dup"]]}
+{"question_id": "q-pair", "point_id": "p-both", "covering_sets": [["in1"], ["in2"]]}

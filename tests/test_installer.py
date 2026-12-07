@@ -902,8 +902,10 @@ class GeneratorB(Base):
         self.assertEqual(len(pins), 11)
         got = {rel: core.sha256_file(ROOT / rel) for rel in pins}
         differ = sorted(rel for rel in pins if got[rel] != pins[rel])
-        self.assertTrue(set(differ) <= {"kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"},
-                        "a pinned file changed that W46 and W48 did not record: " + ", ".join(differ))
+        # W46 and W48 recorded the first three. M9-4 adds causal retrieval, off by default, in retrieval.py.
+        self.assertTrue(set(differ) <= {"kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py",
+                                        "kafka_sre_rag/prompts.py", "kafka_sre_rag/retrieval.py"},
+                        "a pinned file changed that W46, W48 and M9-4 did not record: " + ", ".join(differ))
         rec = {"result": "TOTAL PASS: fixture", "old_commit": self.OLD, "new_commit": self.NEW, "files": got}
         rt = gen.runtime_block(ROOT, pins, self.NEW, rec, "v4.0.1")
         self.assertEqual(sorted(rt["differs_from_re_pin"]), differ)
@@ -1053,15 +1055,16 @@ class GeneratorB(Base):
         self.assertEqual(d["packages"], 67)
         self.assertEqual(d["pip_flags"], core.PIP_FLAGS)
         pins = json.loads((ROOT / "eval/m7/release_test/configs.json").read_text())["RE"]["runtime_files_sha256"]
-        # M9-1 changed three of the runtime files on main after v4.1.0 (the safety gate): the manifest is checked against
-        # the files of the commit it records, and the working tree differs from it in exactly those three files
+        # M9-1 changed three of the runtime files on main after v4.1.0 (the safety gate). M9-4 changes retrieval.py
+        # (causal retrieval, off by default). The manifest is checked against the files of the commit it records.
         shipped = Path(self.tmp) / "shipped"
         for rel in m["runtime"]["files"]:
             write(shipped / rel, subprocess.run(["git", "-C", str(ROOT), "show", f"{m['runtime']['commit']}:{rel}"],
                                                 capture_output=True, check=True).stdout)
         self.assertEqual(gen.verify_runtime(m, shipped, pins), [])           # the 11 pinned files are as shipped
         self.assertEqual(sorted(x.split(":")[0] for x in gen.verify_runtime(m, ROOT, pins)),
-                         ["kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"])
+                         ["kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py",
+                          "kafka_sre_rag/retrieval.py"])
         self.assertEqual(sorted(m["runtime"]["differs_from_re_pin"]),
                          ["kafka_sre_rag/__main__.py", "kafka_sre_rag/pipeline.py", "kafka_sre_rag/prompts.py"])
         self.assertRegex(m["runtime"]["commit"], r"^[0-9a-f]{40}$")
