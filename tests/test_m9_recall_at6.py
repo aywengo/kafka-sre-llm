@@ -67,6 +67,22 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(first.stdout, second.stdout)
         self.assertEqual(first.stdout, dumps(recall_at_6_paths(str(FIX / "points.jsonl"), str(FIX / "packs.jsonl"))))
+        self.assertEqual(first.stderr, "")
+
+    def test_header_flags_run_neither_bm25_rerank_and_both(self):
+        base = [sys.executable, str(SCRIPT), "--points", str(FIX / "points.jsonl"), "--packs", str(FIX / "packs.jsonl")]
+        arms = [
+            ([], ""),
+            (["--header-bm25"], "recall arm: header-bm25\n"),
+            (["--header-rerank"], "recall arm: header-rerank\n"),
+            (["--header-bm25", "--header-rerank"], "recall arm: header-bm25 header-rerank\n"),
+        ]
+        want = dumps(recall_at_6_paths(str(FIX / "points.jsonl"), str(FIX / "packs.jsonl")))
+        for extra, err in arms:
+            got = subprocess.run(base + extra, check=False, capture_output=True, text=True)
+            self.assertEqual(got.returncode, 0, got.stderr)
+            self.assertEqual(got.stdout, want)
+            self.assertEqual(got.stderr, err)
 
     def test_question_without_a_pack_names_the_question(self):
         points = [{"question_id": "q-missing", "point_id": "p1", "covering_sets": [["a"]]},
