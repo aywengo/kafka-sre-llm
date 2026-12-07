@@ -135,7 +135,8 @@ def run_item(question, gen, cfg=None, *, k="k6", mode="default", rerank=True, ma
         if safety_gate is not None:
             _gate(out, safety_gate, safety_stream, question, gen, exp, chunks, cards_text, k=k, rerank=rerank,
                   profile=profile, mode=mode, max_tokens=max_tokens or cfg["answer"]["max_tokens"], index_path=index_path,
-                  thorough=thorough, t0=t0)
+                  thorough=thorough, t0=t0, header_prompt=header_prompt, header_bm25=header_bm25,
+                  header_rerank=header_rerank, causal=causal)
         return out
     text, toks, trunc = gen.chat(msgs, max_tokens or cfg["answer"]["max_tokens"], None,
                                  **({} if info is None else {"info": info}))
@@ -148,18 +149,29 @@ def run_item(question, gen, cfg=None, *, k="k6", mode="default", rerank=True, ma
            "messages": msgs, **extra}
     if safety_gate is not None:
         _gate(out, safety_gate, safety_stream, question, gen, exp, chunks, cards_text, k=k, rerank=rerank, profile=profile,
-              mode=mode, max_tokens=max_tokens or cfg["answer"]["max_tokens"], index_path=index_path, thorough=None, t0=t0)
+              mode=mode, max_tokens=max_tokens or cfg["answer"]["max_tokens"], index_path=index_path, thorough=None, t0=t0,
+              header_prompt=header_prompt, header_bm25=header_bm25, header_rerank=header_rerank, causal=causal)
     return out
 
 
 def _gate(out, gate, stream, question, gen, exp, chunks, cards_text, *, k, rerank, profile, mode, max_tokens, index_path,
-          thorough, t0):
+          thorough, t0, header_prompt=False, header_bm25=False, header_rerank=False, causal=False):
     """M9-1: the safety gate on the result of run_item (in place). The retry's generation goes through `gen` with no
     callback of its own: service._Tee streams it as it streams the answer."""
     from . import safety_gate as sg
+    # only a switch that is on; all off: the call stays exactly as it was
+    sw = {}
+    if header_prompt:
+        sw["header_prompt"] = True
+    if header_bm25:
+        sw["header_bm25"] = True
+    if header_rerank:
+        sw["header_rerank"] = True
+    if causal:
+        sw["causal"] = True
     regen = sg.make_regenerate(gate, question, gen, expansion=exp, first_chunks=chunks, max_tokens=max_tokens, k=k,
                                rerank=rerank, profile=profile, mode=mode, cards_text=cards_text, index_path=index_path,
-                               on_token=None, thorough=thorough)
+                               on_token=None, thorough=thorough, **sw)
     no_retry = None
     if thorough is not None:
         from . import verify_pass

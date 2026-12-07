@@ -465,12 +465,18 @@ def safety_retry_steps(steps):
                      for s in steps)
 
 
-def safety_retry_messages(question, chunks, steps, *, strict=False, grounded=None, cards_text=None):
+def safety_retry_messages(question, chunks, steps, *, strict=False, grounded=None, cards_text=None, header_prompt=False):
     """The retry's messages: SYSTEM_PROMPT and the first answer's user message rebuilt from the same pieces in the same
     order (INSTRUCTION, + STRICT in strict mode, the retry pack, the cards, the question, the grounded text in a grounded
-    mode), then SAFETY_RETRY filled with the withheld steps."""
+    mode), then SAFETY_RETRY filled with the withheld steps. header_prompt on: the pack is the header prompt's rendering.
+    Off: the user message is built by the same call as before."""
     if grounded is not None:
-        user = grounded_user_message(question, chunks, grounded, cards_text)
+        if header_prompt:
+            user = grounded_user_message(question, chunks, grounded, cards_text, header_prompt=True)
+        else:
+            user = grounded_user_message(question, chunks, grounded, cards_text)
+    elif header_prompt:
+        user = user_message(question, chunks, strict=strict, cards_text=cards_text, header_prompt=True)
     else:
         user = user_message(question, chunks, strict=strict, cards_text=cards_text)
     user += "\n\n" + SAFETY_RETRY.replace("<<STEPS>>", safety_retry_steps(steps))

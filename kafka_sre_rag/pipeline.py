@@ -147,9 +147,20 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
     if safety_gate is not None:  # off: nothing runs and nothing changes
         from . import safety_gate as sg
         mt = max_tokens or cfg["answer"]["max_tokens"]
+        # only a switch that is on; all off: the call stays exactly as it was
+        sw = {}
+        if header_prompt:
+            sw["header_prompt"] = True
+        if header_bm25:
+            sw["header_bm25"] = True
+        if header_rerank:
+            sw["header_rerank"] = True
+        if causal:
+            sw["causal"] = True
         regen = sg.make_regenerate(safety_gate, question, gen, expansion=exp, first_chunks=chunks, max_tokens=mt, k=k,
                                    rerank=rerank, profile=profile, mode=mode, cards_text=cards_text, index_path=index_path,
-                                   on_token=safety_stream.feed if safety_stream is not None else None, thorough=thorough)
+                                   on_token=safety_stream.feed if safety_stream is not None else None, thorough=thorough,
+                                   **sw)
         no_retry = None
         if thorough is not None:
             from . import verify_pass
