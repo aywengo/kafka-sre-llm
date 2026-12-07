@@ -223,6 +223,70 @@ class TestDotted(Base):
         self.assertIn("field input.question", err)
 
 
+class TestFollowUp2(Base):
+    def cand_with_evidence(self, name, rows, rub_rows=None):
+        items = self.jl(f"{name}_i.jsonl", rows)
+        rub_rows = rub_rows if rub_rows is not None else [
+            {"id": r["id"], "must": [{"id": "m", "text": "x y"}], "must_not": [], "any_of": []} for r in rows]
+        return {"name": name, "items": items, "rubrics": self.jl(f"{name}_r.jsonl", rub_rows)}
+
+    def test_reference_evidence_verbatim_copy_flagged(self):
+        q, ev = toks("q", 12), toks("e", 40)
+        cand = self.cand_with_evidence("A", [{"id": "a1", "question": q, "evidence": ev}])
+        items = self.jl("r.jsonl", [{"id": "r1", "q": q, "ev": ev}])
+        ref = {"name": "old", "items": items, "question_field": "q", "evidence_field": "ev", "rubrics": None,
+               "must_field": None, "must_text_key": None}
+        code, out, _ = self.run_cfg([cand], [ref])
+        self.assertEqual(code, 1)
+        self.assertIn("flag a1 question old", out)
+        ref["evidence_field"] = None  # without evidence the copy is missed (8/48)
+        self.assertEqual(self.run_cfg([cand], [ref])[0], 0)
+
+    def test_reference_evidence_absent_null_and_bad_type(self):
+        q = toks("q", 12)
+        cand = self.cand_with_evidence("A", [{"id": "a1", "question": q}])
+        def ref(rows):
+            return {"name": "old", "items": self.jl("r.jsonl", rows), "question_field": "q",
+                    "evidence_field": "x.ev", "rubrics": None, "must_field": None, "must_text_key": None}
+        code, out, _ = self.run_cfg([cand], [ref([{"id": "r1", "q": q}, {"id": "r2", "q": q, "x": {"ev": None}}])])
+        self.assertEqual(code, 1)
+        code, _, err = self.run_cfg([cand], [ref([{"id": "r1", "q": q, "x": {"ev": 5}}])])
+        self.assertEqual(code, 2)
+        self.assertIn("field x.ev", err)
+
+    def test_duplicate_candidate_item_ids(self):
+        cand = self.cand_with_evidence("A", [{"id": "a1", "question": "q q q"}, {"id": "a1", "question": "z z z"}],
+                                       [{"id": "a1", "must": [{"id": "m", "text": "x y"}], "must_not": [], "any_of": []}])
+        code, _, err = self.run_cfg([cand], [])
+        self.assertEqual(code, 2)
+        self.assertIn("line 2", err)
+        self.assertIn("field id", err)
+
+    def test_duplicate_candidate_rubric_ids(self):
+        r = {"id": "a1", "must": [{"id": "m", "text": "x y"}], "must_not": [], "any_of": []}
+        cand = self.cand_with_evidence("A", [{"id": "a1", "question": "q q q"}], [r, r])
+        code, _, err = self.run_cfg([cand], [])
+        self.assertEqual(code, 2)
+        self.assertIn("line 2", err)
+        self.assertIn("field id", err)
+
+    def test_candidate_evidence_type(self):
+        cand = self.cand_with_evidence("A", [{"id": "a1", "question": "q q q", "evidence": ["x"]}])
+        code, _, err = self.run_cfg([cand], [])
+        self.assertEqual(code, 2)
+        self.assertIn("line 1", err)
+        self.assertIn("field evidence", err)
+        ok = self.cand_with_evidence("B", [{"id": "b1", "question": "q q q", "evidence": None}])
+        self.assertEqual(self.run_cfg([ok], [])[0], 0)
+
+    def test_unhashable_config_name(self):
+        cand = self.cand_with_evidence("A", [{"id": "a1", "question": "q q q"}])
+        cand["name"] = ["A"]
+        code, out, err = self.run_cfg([cand], [])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("field name", err)
+
+
 class TestNoLeak(Base):
     def test_nothing_secret_printed(self):
         q = f"{SECRET} {toks('s', 8)}"

@@ -14,7 +14,10 @@ Config (JSON):
                                          plain .jsonl or sealed .enc. Question = item.question plus item.evidence
                                          when that is a non-empty string; must points = rubric.must[].text
                                          (the must id is rubric.must[].id).
-  references: [{name, items, question_field, rubrics, must_field, must_text_key, skip_missing}]
+  references: [{name, items, question_field, rubrics, must_field, must_text_key, skip_missing, evidence_field}]
+                                         evidence_field (optional dotted path, default null): when it resolves to a
+                                         non-empty string, "\\n" + it is appended to the reference's question text,
+                                         as for candidates; a non-string, non-null value is an input error
                                          question_field, must_field and must_text_key may be dotted paths
                                          (input.question) walking nested objects; a missing key or a non-object on
                                          the way is absent. skip_missing (optional, default false): a row whose
@@ -172,16 +175,25 @@ def load_set(spec, candidate, cfg):
         skip_missing = spec.get("skip_missing", False)
         if not isinstance(skip_missing, bool):
             raise InputError(cfg, None, f"{where}.skip_missing")
+    seen_ids = set()
+    efield = spec.get("evidence_field")
+    if not candidate and efield is not None and (not isinstance(efield, str) or not efield):
+        raise InputError(cfg, None, f"{where}.evidence_field")
     for n, row in items:
         rid = row.get("id")
         if not isinstance(rid, str) or not rid:
             raise InputError(items_path, n, "id")
         if candidate:
+            if rid in seen_ids:
+                raise InputError(items_path, n, "id")
+            seen_ids.add(rid)
             q = row.get("question")
             if not isinstance(q, str):
                 raise InputError(items_path, n, "question")
             ev = row.get("evidence")
-            if isinstance(ev, str) and ev:
+            if ev is not None and not isinstance(ev, str):
+                raise InputError(items_path, n, "evidence")
+            if ev:
                 q = q + "\n" + ev
             texts = [q]
         else:
@@ -195,6 +207,13 @@ def load_set(spec, candidate, cfg):
                     continue
                 raise InputError(items_path, n, field)
             texts = texts_of(val, spec.get("must_text_key"), items_path, n, field)
+            if efield:
+                efound, ev = get_path(row, efield)
+                if efound and ev is not None:
+                    if not isinstance(ev, str):
+                        raise InputError(items_path, n, efield)
+                    if ev:
+                        texts = [t + "\n" + ev for t in texts]
         questions.append((rid, texts))
     musts = {}
     rpath = spec.get("rubrics")
@@ -214,12 +233,15 @@ def load_set(spec, candidate, cfg):
         else:
             src, srcpath = items, items_path
         ids = {rid for rid, _ in questions}
+        seen_rub = set()
         for n, row in src:
             rid = row.get("id")
             if not isinstance(rid, str) or not rid:
                 raise InputError(srcpath, n, "id")
-            if candidate and rid not in ids:
-                raise InputError(srcpath, n, "id")
+            if candidate:
+                if rid not in ids or rid in seen_rub:
+                    raise InputError(srcpath, n, "id")
+                seen_rub.add(rid)
             raw = row.get(mfield) if candidate else get_path(row, mfield)[1]
             if raw is None and not candidate:
                 continue
@@ -306,7 +328,7 @@ def run(cfgpath, out):
     names = []
     for s in cands + refs:
         names.append(s.get("name"))
-    if len(set(names)) != len(names):
+    if not all(isinstance(x, str) for x in names) or len(set(names)) != len(names):
         raise InputError(cfgpath, None, "name")
     loaded_c, loaded_r, extra = [], [], {}
     for s in cands:
