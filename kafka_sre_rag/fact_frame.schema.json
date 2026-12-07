@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kafka-sre/fact-frame/1",
+  "title": "Fact frame of the runtime",
+  "description": "One line of a fact-frame file that the runtime can use in place of the flat knowledge-base entries (kafka_sre_rag/kb_frames.py, option --kb-frames, off by default). Derived from the ontology's conditional-fact schema (kafka_sre_rag/ontology/schema/conditional-fact.schema.json), which describes facts observed on a running cluster, and from the public bundle's static frame (configs/public_bundle/fact-frame.schema.json). A frame here is a documentation fact: what one accepted entry states about Apache Kafka or Strimzi at a pinned version, under which condition, with the verbatim source quotes it rests on. title, claim and preconditions are restatements by a language model, not documentation text; evidence and context are documentation text. scripts/kb_build_frames.py builds the frames with a deterministic rejector; kb_frames.frame_problems checks this shape in plain Python, plus the cross-field rules listed under x-cross-field-rules, which JSON Schema cannot express.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "component",
+    "title",
+    "claim",
+    "applies_when",
+    "preconditions",
+    "evidence",
+    "sources",
+    "grants_write_authority",
+    "provenance"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^kafka-sre-kb:fact/kbe-[0-9a-f]{16}$",
+      "description": "The conditional-fact id form (namespace:fact/path); the path is the id of the entry the frame was built from."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["fact", "value", "procedure", "warning", "cross"],
+      "description": "Kind of the entry, copied (as in the bundle's frame)."
+    },
+    "component": {
+      "type": "string",
+      "enum": ["kafka", "strimzi"],
+      "description": "The documented product (as in the bundle's frame). Takes the place of the conditional fact's target, which names a live object."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Title of the entry, verbatim. Written by a model."
+    },
+    "claim": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "The statement of the entry, verbatim (the conditional fact's claim). Written by a model; not documentation text."
+    },
+    "applies_when": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "description": "The conditional fact's applies_when, holding only the version of the documentation the frame was read from: kafka_version_range for component kafka, strimzi_version_range for strimzi. The frame states what the documentation of that version says; it does not say the fact is false for other versions. The other applies_when properties of the ontology (kraft_mode, storage_types, ...) are not derived: no rule can derive them from free text without a model, so the condition stays as text in preconditions.",
+      "properties": {
+        "kafka_version_range": {"type": "string", "pattern": "^==[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "strimzi_version_range": {"type": "string", "pattern": "^==[0-9]+\\.[0-9]+\\.[0-9]+$"}
+      }
+    },
+    "preconditions": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+      "description": "The conditional fact's preconditions: the entry's applies_when text, verbatim, as the one item; empty when the entry has none. Written by a model."
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "description": "The verbatim documentation quotes the frame rests on (in place of the conditional fact's evidence_ref, which names a collector's output). Each names its source chunk.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chunk", "text"],
+        "properties": {
+          "chunk": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "Id of the source chunk (one of sources[].chunk)."},
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "The quote, verbatim from the chunk as the model receives it (white space may differ)."},
+          "line": {"type": "string", "enum": ["title", "heading"], "description": "Present when the quote is the chunk's title line or a heading line inside it, added by code to support a name (kb_entry.finish_entry)."}
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Documentation text around the quotes, derived from the chunks by code (kb_entry.finish_entry), not by a model. Absent when the entry has none.",
+      "properties": {
+        "heading_trail": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "lead_in": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "admonition": {"type": "string", "minLength": 1, "pattern": "\\S"}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "description": "The documentation chunks the frame restates (the bundle frame's sources, plus the chunk id). In place of the conditional fact's observed_at and max_age_seconds: a frame is pinned to an upstream commit, not observed at a time.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chunk", "source", "path", "commit", "repo"],
+        "properties": {
+          "chunk": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "Id of the chunk in the frozen index."},
+          "source": {"type": "string", "enum": ["apache-kafka", "strimzi"], "description": "Name of the documentation source (sources.yaml)."},
+          "path": {"type": "string", "minLength": 1, "pattern": "^(?!/)(?!raw/)(?!.*(^|/)\\.\\.(/|$)).+$", "description": "Path of the file in the upstream repository at commit; the fetch prefix raw/<source>/ is removed, as in the bundle's frame."},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Upstream commit the source was read at."},
+          "repo": {"type": "string", "minLength": 1, "description": "Upstream repository of the source."}
+        }
+      }
+    },
+    "grants_write_authority": {
+      "const": false,
+      "description": "As in the conditional fact: a frame never grants authority to change anything."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt_version", "writer"],
+      "description": "Who wrote the entry the frame was built from.",
+      "properties": {
+        "prompt_version": {"type": "string", "minLength": 1},
+        "writer": {"type": "string", "minLength": 1}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"component": {"const": "kafka"}}},
+      "then": {"properties": {"applies_when": {"required": ["kafka_version_range"]}}}
+    },
+    {
+      "if": {"properties": {"component": {"const": "strimzi"}}},
+      "then": {"properties": {"applies_when": {"required": ["strimzi_version_range"]}}}
+    }
+  ],
+  "x-cross-field-rules": [
+    "every source is the component's documentation source: apache-kafka for kafka, strimzi for strimzi",
+    "the chunk ids of sources are unique",
+    "every evidence item names one of the sources' chunks",
+    "every source has at least one evidence item"
+  ]
+}
