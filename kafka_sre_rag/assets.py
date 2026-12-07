@@ -282,3 +282,207 @@ def check_runtime(a, cfg, root=None, environ=None, list_models_fn=None):
         listed = (list_models_fn or list_models)(base, env.get("OMLX_API_KEY"))
         if a.model not in listed:
             raise AssetError(msg_server_model(a.model))
+
+
+# ---- M9 load checks (runs/m9/reports/m9_rc_design.md, section 3). Each takes `root` (the repository, as above) and the
+# matching block of kafka_sre_rag/label_m9.json, raises AssetError with the same messages as the checks above, and returns a
+# small dict with the values `verify`'s lines need. They read files and hash them; they print nothing, and no message holds a row.
+M9_PIN_KEYS = ("input_name", "input_sha256", "output_sha256", "rows", "versions", "round_trip", "header_format")
+FRAMES_SCHEMA_REL = "kafka_sre_rag/fact_frame.schema.json"
+ONTOLOGY_REL = "kafka_sre_rag/ontology"
+
+
+def msg_not_filled(what):
+    return f"error: {what} of the release manifest is not filled in (the release manifest is not filled in)."
+
+
+def _m9_missing(name):
+    return AssetError(f"error: {name} is missing. Run the installer again while online.", "missing")
+
+
+def _m9_differs(name, what):
+    return AssetError(f"error: {name} does not match this release ({what}). Run the installer with --repair while online.",
+                      "differs")
+
+
+def _hex64(v):
+    return isinstance(v, str) and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
+
+
+def _count(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _spec_value(spec, key, what, ok):
+    if not isinstance(spec, dict) or key not in spec or not ok(spec[key]):
+        raise AssetError(msg_not_filled(what), "")
+    return spec[key]
+
+
+def _plain_rel(rel):
+    return isinstance(rel, str) and bool(rel) and "\\" not in rel and "\x00" not in rel and not Path(rel).is_absolute() \
+        and ".." not in Path(rel).parts
+
+
+def _m9_file(root, rel, what):
+    """root/rel for a relative path of the record, else 'not filled in' (an absolute path or '..' is never accepted)."""
+    if not _plain_rel(rel):
+        raise AssetError(msg_not_filled(what), "")
+    return Path(root) / rel
+
+
+def _m9_read(path, name):
+    """(bytes, sha256) of a file, or AssetError 'missing'."""
+    if not path.is_file():
+        raise _m9_missing(name)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        raise _m9_missing(name)
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+def _m9_sha(path, name, want):
+    raw, got = _m9_read(path, name)
+    if got != want:
+        raise _m9_differs(name, f"sha256 {got[:12]} instead of {want[:12]}")
+    return raw, got
+
+
+def check_index_m9(root, spec):
+    """The M9 index: `spec` is the record's `index` block (path, sha256, chunks, header_format, pin_file {path, sha256},
+    base {path, sha256}); paths are relative to `root`. Checks, in this order: the pin file's sha256; its seven keys, no more
+    and no fewer, each against the spec (input_sha256 = base.sha256, input_name = the base file's name, output_sha256 =
+    sha256, rows = chunks, header_format, round_trip is true); the index file's sha256; every row (a non-empty string
+    `header`; the first failing row is named); then the round trip: with `header` dropped from every row the rows
+    serialise to bytes whose sha256 is base.sha256 (the base file itself need not be present)."""
+    path = _spec_value(spec, "path", "the M9 index path", _plain_rel)
+    want = _spec_value(spec, "sha256", "the M9 index sha256", _hex64)
+    chunks = _spec_value(spec, "chunks", "the M9 index row count", _count)
+    fmt = _spec_value(spec, "header_format", "the M9 header format", lambda v: isinstance(v, str) and bool(v))
+    pin_spec = _spec_value(spec, "pin_file", "the M9 pin file", lambda v: isinstance(v, dict))
+    pin_rel = _spec_value(pin_spec, "path", "the M9 pin file path", _plain_rel)
+    pin_want = _spec_value(pin_spec, "sha256", "the M9 pin file sha256", _hex64)
+    base = _spec_value(spec, "base", "the M9 index base", lambda v: isinstance(v, dict))
+    base_rel = _spec_value(base, "path", "the M9 index base path", _plain_rel)
+    base_want = _spec_value(base, "sha256", "the M9 index base sha256", _hex64)
+
+    pin_name = Path(pin_rel).name
+    raw, pin_sha = _m9_sha(Path(root) / pin_rel, pin_rel, pin_want)
+    try:
+        pin = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise _m9_differs(pin_rel, "not valid JSON")
+    if not isinstance(pin, dict):
+        raise _m9_differs(pin_rel, "not a JSON object")
+    missing, extra = sorted(set(M9_PIN_KEYS) - set(pin)), sorted(set(pin) - set(M9_PIN_KEYS))
+    if missing or extra:
+        raise _m9_differs(pin_rel, "missing key %s" % missing[0] if missing else "unexpected key %s" % extra[0])
+    for key, expected in (("input_sha256", base_want), ("input_name", Path(base_rel).name), ("output_sha256", want),
+                          ("rows", chunks), ("header_format", fmt)):
+        got = pin[key]
+        if got != expected or (key == "rows" and isinstance(got, bool)):
+            shown = got[:12] if isinstance(got, str) and key.endswith("sha256") else (got if isinstance(got, (str, int)) else "?")
+            raise _m9_differs(pin_rel, f"{key} is {shown} in the pin file and differs from the release record")
+    if pin["round_trip"] is not True:
+        raise _m9_differs(pin_rel, "round_trip is not true")
+
+    raw, got = _m9_sha(_m9_file(root, path, "the M9 index path"), path, want)
+    try:
+        lines = raw.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        raise _m9_differs(path, "not valid UTF-8")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if len(lines) != chunks:
+        raise _m9_differs(path, f"{len(lines)} rows instead of {chunks}")
+    rebuilt = hashlib.sha256()
+    for n, line in enumerate(lines, 1):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            raise _m9_differs(path, f"row {n} is not valid JSON")
+        header = row.get("header") if isinstance(row, dict) else None
+        if not isinstance(header, str) or not header:
+            raise _m9_differs(path, f"row {n} has no non-empty string header")
+        del row["header"]
+        rebuilt.update((json.dumps(row) + "\n").encode("utf-8"))
+    if rebuilt.hexdigest() != base_want:
+        raise _m9_differs(path, f"without its headers the rows give sha256 {rebuilt.hexdigest()[:12]} instead of "
+                                f"{base_want[:12]} ({base_rel})")
+    return {"path": path, "sha256": got, "rows": len(lines), "header_format": fmt, "header_on_every_row": True,
+            "round_trip": True, "round_trip_sha256": base_want, "pin_file": pin_name, "pin_sha256": pin_sha}
+
+
+def check_frames_pinned(root, spec):
+    """The fact frames: `spec` is the record's `kb.frames` block. `{"enabled": false, "reason": ...}` passes and reads nothing.
+    Anything else that is not `enabled: true` (None, an absent block, `enabled` missing, null or not a boolean) fails with
+    'the release manifest is not filled in'. The enabled form (record, record_sha256, file_sha256, count, rules_version,
+    schema_sha256) checks the record file's sha256, the frames file's sha256, the count, the rules version and the sha256 of
+    kafka_sre_rag/fact_frame.schema.json, then runs KbFrames.load, whose own checks stay as they are. The frames' chunk ids are
+    not compared with the index (CR-67)."""
+    if not isinstance(spec, dict) or spec.get("enabled") not in (True, False) or not isinstance(spec.get("enabled"), bool):
+        raise AssetError(msg_not_filled("the frames block"), "")
+    if spec["enabled"] is False:
+        return {"enabled": False, "reason": spec.get("reason")}
+    rec_rel = _spec_value(spec, "record", "the frames record path", _plain_rel)
+    rec_want = _spec_value(spec, "record_sha256", "the frames record sha256", _hex64)
+    file_want = _spec_value(spec, "file_sha256", "the frames file sha256", _hex64)
+    count = _spec_value(spec, "count", "the frames count", _count)
+    rules = _spec_value(spec, "rules_version", "the frames rules version", lambda v: isinstance(v, str) and bool(v))
+    schema_want = _spec_value(spec, "schema_sha256", "the frames schema sha256", _hex64)
+
+    schema_path = Path(root) / FRAMES_SCHEMA_REL
+    _, schema_got = _m9_read(schema_path, FRAMES_SCHEMA_REL)
+    if schema_got != schema_want:
+        raise _m9_differs(FRAMES_SCHEMA_REL, f"sha256 {schema_got[:12]} instead of {schema_want[:12]}")
+    rec_path = Path(root) / rec_rel
+    raw, rec_sha = _m9_sha(rec_path, rec_rel, rec_want)
+    try:
+        rec = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise _m9_differs(rec_rel, "not valid JSON")
+    if not isinstance(rec, dict) or not _plain_rel(rec.get("file")):
+        raise _m9_differs(rec_rel, "the record does not name a frames file below its folder")
+    frames_name = str(Path(rec_rel).parent / rec["file"])
+    _, file_sha = _m9_sha(rec_path.parent / rec["file"], frames_name, file_want)
+    if rec.get("frames") != count or not _count(rec.get("frames")):
+        raise _m9_differs(rec_rel, f"frames is {rec.get('frames')!r} in the record, {count} in the release record")
+    if rec.get("rules_version") != rules:
+        raise _m9_differs(rec_rel, f"rules_version is {rec.get('rules_version')!r} in the record, {rules} in the release record")
+    if rec.get("frame_schema_sha256") != schema_want:
+        raise _m9_differs(rec_rel, "frame_schema_sha256 of the record differs from the release record")
+    # KbFrames.load: its whole import tree is the standard library (config, prompts, kb_entry, kb_entries; retrieve and
+    # evalhooks are imported inside functions that load() does not call), so it runs here, imported late.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from kafka_sre_rag.kb_entries import KbEntriesError
+    from kafka_sre_rag.kb_frames import KbFrames
+    try:
+        KbFrames.load(rec_path)
+    except KbEntriesError as e:
+        raise _m9_differs(rec_rel, "KbFrames.load refused it: %s" % e)
+    return {"enabled": True, "sha256": file_sha, "count": count, "rules_version": rules, "record_sha256": rec_sha,
+            "schema_sha256": schema_got, "loaded": True}
+
+
+def check_ontology(root, provenance_sha256):
+    """The vendored ontology: kafka_sre_rag/ontology/PROVENANCE.json has `provenance_sha256`, and every file it lists
+    (paths relative to the ontology folder) has its listed sha256; the first mismatching or missing file is named. Reports
+    whether KSRE_ONTOLOGY_PATH is set; refusing it is the caller's job. Hash-only: no yaml, so the installer can run it."""
+    if not _hex64(provenance_sha256):
+        raise AssetError(msg_not_filled("the ontology PROVENANCE.json sha256"), "")
+    onto = Path(root) / ONTOLOGY_REL
+    prov_name = ONTOLOGY_REL + "/PROVENANCE.json"
+    raw, got = _m9_sha(onto / "PROVENANCE.json", prov_name, provenance_sha256)
+    try:
+        files = json.loads(raw.decode("utf-8"))["files"]
+        if not isinstance(files, dict) or not files:
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise _m9_differs(prov_name, "it lists no files")
+    for rel, want in files.items():
+        if not _plain_rel(rel) or not _hex64(want):
+            raise _m9_differs(prov_name, "a listed file entry is malformed")
+        _m9_sha(onto / rel, ONTOLOGY_REL + "/" + rel, want)
+    return {"files": len(files), "provenance_sha256": got, "ksre_ontology_path_set": bool(os.environ.get("KSRE_ONTOLOGY_PATH"))}
