@@ -555,8 +555,9 @@ def _entries_problem(defn, root):
 
 def check_runtime(defn, root=None, environ=None):
     """--config M9's checks on ask, chat and serve, before anything slow (exit 2): KSRE_ONTOLOGY_PATH unset (A5), the header
-    format constant, the prompt constants, then P2's load checks (the M9 index; the frames when on, else the entries record;
-    the ontology). Raises LabelError or assets.AssetError."""
+    format constant, the prompt constants, then P2's load checks (check_index_m9(root, index block), check_frames_pinned(root,
+    frames block, on or off), check_ontology(root, provenance sha256)), and RE's entries record when the frames are off.
+    Raises LabelError or assets.AssetError."""
     root = Path(root or config.ROOT)
     env = os.environ if environ is None else environ
     if env.get("KSRE_ONTOLOGY_PATH"):
@@ -569,9 +570,8 @@ def check_runtime(defn, root=None, environ=None):
     if bad:
         raise LabelError(f"the prompt constants {bad} differ from the label M9's (or are missing)")
     run_check("check_index_m9", root, defn["index"])
-    if frames_on(defn):
-        run_check("check_frames_pinned", root, defn["kb"]["frames"])
-    else:
+    run_check("check_frames_pinned", root, defn["kb"]["frames"])  # P2 takes either form: on, or {"enabled": false, ...}
+    if not frames_on(defn):
         why = _entries_problem(defn, root)
         if why:
             raise LabelError(why)
@@ -638,7 +638,8 @@ def verify_report(root=None, environ=None, record=None):
         lines.append(f"m9 header    match  {ix['header_format']} (prompts.{HEADER_ATTR})")
     fr = defn["kb"]["frames"]
     if fr["enabled"] is False:
-        lines.append(f"m9 frames    off (pinned off: {fr['reason']})")
+        if asset_line("m9 frames", lambda: run_check("check_frames_pinned", root, fr)):  # P2 checks the off form too
+            lines.append(f"m9 frames    off (pinned off: {fr['reason']})")
         why = _entries_problem(defn, root)
         if why:
             lines.append(f"m9 entries   MISMATCH  {why}")
