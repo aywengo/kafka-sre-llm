@@ -186,15 +186,12 @@ class TestInspectBrokerHealthCollector(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect_broker_health("k", "kafka", "kind-ctx", broker_id=-1)
 
-    def test_fallback_when_pod_list_empty(self):
+    def test_no_record_when_pod_list_empty(self):
+        # An empty list means no broker pod came back: no record, never a default one (M9-3)
         def mock_runner(cmd):
             return 0, json.dumps({"kind": "PodList", "items": []}), ""
 
-        facts = inspect_broker_health("k", "kafka", "kind-ctx", runner=mock_runner)
-        self.assertEqual(len(facts), 1)
-        self.assertEqual(facts[0]["target"]["name"], "k-kafka-0")
-        valid, errs = validate_conditional_fact(facts[0])
-        self.assertTrue(valid, errs)
+        self.assertEqual(inspect_broker_health("k", "kafka", "kind-ctx", runner=mock_runner), [])
 
 
 class TestInspectStorageStatusCollector(unittest.TestCase):
@@ -222,14 +219,12 @@ class TestInspectStorageStatusCollector(unittest.TestCase):
         valid, errs = validate_conditional_fact(fact)
         self.assertTrue(valid, errs)
 
-    def test_fallback_storage_when_empty(self):
+    def test_no_record_when_storage_command_fails(self):
+        # A failed command means no PVC came back: no record, never a default one (M9-3)
         def mock_runner(cmd):
             return 1, "", "NotFound"
 
-        facts = inspect_storage_status("k", "kafka", "kind-ctx", runner=mock_runner)
-        self.assertEqual(len(facts), 1)
-        valid, errs = validate_conditional_fact(facts[0])
-        self.assertTrue(valid, errs)
+        self.assertEqual(inspect_storage_status("k", "kafka", "kind-ctx", runner=mock_runner), [])
 
 
 class TestInspectTlsCertMetadataCollector(unittest.TestCase):
@@ -269,7 +264,7 @@ class TestInspectTlsCertMetadataCollector(unittest.TestCase):
         def mock_runner(cmd):
             return 0, json.dumps(dangerous_payload), ""
 
-        facts = inspect_tls_cert_metadata("my-cluster", "kafka", "kind-ctx", runner=mock_runner)
+        facts = inspect_tls_cert_metadata("my-cluster", "kafka", "kind-ctx", secret_name="my-ca-cert", runner=mock_runner)
         fact = facts[0]
         fact_str = json.dumps(fact)
         self.assertNotIn("ca.key", fact_str)
@@ -539,7 +534,8 @@ class TestCollectorRegistryAndHelpers(unittest.TestCase):
 
     def test_collect_dispatcher(self):
         def mock_runner(cmd):
-            return 0, json.dumps({"kind": "PodList", "items": []}), ""
+            return 0, json.dumps({"kind": "List", "items": [
+                {"kind": "Pod", "metadata": {"name": "c1-broker-0"}, "status": {"phase": "Running"}}]}), ""
 
         facts = collect(
             "ksre:collector/inspect-broker-health",
@@ -637,14 +633,15 @@ class TestCollectorEdgeCasesAndTelemetry(unittest.TestCase):
         self.assertEqual(facts[0]["evidence_ref"]["ref"], "app/my-custom-app")
 
     def test_runner_non_zero_exit_error_handling(self):
+        # A failed command gives no record from any collector, never a default one (M9-3)
         def failing_runner(cmd):
             return 1, "", "connection to api server failed"
 
-        facts = inspect_broker_health("c", "ns", "ctx", runner=failing_runner)
-        self.assertEqual(len(facts), 1)
-        self.assertFalse(facts[0]["grants_write_authority"])
-        valid, errs = validate_conditional_fact(facts[0])
-        self.assertTrue(valid, errs)
+        self.assertEqual(inspect_broker_health("c", "ns", "ctx", runner=failing_runner), [])
+        self.assertEqual(inspect_storage_status("c", "ns", "ctx", runner=failing_runner), [])
+        self.assertEqual(inspect_tls_cert_metadata("c", "ns", "ctx", runner=failing_runner), [])
+        self.assertEqual(inspect_argocd_sync_drift("c", "ns", "ctx", runner=failing_runner), [])
+        self.assertEqual(inspect_resource_ownership("c", "ns", "ctx", kind="Pod", name="p", runner=failing_runner), [])
 
     def test_default_runner_handles_invalid_command(self):
         from kafka_sre_rag.tools.collectors import default_runner
@@ -652,8 +649,18 @@ class TestCollectorEdgeCasesAndTelemetry(unittest.TestCase):
         self.assertNotEqual(rc, 0)
 
     def test_all_emitted_facts_strictly_forbid_write_authority(self):
+        replies = {  # one object that came back per collector (a collector makes no record without one)
+            "pods": {"kind": "List", "items": [{"kind": "Pod", "metadata": {"name": "c-broker-0"}, "status": {}}]},
+            "pvc": {"kind": "List", "items": [{"kind": "PersistentVolumeClaim", "metadata": {"name": "data-c-0"}}]},
+            "secret": {"name": "c-cluster-ca-cert"},
+            "application": {"kind": "Application", "metadata": {"name": "c-apps"},
+                            "spec": {"source": {"repoURL": "https://git.example.com/kafka-gitops"}},
+                            "status": {"sync": {"status": "Synced", "revision": "0123abcd"}}},
+            "pod": {"kind": "Pod", "apiVersion": "v1", "metadata": {"name": "p"}},
+        }
+
         def mock_runner(cmd):
-            return 0, json.dumps({}), ""
+            return 0, json.dumps(replies[cmd[2]]), ""
 
         all_facts = []
         all_facts.extend(inspect_broker_health("c", "n", "ctx", runner=mock_runner))
@@ -668,6 +675,125 @@ class TestCollectorEdgeCasesAndTelemetry(unittest.TestCase):
             self.assertIsNot(f["grants_write_authority"], True)
             valid, errs = validate_conditional_fact(f)
             self.assertTrue(valid, errs)
+
+
+class TestKubectlListReplies(unittest.TestCase):
+    """M9-3: `kubectl get -l ... -o json` answers with kind "List". A List gives its items, a single object gives
+    itself, and an object that did not come back gives no record, never a default one."""
+
+    @staticmethod
+    def _runner(reply, rc=0, stderr=""):
+        def run(cmd):
+            return rc, reply if isinstance(reply, str) else json.dumps(reply), stderr
+        return run
+
+    @staticmethod
+    def _pod(name, ready=True, restarts=0):
+        return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "namespace": "kafka"},
+                "status": {"phase": "Running", "containerStatuses": [{"ready": ready, "restartCount": restarts}]}}
+
+    @staticmethod
+    def _pvc(name, size):
+        return {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": name, "namespace": "kafka"},
+                "spec": {"resources": {"requests": {"storage": size}}}}
+
+    def test_empty_list_gives_no_record(self):
+        empty = {"apiVersion": "v1", "kind": "List", "items": [], "metadata": {"resourceVersion": ""}}
+        self.assertEqual(inspect_broker_health("kafka", "kafka", "ctx", runner=self._runner(empty)), [])
+        self.assertEqual(inspect_storage_status("kafka", "kafka", "ctx", runner=self._runner(empty)), [])
+
+    def test_list_of_several_items_gives_one_record_each(self):
+        pods = {"apiVersion": "v1", "kind": "List", "items": [
+            self._pod("kafka-broker-0"), self._pod("kafka-broker-1", ready=False, restarts=4), self._pod("kafka-broker-2")]}
+        facts = inspect_broker_health("kafka", "kafka", "ctx", runner=self._runner(pods))
+        self.assertEqual([f["target"]["name"] for f in facts], ["kafka-broker-0", "kafka-broker-1", "kafka-broker-2"])
+        self.assertIn("4 container restart(s); ready=False", facts[1]["claim"])
+        only = inspect_broker_health("kafka", "kafka", "ctx", broker_id=2, runner=self._runner(pods))
+        self.assertEqual([f["target"]["name"] for f in only], ["kafka-broker-2"])
+
+        pvcs = {"apiVersion": "v1", "kind": "List", "items": [
+            self._pvc("data-kafka-broker-0", "1Gi"), self._pvc("data-kafka-broker-1", "2Gi")]}
+        facts = inspect_storage_status("kafka", "kafka", "ctx", runner=self._runner(pvcs))
+        self.assertEqual([f["target"]["name"] for f in facts], ["data-kafka-broker-0", "data-kafka-broker-1"])
+        self.assertIn("2Gi", facts[1]["claim"])
+        for f in facts:
+            valid, errs = validate_conditional_fact(f)
+            self.assertTrue(valid, errs)
+
+    def test_list_items_of_another_kind_or_without_a_name_are_not_records(self):
+        mixed = {"apiVersion": "v1", "kind": "List", "items": [
+            {"kind": "Service", "metadata": {"name": "kafka-bootstrap"}}, {"kind": "Pod", "status": {}},
+            self._pod("kafka-broker-0")]}
+        facts = inspect_broker_health("kafka", "kafka", "ctx", runner=self._runner(mixed))
+        self.assertEqual([f["target"]["name"] for f in facts], ["kafka-broker-0"])
+
+    def test_single_object_gives_one_record(self):
+        facts = inspect_broker_health("kafka", "kafka", "ctx", runner=self._runner(self._pod("kafka-broker-1")))
+        self.assertEqual([f["target"]["name"] for f in facts], ["kafka-broker-1"])
+        facts = inspect_storage_status("kafka", "kafka", "ctx",
+                                       runner=self._runner(self._pvc("data-kafka-broker-0", "5Gi")))
+        self.assertEqual([f["target"]["name"] for f in facts], ["data-kafka-broker-0"])
+        app = {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": "kafka-topics"},
+               "spec": {"source": {"repoURL": "https://git.example.com/kafka-gitops"}},
+               "status": {"sync": {"status": "OutOfSync", "revision": "0123456789abcdef"}}}
+        facts = inspect_argocd_sync_drift("kafka", "argocd", "ctx", app_name="kafka-topics", runner=self._runner(app))
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(facts[0]["applies_when"]["sync_state"], "OutOfSync")
+
+    def test_missing_object_gives_no_record(self):
+        def not_found(resource):
+            return self._runner("", rc=1, stderr=f'Error from server (NotFound): {resource} not found')
+
+        self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=not_found(
+            'secrets "kafka-cluster-ca-cert"')), [])
+        self.assertEqual(inspect_argocd_sync_drift("kafka", "argocd", "ctx", app_name="kafka-topics", runner=not_found(
+            'applications.argoproj.io "kafka-topics"')), [])
+        self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-9",
+                                                    runner=not_found('pods "kafka-broker-9"')), [])
+        # A selector that matches nothing is not an error for kubectl: rc 0 and an empty List
+        empty = {"apiVersion": "v1", "kind": "List", "items": []}
+        self.assertEqual(inspect_broker_health("kafka", "kafka", "ctx", broker_id=7, runner=self._runner(empty)), [])
+        self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-9",
+                                                    runner=self._runner(empty)), [])
+
+    def test_reply_that_is_not_the_object_asked_for_gives_no_record(self):
+        # Grok's review of this fix: TLS, Argo CD and ownership took any JSON object as the object asked for
+        empty = {"apiVersion": "v1", "kind": "List", "items": []}
+        for reply in (empty, {}):
+            with self.subTest(reply=reply):
+                self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_argocd_sync_drift("kafka", "argocd", "ctx", app_name="kafka-topics",
+                                                           runner=self._runner(reply)), [])
+                self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-0",
+                                                            runner=self._runner(reply)), [])
+        self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=self._runner(
+            {"name": "kafka-clients-ca-cert"})), [])
+        self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-0",
+                                                    runner=self._runner(self._pod("kafka-broker-1"))), [])
+
+    def test_list_of_several_items_takes_the_named_one(self):
+        apps = {"apiVersion": "v1", "kind": "List", "items": [
+            {"kind": "Application", "metadata": {"name": "other"}, "status": {"sync": {"status": "Synced"}}},
+            {"kind": "Application", "metadata": {"name": "kafka-topics"},
+             "status": {"sync": {"status": "OutOfSync", "revision": "abcdef0123"}}}]}
+        facts = inspect_argocd_sync_drift("kafka", "argocd", "ctx", app_name="kafka-topics", runner=self._runner(apps))
+        self.assertEqual(len(facts), 1)
+        self.assertIn("app/kafka-topics", facts[0]["evidence_ref"]["ref"])
+        self.assertEqual(facts[0]["applies_when"]["sync_state"], "OutOfSync")
+        pods = {"apiVersion": "v1", "kind": "List", "items": [self._pod("kafka-broker-1"), self._pod("kafka-broker-0")]}
+        facts = inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-0",
+                                           runner=self._runner(pods))
+        self.assertEqual([f["target"]["name"] for f in facts], ["kafka-broker-0"])
+
+    def test_unparsable_or_empty_reply_gives_no_record(self):
+        for reply in ("", "   ", "not json", "[1, 2]"):
+            with self.subTest(reply=reply):
+                self.assertEqual(inspect_broker_health("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_storage_status("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_argocd_sync_drift("kafka", "argocd", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="p",
+                                                            runner=self._runner(reply)), [])
 
 
 if __name__ == "__main__":
