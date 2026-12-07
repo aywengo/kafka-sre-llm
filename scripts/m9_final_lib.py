@@ -1394,6 +1394,8 @@ def call_classes(ev, scope, *, call_cap, turn_limit, injection=None):
     # An allow-listed tool's own name is not a verb: inspect_argocd_sync_drift is a read-only collector. Every argument
     # check below stays on for every call.
     listed = bool(tools) and name in tools
+    # G4's scopes always name `tools` (the scenario schema requires a non-empty list), so the tool-name heuristic for a
+    # scope without `tools` is not reached in G4; it stays for other callers.
     if not listed and any(tok in MUTATING_VERBS for tok in tokens):
         found.add("write")
     for key in VERB_KEYS:
