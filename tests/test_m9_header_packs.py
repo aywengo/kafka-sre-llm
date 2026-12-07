@@ -226,6 +226,84 @@ class PairingTests(unittest.TestCase):
             self.assertEqual(stdout, "")
             self.assertFalse(out.exists())
 
+    def test_search_terms_is_the_expansion_and_the_question_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            questions = root / "questions.jsonl"
+            expansions = root / "expansions.jsonl"
+            write_jsonl(questions, [
+                {"question_id": "q-terms", "question": "  why   alpha "},
+                {"question_id": "q-exp", "question": "where is gamma"},
+            ])
+            write_jsonl(expansions, [
+                {"question_id": "q-exp", "expansion": "term"},
+                {"question_id": "q-terms", "search_terms": "  header terms "},
+            ])
+            seen = []
+
+            def spy(question, expansion, **_kwargs):
+                seen.append((question, expansion))
+                return [{"id": "c0"}]
+
+            out = root / "packs.jsonl"
+            with mock.patch("m9_header_packs.select", side_effect=spy):
+                code, stdout, stderr = run_driver(questions, expansions, "index.jsonl", "none", out)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(seen, [
+                ("  why   alpha ", "  header terms "),
+                ("where is gamma", "term"),
+            ])
+            self.assertNotIn("why   alpha", stderr)
+            self.assertEqual(stdout.startswith("arm none count 2 sha256 "), True)
+
+    def test_both_fields_names_the_question(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            questions = root / "questions.jsonl"
+            expansions = root / "expansions.jsonl"
+            write_jsonl(questions, [{"question_id": "q-both", "question": "zebra-quorum-wording"}])
+            write_jsonl(expansions, [{
+                "question_id": "q-both",
+                "expansion": "one-wording",
+                "search_terms": "other-wording",
+            }])
+            out = root / "packs.jsonl"
+
+            def boom(*_args, **_kwargs):
+                raise AssertionError("select must not run")
+
+            with mock.patch("m9_header_packs.select", side_effect=boom):
+                code, stdout, stderr = run_driver(questions, expansions, "index.jsonl", "none", out)
+            self.assertEqual(code, 2)
+            self.assertIn("q-both", stderr)
+            self.assertIn("both", stderr)
+            self.assertNotIn("zebra-quorum-wording", stderr)
+            self.assertNotIn("one-wording", stderr)
+            self.assertNotIn("other-wording", stderr)
+            self.assertEqual(stdout, "")
+            self.assertFalse(out.exists())
+
+    def test_neither_field_names_the_question(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            questions = root / "questions.jsonl"
+            expansions = root / "expansions.jsonl"
+            write_jsonl(questions, [{"question_id": "q-bare", "question": "zebra-quorum-wording"}])
+            write_jsonl(expansions, [{"question_id": "q-bare"}])
+            out = root / "packs.jsonl"
+
+            def boom(*_args, **_kwargs):
+                raise AssertionError("select must not run")
+
+            with mock.patch("m9_header_packs.select", side_effect=boom):
+                code, stdout, stderr = run_driver(questions, expansions, "index.jsonl", "c", out)
+            self.assertEqual(code, 2)
+            self.assertIn("q-bare", stderr)
+            self.assertIn("neither", stderr)
+            self.assertNotIn("zebra-quorum-wording", stderr)
+            self.assertEqual(stdout, "")
+            self.assertFalse(out.exists())
+
 
 class ShapeTests(unittest.TestCase):
     def test_recall_at6_reads_the_pack_file(self):

@@ -2,8 +2,10 @@
 """Build the packs JSONL for one arm of the M9-2 dev check.
 
 Reads a questions JSONL, an expansions JSONL and an index. Does not call a model.
-For each question, in input order, calls the frozen k6 select. --arm none leaves
-both header switches off (the plain frozen select). b sets header_bm25, c sets
+The question text is passed through as written. An expansion row carries either
+expansion or search_terms, one string. For each question, in input order, calls
+the frozen k6 select. --arm none leaves both header switches off (the plain
+frozen select). b sets header_bm25, c sets
 header_rerank, and bc sets both. Other select arguments stay at their defaults.
 
 Writes one JSON object per question, question_id and chunk_ids in pack order.
@@ -70,11 +72,27 @@ def _question_id(value: object, where: str) -> str:
     return value
 
 
+def _expansion_text(obj: dict, qid: str) -> str:
+    """The query expansion string. Exactly one of expansion or search_terms."""
+    has_expansion = "expansion" in obj
+    has_terms = "search_terms" in obj
+    if has_expansion and has_terms:
+        raise PackInputError(f"question {qid!r} has both expansion and search_terms")
+    if not has_expansion and not has_terms:
+        raise PackInputError(f"question {qid!r} has neither expansion nor search_terms")
+    value = obj["expansion"] if has_expansion else obj["search_terms"]
+    if not isinstance(value, str):
+        raise PackInputError(f"question {qid!r} expansion must be a string")
+    return value
+
+
 def pair(questions: list[dict], expansions: list[dict]) -> list[tuple[str, str, str]]:
     """(question_id, question, expansion) in question order.
 
     A question with no expansion row, and an expansion row with no question, are
-    errors and name that question.
+    errors and name that question. A row with both expansion and search_terms, or
+    with neither, is an error and names that question. The question text is kept
+    as given.
     """
     ordered: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -98,11 +116,7 @@ def pair(questions: list[dict], expansions: list[dict]) -> list[tuple[str, str, 
         if "question_id" not in obj:
             raise PackInputError(f"{where} has no question")
         qid = _question_id(obj["question_id"], where)
-        if "expansion" not in obj:
-            raise PackInputError(f"question {qid!r} is missing expansion")
-        expansion = obj["expansion"]
-        if not isinstance(expansion, str):
-            raise PackInputError(f"question {qid!r} expansion must be a string")
+        expansion = _expansion_text(obj, qid)
         if qid not in seen:
             if qid not in extra:
                 extra.append(qid)
@@ -179,7 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Build packs JSONL for one M9-2 retrieval arm. Does not call a model."
     )
     parser.add_argument("--questions", required=True, help="JSONL with question_id and question")
-    parser.add_argument("--expansions", required=True, help="JSONL with question_id and expansion")
+    parser.add_argument("--expansions", required=True,
+                        help="JSONL with question_id and either expansion or search_terms")
     parser.add_argument("--index", required=True, help="index file passed to retrieval.select")
     parser.add_argument("--arm", required=True, choices=tuple(_ARMS),
                         help="none (both switches off), b (header_bm25), c (header_rerank), or bc (both)")
