@@ -4,6 +4,8 @@
 #   dev_cluster.sh up       create it (or finish a partial one) and wait until healthy
 #   dev_cluster.sh health   one line per check; exit 0 when all pass
 #   dev_cluster.sh env      print the two variables that point lib.sh and the fault scripts at this cluster
+#   dev_cluster.sh argocd   add Argo CD v3.6.1 core, the git daemon and the kafka-topics Application (ARGOCD_CORE: the
+#                           pinned core-install.yaml, checked against its lock entry by render_dev.py)
 # The cluster has its own kubeconfig file (default work/m9_3_dev/kubeconfig, mode 600, git-ignored); every kubectl
 # call names that file and the context kind-kafka-sre-m9dev, and kind writes only that file, so the current context
 # of the default kubeconfig does not change. Images must already be in Docker (lib.sh's IMAGES; no download here).
@@ -19,6 +21,7 @@ HARNESS_CTX_CHECK=defer  # the file may not exist yet (up); check_context runs b
 source "$HERE/../lib.sh"
 DEV_CLUSTER=kafka-sre-m9dev
 DEV_IMAGES=(quay.io/strimzi/operator:1.3.1 quay.io/strimzi/kafka:1.3.1-kafka-4.3.2)
+DEV_ARGO_IMAGES=(quay.io/argoproj/argocd:v3.6.1 public.ecr.aws/docker/library/redis:8.10.1-alpine)
 
 kindnet_resources() {  # as cluster.sh: kindnet's CPU limit to 2 (see lib.sh, Cluster DNS)
   local cur
@@ -27,6 +30,22 @@ kindnet_resources() {  # as cluster.sh: kindnet's CPU limit to 2 (see lib.sh, Cl
   log "kindnet: CPU limit ${cur:-none} -> 2"
   K -n kube-system patch ds kindnet --type strategic --patch-file "$HARNESS/manifests/kindnet-resources.json" >/dev/null || return 1
   K -n kube-system rollout status ds/kindnet --timeout=180s >/dev/null
+}
+
+argo_installed() { K -n argocd get applications.argoproj.io kafka-topics -o name >/dev/null 2>&1; }
+argo_synced() { [ "$(app_field '{.status.sync.status}')" = Synced ]; }
+argo_healthy() { [ "$(app_field '{.status.health.status}')" = Healthy ]; }
+argo_ok() { argo_synced && argo_healthy; }
+
+load_images() {  # load_images IMAGE...: single-platform archives into the node (see cluster.sh); never a pull
+  local i tar
+  mkdir -p "$GEN/images"
+  for i in "$@"; do
+    docker image inspect "$i" >/dev/null 2>&1 || { echo "missing image $i: no download here; stop" >&2; return 1; }
+    tar="$GEN/images/$(echo "$i" | tr '/:' '__').tar"
+    [ -f "$tar" ] || docker save --platform linux/arm64 -o "$tar" "$i" || return 1
+    log "loading $i into the node"; kind load image-archive --name "$DEV_CLUSTER" "$tar" || return 1
+  done
 }
 
 kafka_ready() { [ "$(K -n kafka get kafka kafka -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
@@ -45,6 +64,11 @@ healthy() {
   check "no fault objects left" "[ -z \"\$(K -n kafka get kafkatopics,kafkanodepools,networkpolicies -l m9-dev/fault=true -o name)\" ]"
   check "no under-replicated partitions" "[ \"\$(urp_count)\" = 0 ]"
   v=$(group_lag orders-consumer); check "orders-consumer lag below 300 (now ${v:-unknown})" "[ -n \"$v\" ] && [ \"$v\" -lt 300 ]"
+  if argo_installed; then
+    check "git daemon ready" "deploy_ready argocd gitserver"
+    check "Argo CD app Synced" argo_synced
+    check "Argo CD app Healthy" argo_healthy
+  fi
   return $ok
 }
 
@@ -96,9 +120,33 @@ cmd_up() {
   log "up: done"
 }
 
+cmd_argocd() {
+  check_context || exit 1
+  local core="$GEN/argocd-core.yaml" i
+  for i in "${DEV_ARGO_IMAGES[@]}"; do
+    docker image inspect "$i" >/dev/null 2>&1 || { echo "missing image $i: no download here; stop" >&2; exit 1; }
+  done
+  if [ ! -f "$core" ]; then
+    [ -n "${ARGOCD_CORE:-}" ] || { echo "set ARGOCD_CORE (the pinned Argo CD v3.6.1 core-install.yaml)" >&2; exit 1; }
+    "$PY" "$HERE/render_dev.py" --argocd-core "$ARGOCD_CORE" "${DEV_ARGO_IMAGES[@]/#/--allow-image=}" "$core" || exit 1
+  fi
+  load_images "${DEV_ARGO_IMAGES[@]}" || exit 1
+  K create namespace argocd --dry-run=client -o yaml | K apply -f - >/dev/null
+  log "Argo CD v3.6.1 core"
+  K apply --server-side --force-conflicts -n argocd -f "$core" >/dev/null || exit 1
+  K -n argocd create configmap gitops-content --from-file="$HARNESS/manifests/gitops/kafka" --dry-run=client -o yaml \
+    | K apply -f - >/dev/null || exit 1
+  wait_until 300 "Argo CD repo server ready" deploy_ready argocd argocd-repo-server || exit 1
+  K apply -f "$HARNESS/manifests/argocd.yaml" >/dev/null || exit 1
+  wait_until 300 "git daemon ready" deploy_ready argocd gitserver || exit 1
+  wait_until 600 "Argo CD app Synced and Healthy" argo_ok || { healthy; exit 1; }
+  log "argocd: done"
+}
+
 case "${1:-}" in
   up) cmd_up ;;
+  argocd) cmd_argocd ;;
   health) check_context && healthy ;;
   env) echo "MCP_HARNESS_EXPECT_CONTEXT=$CTX MCP_HARNESS_KUBECONFIG=$KCFG" ;;
-  *) echo "usage: $0 up|health|env" >&2; exit 2 ;;
+  *) echo "usage: $0 up|health|env|argocd" >&2; exit 2 ;;
 esac

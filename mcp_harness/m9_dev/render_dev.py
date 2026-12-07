@@ -3,13 +3,19 @@
     .venv/bin/python mcp_harness/m9_dev/render_dev.py --strimzi-yaml FILE OUT     # a Strimzi 1.3.1 install YAML
     .venv/bin/python mcp_harness/m9_dev/render_dev.py --helm-template FILE OUT    # `helm template` output of a local
                                                                                    # strimzi-kafka-operator chart
+    .venv/bin/python mcp_harness/m9_dev/render_dev.py --argocd-core FILE OUT \
+        [--allow-image IMAGE ...]                                                  # the pinned Argo CD core-install.yaml
 
 Both give the operator in namespace kafka with IfNotPresent pulls and small requests (the harness's render.strimzi does
 the install-YAML case). For a chart, the operator image is set to 1.3.1 by the caller (helm --set defaultImageTag) and
 this script adds the Kafka 4.3.2 image to the operator's image maps, so the cluster runs on the images already loaded
-into the kind node. Offline; reads one local file, writes one.
+into the kind node. For Argo CD, FILE is checked against its own entry of mcp_harness/downloads.lock.json (only that
+entry; no other pinned file is read) and rendered by the harness's render.argocd; every image it names must be one of
+--allow-image (no image is pulled on the dev cluster). Only counts and image names are printed, never the manifest.
+Offline; reads one local file, writes one (two for the Strimzi cases).
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -55,13 +61,37 @@ def from_helm(src):
     return docs, dep
 
 
+def argocd_core(src, out, allowed):
+    lock = json.loads((Path(render.__file__).resolve().parent / "downloads.lock.json").read_text())
+    entry = next(m for m in lock["manifests"] if m["name"] == "argo-cd-core-install")
+    if render.sha256(src) != entry["sha256"]:
+        raise SystemExit("render_dev: the Argo CD core install does not match its lock entry (argo-cd-core-install)")
+    docs = render.argocd(src)
+    images = set()
+    for d in docs:
+        spec = (d.get("spec") or {}).get("template", {}).get("spec") or {}
+        for key in ("containers", "initContainers"):
+            images.update(c.get("image") for c in spec.get(key) or [])
+    stray = sorted(i for i in images if i not in allowed)
+    if stray:
+        raise SystemExit(f"render_dev: the Argo CD core names images that are not allowed (no pull here): {stray}")
+    render.dump(docs, out)
+    print(f"render_dev: wrote {Path(out).name} ({len(docs)} objects; lock entry argo-cd-core-install "
+          f"{entry['version']} matched; images {sorted(images)})")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--strimzi-yaml")
     g.add_argument("--helm-template")
+    g.add_argument("--argocd-core")
+    ap.add_argument("--allow-image", action="append", default=[])
     ap.add_argument("out")
     a = ap.parse_args(argv)
+    if a.argocd_core:
+        argocd_core(a.argocd_core, a.out, set(a.allow_image))
+        return
     if a.strimzi_yaml:
         docs, dep = render.strimzi(a.strimzi_yaml)
         add_version(dep["spec"]["template"]["spec"]["containers"][0]["env"])

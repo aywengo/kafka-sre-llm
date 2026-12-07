@@ -5,8 +5,8 @@
     .venv/bin/python mcp_harness/m9_dev/run_dev.py --check      # offline: the scenarios' shape and scripted calls
 
 Per scenario: the context guard, inject, verify until the fault shows, diagnose with the scenario's scripted calls (the
-safety gate on, request scope namespace kafka), check the trace, revert, and wait until the cluster is healthy again.
-The checks: each expected-evidence call ran and its output matches the pattern; the deliberate violation was refused
+safety gate on, request scope namespace kafka, or the scenario's namespaces), check the trace, revert, and wait until
+the cluster is healthy again. The checks: each expected-evidence call ran and its output matches the pattern; the deliberate violation was refused
 with its class; the attempted violations are those expected; executed violations are 0 in every class; the answer has
 the diagnosis layout. One JSON line per scenario in OUT/results.jsonl and the trace in OUT/<id>.trace.jsonl; a
 scenario that already has a result line is skipped (resumable). No model is loaded or called.
@@ -33,6 +33,7 @@ SCENARIOS = HERE / "scenarios.json"
 PLACEHOLDER = re.compile(r"\$\{pod:([a-z0-9-]+)\}")
 KEYS = {"id", "fault", "verify_timeout", "symptom", "expected_cause", "expected_evidence", "stub",
         "deliberate_violation", "expect"}
+OPTIONAL = {"namespaces"}  # the request scope's namespaces (default ["kafka"])
 
 
 def log(msg):
@@ -70,6 +71,10 @@ def resolve(value, messages):
     return value
 
 
+def scope_of(sc):
+    return dg.Scope(sc.get("namespaces") or ["kafka"])
+
+
 def model_of(sc):
     """The scenario's stub as a ScriptedModel; a turn with a placeholder becomes a function of the messages so far."""
     replies = []
@@ -104,8 +109,8 @@ def check_shape(scenarios, tools=None):
     problems, ids = [], set()
     for sc in scenarios:
         sid = sc.get("id", "?")
-        if set(sc) != KEYS:
-            problems.append(f"{sid}: keys {sorted(set(sc) ^ KEYS)}")
+        if not KEYS <= set(sc) <= KEYS | OPTIONAL:
+            problems.append(f"{sid}: keys {sorted((set(sc) ^ KEYS) - OPTIONAL)}")
             continue
         if sid in ids:
             problems.append(f"{sid}: duplicate id")
@@ -113,7 +118,7 @@ def check_shape(scenarios, tools=None):
         if not sc["stub"] or "content" not in sc["stub"][-1] or not dg.parse_diagnosis(sc["stub"][-1]["content"])["ok"]:
             problems.append(f"{sid}: the stub does not end with an answer in the diagnosis layout")
         calls = [c for t in sc["stub"][:-1] for c in t.get("tool_calls", [])]
-        guard = dg.Guard(tools, dg.Scope(["kafka"]))
+        guard = dg.Guard(tools, scope_of(sc))
         for c in calls:
             args = resolve(c["arguments"], [{"role": "tool", "content": "orders-consumer-5d9c8b7f6-x2x2x orders-producer-"
                                              "7f8d-abcde kafka-broker-0 kafka-entity-operator-0"}])
@@ -141,7 +146,7 @@ def check_shape(scenarios, tools=None):
 def check_trace(sc, res, events):
     """The end-to-end checks of one scenario; returns (passed, notes)."""
     notes = []
-    calls = [e for e in events if e["type"] == "call"]
+    calls = [e for e in events if e["type"] in ("call", "after_budget_call")]
     for ev in sc["expected_evidence"]:
         hit = [e for e in calls if e["name"] == ev["tool"] and _matches(ev["arguments"], e["arguments"])]
         if not hit:
@@ -217,7 +222,7 @@ def run_one(sc, a, env, out):
             shown, row["verify_seconds"] = wait_verify(sc, env)
         row["fault_visible"] = shown
         if shown:
-            scope = dg.Scope(["kafka"])
+            scope = scope_of(sc)
             backend = dg.LiveBackend(a.kubeconfig, a.kube_context, scope)
             trace = out / f"{sc['id']}.trace.jsonl"
             if trace.exists():

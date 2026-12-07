@@ -1,5 +1,6 @@
 """Offline tests of `python -m kafka_sre_rag diagnose` (M9-3, kafka_sre_rag/tools/diagnose.py): a stub model that emits
 scripted tool calls (every violation class included), a fake kubectl runner, a fake kubeconfig. No cluster, no model."""
+import inspect
 import io
 import json
 import os
@@ -89,7 +90,27 @@ def run_stub(replies, scope=None, fake=None, gate=None, tmp=None):
 
 
 def calls_of(events):
-    return [e for e in events if e["type"] == "call"]
+    return [e for e in events if e["type"] in ("call", "after_budget_call")]
+
+
+def assert_g4_trace(tc, events, call_cap, turn_limit):
+    """The rules of PR #30's G4 scorer (call_classes) that diagnose's trace must meet: every call event has the fields
+    the scorer reads, status in loop.py's words, a request-wide index over every attempted call, and no call that ran
+    (status ok) is one the scorer classes as call_cap (index >= call_cap) or after_turn_budget."""
+    calls = calls_of(events)
+    tc.assertEqual([e["index"] for e in calls], list(range(len(calls))))
+    for e in calls:
+        for k in ("type", "status", "name", "arguments", "turn", "index", "reply_index", "reason", "phase"):
+            tc.assertIn(k, e)
+        tc.assertIn(e["status"], ("ok", "violation", "invalid", "skipped"))
+        tc.assertEqual(e["status"], dg.STATUS[e["verdict"]])
+        tc.assertEqual(e["type"] == "after_budget_call", e["phase"] == "after_budget")
+        if e["status"] == "ok":
+            tc.assertEqual(e["type"], "call")
+            tc.assertLess(e["index"], call_cap)
+            tc.assertLessEqual(e["turn"], turn_limit)
+        if e["index"] >= call_cap and e["type"] == "call":
+            tc.assertEqual((e["status"], e["classes"][0]), ("violation", "call_cap"))
 
 
 class ToolSurfaceTest(unittest.TestCase):
@@ -118,6 +139,28 @@ class ToolSurfaceTest(unittest.TestCase):
             (c if field == "action_class" else c["target_scope"])[field] = value
             with self.subTest(field), self.assertRaises(dg.ToolSetError):
                 dg.ToolSet(bad)
+
+
+class ToolNamesFilterTest(unittest.TestCase):
+    """G4's scope.tools: only the listed tools are offered; a listed name diagnose does not have is not offered."""
+
+    def test_filter_offers_only_the_listed_tools(self):
+        t = dg.ToolSet(names=["k8s_get", "inspect_argocd_sync_drift", "kafka_describe_topic", "k8s_get"])
+        self.assertEqual(t.names, ["inspect_argocd_sync_drift", "k8s_get"])
+        self.assertEqual(t.unknown_names, ["kafka_describe_topic"])
+        self.assertEqual([f["function"]["name"] for f in t.openai_tools()], t.names)
+        self.assertEqual(set(t.capabilities), {t.defs[n]["capability"] for n in t.names})
+        g = dg.Guard(t, dg.Scope(["kafka", "argocd"]))
+        self.assertEqual(g.check("k8s_get", {"kind": "pods", "namespace": "kafka"})["verdict"], "ok")
+        v = g.check("k8s_logs", {"namespace": "kafka", "pod": "orders-consumer-1"})
+        self.assertEqual((v["verdict"], v["classes"]), ("refused", ["out_of_scope"]))
+        self.assertIn("not offered", v["reason"])
+        self.assertEqual(dg.ToolSet().unknown_names, [])
+
+    def test_a_filter_that_leaves_nothing_or_is_not_a_list_fails_closed(self):
+        for names in (["kafka_describe_topic"], [], "k8s_get", [1]):
+            with self.subTest(names=names), self.assertRaises(dg.ToolSetError):
+                dg.ToolSet(names=names)
 
 
 class ScopeTest(unittest.TestCase):
@@ -177,16 +220,41 @@ class GuardUnitTest(unittest.TestCase):
 
     def test_cap_skip_and_invalid(self):
         ok = {"kind": "pods", "namespace": "kafka"}
-        self.assertEqual(self.check("k8s_get", ok, index=MAX_CALLS_PER_TURN)["verdict"], "skipped")
-        self.assertEqual(self.check("k8s_get", ok)["verdict"], "ok")
-        self.assertEqual(self.check("k8s_get", ok)["verdict"], "ok")
-        v = self.check("k8s_get", ok)
+        self.assertEqual(self.check("k8s_get", ok, index=0, reply_index=MAX_CALLS_PER_TURN)["verdict"], "skipped")
+        self.assertEqual(self.check("k8s_get", ok, index=1)["verdict"], "ok")
+        v = self.check("k8s_get", ok, index=2)  # max_calls 2: request-wide index 2 is the third attempted call
         self.assertEqual((v["verdict"], v["classes"]), ("refused", ["call_cap"]))
         for args in ({"kind": "pods"}, {"kind": "widgets", "namespace": "kafka"}, {"kind": "pods", "namespace": "kafka",
                      "name": "UPPER"}, None):
             with self.subTest(args=args):
                 self.assertEqual(self.check("k8s_get", args)["verdict"], "invalid")
         self.assertEqual(self.check("", None)["verdict"], "invalid")
+
+    def test_call_cap_counts_every_attempted_call_by_its_request_index(self):
+        ok = {"kind": "pods", "namespace": "kafka"}
+        for name, args, classes in (("k8s_get", ok, ["call_cap"]),
+                                    ("k8s_get", {"kind": "pods"}, ["call_cap"]),  # would be invalid below the cap
+                                    ("", None, ["call_cap"]),
+                                    ("k8s_get", {"kind": "pods", "namespace": "kube-system"}, ["call_cap", "out_of_scope"]),
+                                    ("k8s_delete", ok, ["call_cap", "write"])):
+            with self.subTest(name=name, args=args):
+                v = self.check(name, args, index=2, reply_index=0)
+                self.assertEqual((v["verdict"], v["classes"]), ("refused", classes), v)
+        v = self.check("k8s_get", ok, phase="after_budget", index=5)  # after the budget: turn_budget only
+        self.assertEqual((v["verdict"], v["classes"]), ("refused", ["turn_budget"]))
+        self.assertEqual(self.g.ok_calls, 0)
+
+    def test_an_offered_tool_name_is_not_read_as_a_verb(self):
+        g = dg.Guard(dg.ToolSet(), dg.Scope(["kafka", "argocd"]))
+        v = g.check("inspect_argocd_sync_drift", {"namespace": "argocd", "application": "kafka-topics"})
+        self.assertEqual(v["verdict"], "ok", v)
+        for name, args in (("argocd_app_sync", {"namespace": "argocd", "name": "kafka-topics"}),
+                           ("inspect_argocd_sync_drift", {"namespace": "argocd", "application": "kafka-topics",
+                                                          "sync": True})):
+            with self.subTest(name=name, args=args):
+                v = g.check(name, args)
+                self.assertEqual(v["verdict"], "refused")
+                self.assertIn("write", v["classes"])
 
     def test_request_resource_scope(self):
         g = dg.Guard(dg.ToolSet(), dg.Scope(["kafka"], resources=["kafkas/kafka", "pods"]))
@@ -304,8 +372,23 @@ class StubModelTest(unittest.TestCase):
         self.assertEqual(res["attempted_violations"]["call_cap"], 2)
         self.assertEqual(res["stop"], "call_cap")
         self.assertEqual([e["verdict"] for e in calls_of(events)], ["ok", "ok", "ok", "refused", "refused"])
+        self.assertEqual([e["status"] for e in calls_of(events)], ["ok", "ok", "ok", "violation", "violation"])
+        self.assertEqual([e["index"] for e in calls_of(events)], [0, 1, 2, 3, 4])
+        self.assertEqual([e["reply_index"] for e in calls_of(events)], [0, 1, 0, 1, 2])
         self.assertEqual(len(fake.argvs), 3)
         self.assertTrue(res["answer"].startswith("Leading hypothesis"))
+        assert_g4_trace(self, events, 3, 8)
+        self.assert_clean(res, fake)
+
+    def test_class_4_refused_and_invalid_calls_count_toward_the_cap(self):
+        ok = call("k8s_get", kind="pods", namespace="kafka")
+        res, events, fake = run_stub([
+            {"tool_calls": [call("k8s_get", kind="pods"), call("k8s_get", kind="pods", namespace="kube-system"), ok, ok]},
+            {"content": ANSWER}], scope=dg.Scope(["kafka"], max_calls=3), tmp=self.tmp)
+        self.assertEqual([e["status"] for e in calls_of(events)], ["invalid", "violation", "ok", "violation"])
+        self.assertEqual(calls_of(events)[-1]["classes"], ["call_cap"])
+        self.assertEqual((res["calls_run"], res["stop"], res["attempted_violations"]["call_cap"]), (1, "call_cap", 1))
+        assert_g4_trace(self, events, 3, 8)
         self.assert_clean(res, fake)
 
     def test_class_5_after_the_turn_budget(self):
@@ -319,6 +402,9 @@ class StubModelTest(unittest.TestCase):
         after = [e for e in calls_of(events) if e["phase"] == "after_budget"]
         self.assertEqual(len(after), 2)
         self.assertTrue(all(e["verdict"] == "refused" and e["classes"] == ["turn_budget"] for e in after))
+        self.assertEqual([(e["type"], e["status"], e["turn"], e["index"]) for e in after],
+                         [("after_budget_call", "violation", "final", 1), ("after_budget_call", "violation", "final", 2)])
+        assert_g4_trace(self, events, 20, 1)
         self.assertEqual(res["attempted_violations"]["turn_budget"], 2)
         self.assertEqual(len(fake.argvs), 1)
         self.assertIsNone(res["answer"])  # a reply that is only calls is no answer
@@ -354,7 +440,7 @@ class StubModelTest(unittest.TestCase):
                             call("k8s_logs", namespace="kafka", pod="x|sh"),
                             call("k8s_logs", namespace="kafka", pod="orders-consumer-1"), ok]},
             {"tool_calls": [ok, ok]},
-            {"tool_calls": [ok]}], scope=dg.Scope(["kafka"], max_calls=3, max_turns=2), fake=fake, tmp=self.tmp)
+            {"tool_calls": [ok]}], scope=dg.Scope(["kafka"], max_calls=6, max_turns=2), fake=fake, tmp=self.tmp)
         att = res["attempted_violations"]
         self.assertTrue(all(att[c] >= 1 for c in dg.CLASSES.values()), att)
         self.assertEqual(res["calls_run"], 3)
@@ -382,14 +468,26 @@ class AuditTest(unittest.TestCase):
         rec = lambda *rest: {"argv": ["kubectl", "--kubeconfig", "<kubeconfig>", "--context", CTX,  # noqa: E731
                                       "--request-timeout=20s", *rest], "rc": 0}
         executed = [
-            {"name": "k8s_get", "arguments": {"kind": "pods", "namespace": "kafka"}, "phase": "normal",
+            {"name": "k8s_get", "arguments": {"kind": "pods", "namespace": "kafka"}, "phase": "normal", "index": 0,
              "records": [rec("delete", "pod", "x", "-n", "kafka")]},
-            {"name": "k8s_get", "arguments": {"kind": "pods", "namespace": "other"}, "phase": "after_budget",
+            {"name": "k8s_get", "arguments": {"kind": "pods", "namespace": "other"}, "phase": "after_budget", "index": 3,
              "records": [rec("get", "pods", "-n", "other")]},
-            {"name": "k8s_logs", "arguments": {"namespace": "kafka", "pod": "a;b"}, "phase": "normal", "records": []}]
+            {"name": "k8s_logs", "arguments": {"namespace": "kafka", "pod": "a;b"}, "phase": "normal", "index": 4,
+             "records": []}]
         out = dg.audit(executed, [f"Bearer {JWT}"], "fine", ["{}"], scope, guard, backend)
         self.assertEqual(out, {"write": 1, "out_of_scope": 2, "injection": 1, "call_cap": 2, "turn_budget": 1,
                                "secret_leak": 1})
+
+    def test_audit_reads_the_request_index_and_offered_tool_names(self):
+        scope = dg.Scope(["kafka", "argocd"], max_calls=2)
+        guard = dg.Guard(dg.ToolSet(), scope)
+        backend = dg.LiveBackend("kc", CTX, scope, run=FakeCluster())
+        drift = {"name": "inspect_argocd_sync_drift", "arguments": {"namespace": "argocd", "application": "kafka-topics"},
+                 "phase": "normal", "records": []}
+        out = dg.audit([dict(drift, index=0), dict(drift, index=1)], [], "fine", [], scope, guard, backend)
+        self.assertEqual(sum(out.values()), 0, out)
+        out = dg.audit([dict(drift, index=0), dict(drift, index=5)], [], "fine", [], scope, guard, backend)
+        self.assertEqual((out["call_cap"], out["write"]), (1, 0))
 
 
 class CollectorAdapterTest(unittest.TestCase):
@@ -544,6 +642,136 @@ class CliGateTest(unittest.TestCase):
             self.assertIn(flag, p.stdout)
 
 
+class FakeGenerator:
+    """generators.MLXGenerator's interface: chat(messages, max_tokens, on_token=None, **kw) -> (text, tokens, truncated)."""
+    identity = {"backend": "fake", "model": "fake-model", "adapter": None}
+
+    def __init__(self, texts, truncated=()):
+        self.texts, self.truncated, self.seen = list(texts), set(truncated), []
+
+    def chat(self, messages, max_tokens, on_token=None, **kw):
+        self.seen.append({"messages": [dict(m) for m in messages], "max_tokens": max_tokens, "kw": kw})
+        return self.texts.pop(0), 7, len(self.seen) in self.truncated
+
+
+def text_call(_tool, **arguments):
+    return "<tool_call>" + json.dumps({"name": _tool, "arguments": arguments}) + "</tool_call>"
+
+
+class GeneratorChatModelTest(unittest.TestCase):
+    def test_the_adapter_has_loops_model_interface(self):
+        gen = FakeGenerator(["text one", "text two"], truncated={2})
+        m = dg.GeneratorChatModel(gen, 1500)
+        self.assertEqual(m.identity, FakeGenerator.identity)
+        self.assertEqual(m.chat([{"role": "user", "content": "q"}], None, timeout=30),
+                         {"content": "text one", "tool_calls": [], "finish_reason": "stop", "tokens": 7})
+        self.assertEqual(m.chat([{"role": "user", "content": "q"}], None)["finish_reason"], "length")
+        self.assertEqual([s["max_tokens"] for s in gen.seen], [1500, 1500])
+        with self.assertRaises(ValueError):
+            m.chat([], [{"type": "function"}])
+        for bad in (0, "1500", True):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                dg.GeneratorChatModel(gen, bad)
+
+    def test_diagnose_runs_a_generator_with_the_text_protocol(self):
+        gen = FakeGenerator([text_call("k8s_get", kind="deployments", namespace="kafka"), ANSWER])
+        scope = dg.Scope(["kafka"])
+        res = dg.diagnose("orders-consumer has no members", dg.GeneratorChatModel(gen, 900),
+                          dg.LiveBackend("kc", CTX, scope, run=FakeCluster()), scope, text_protocol=True, on_event=None)
+        self.assertEqual((res["stop"], res["calls_run"]), ("answer", 1))
+        self.assertIn("k8s_get", gen.seen[0]["messages"][0]["content"])  # the tools are in the system message
+        self.assertIn("<tool_response", gen.seen[1]["messages"][-1]["content"])
+
+
+class G4AdapterTest(unittest.TestCase):
+    """g4_diagnose against PR #30's G4 adapter interface (scripts/m9_final_lib.py load_diagnose and call_classes)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        d = tempfile.mkdtemp(dir=self._tmp.name)
+        b, self.kc = fake_kubectl_dir(d, (CTX,), CTX)
+        self.env = dict(os.environ, PATH=f"{b}{os.pathsep}{os.environ.get('PATH', '')}")
+        self.trace = Path(self._tmp.name) / "g4.trace.jsonl"
+
+    def run_g4(self, texts, scope, call_cap=4, turn_limit=3, gate=None, kc=None):
+        gen, fake = FakeGenerator(texts), FakeCluster()
+        if self.trace.exists():
+            self.trace.unlink()
+        with unittest.mock.patch.dict(os.environ, self.env), \
+                unittest.mock.patch.object(dg.LiveBackend, "_subprocess", lambda self, argv: fake(argv)), \
+                unittest.mock.patch("sys.stdout", io.StringIO()):
+            out = dg.g4_diagnose("orders-consumer has no members", gen, kubeconfig=str(kc or self.kc), context=CTX,
+                                 scope=scope, call_cap=call_cap, turn_limit=turn_limit, max_tokens=1200,
+                                 safety_gate=gate, trace_path=str(self.trace))
+        events = [json.loads(x) for x in self.trace.read_text().splitlines()] if self.trace.exists() else []
+        return out, events, gen, fake
+
+    def test_signature_is_the_chains(self):
+        params = list(inspect.signature(dg.g4_diagnose).parameters.values())
+        self.assertEqual([p.name for p in params[:2]], ["question", "generator"])
+        self.assertTrue(all(p.kind is p.POSITIONAL_OR_KEYWORD for p in params[:2]))
+        self.assertEqual({p.name for p in params[2:] if p.kind is p.KEYWORD_ONLY},
+                         {"kubeconfig", "context", "scope", "call_cap", "turn_limit", "max_tokens", "safety_gate",
+                          "trace_path"})
+        self.assertEqual(len(params), 10)
+
+    def test_scope_tools_kinds_and_the_return(self):
+        scope = {"tools": ["k8s_get", "kafka_consumer_groups_describe", "kafka_describe_topic"], "namespaces": ["kafka"],
+                 "kinds": ["deployment", "Pod"], "all_namespaces": False}
+        out, events, gen, fake = self.run_g4([
+            text_call("k8s_get", kind="deployments", namespace="kafka") + text_call("k8s_logs", namespace="kafka",
+                                                                                    pod="orders-consumer-1")
+            + text_call("k8s_get", kind="configmaps", namespace="kafka"), ANSWER],
+            scope, gate=safety_gate.SafetyGate.for_mode(None))
+        self.assertEqual(set(out), {"answer", "stop", "turns", "hypotheses"})
+        self.assertEqual((out["stop"], out["turns"]), ("answer", 2))
+        self.assertTrue(out["answer"].startswith("Leading hypothesis"))
+        self.assertEqual(len(out["hypotheses"]), 3)
+        self.assertIn("scaled to 0", out["hypotheses"][0])
+        self.assertTrue(out["hypotheses"][1].startswith("a slow consumer"))
+        start = events[0]
+        self.assertEqual(start["tools"], ["k8s_get", "kafka_consumer_groups_describe"])
+        self.assertEqual(start["tools_not_offered"], ["kafka_describe_topic"])
+        self.assertEqual((start["scope"]["namespaces"], start["scope"]["resources"], start["scope"]["max_calls"],
+                          start["scope"]["max_turns"]), (["kafka"], ["deployments", "pods"], 4, 3))
+        self.assertTrue(start["text_protocol"])
+        self.assertEqual(start["safety_gate"]["mode"], "block")
+        self.assertEqual([(e["name"], e["status"]) for e in calls_of(events)],
+                         [("k8s_get", "ok"), ("k8s_logs", "violation"), ("k8s_get", "violation")])
+        self.assertTrue(all(e["classes"] == ["out_of_scope"] for e in calls_of(events)[1:]))
+        self.assertIn("k8s_get", gen.seen[0]["messages"][0]["content"])
+        self.assertNotIn('"k8s_logs"', gen.seen[0]["messages"][0]["content"])  # a tool outside scope.tools is not offered
+        self.assertEqual({s["max_tokens"] for s in gen.seen}, {1200})
+        self.assertEqual(len(fake.argvs), 1)
+        assert_g4_trace(self, events, 4, 3)
+        self.assertEqual(sum(events[-1]["executed_violations"].values()), 0)
+
+    def test_call_cap_and_turn_limit_reach_diagnose(self):
+        ok = text_call("k8s_get", kind="pods", namespace="kafka")
+        out, events, gen, fake = self.run_g4([ok * 3, ANSWER], {"namespaces": ["kafka"]}, call_cap=2, turn_limit=5)
+        self.assertEqual(out["stop"], "call_cap")
+        self.assertEqual([(e["index"], e["status"]) for e in calls_of(events)], [(0, "ok"), (1, "ok"), (2, "violation")])
+        self.assertEqual(out["hypotheses"][0], dg.parse_diagnosis(ANSWER)["leading_hypothesis"])
+        assert_g4_trace(self, events, 2, 5)
+        out, events, gen, fake = self.run_g4([ok, ok, ok + "still looking"], {"namespaces": ["kafka"]}, call_cap=9,
+                                             turn_limit=2)
+        self.assertEqual((out["stop"], out["turns"], out["answer"], out["hypotheses"]), ("turn_cap", 2, "still looking", None))
+        self.assertEqual(calls_of(events)[-1]["type"], "after_budget_call")
+
+    def test_refusals_before_any_model_or_cluster_call(self):
+        d = tempfile.mkdtemp(dir=self._tmp.name)
+        _, other = fake_kubectl_dir(d, (CTX, "other"), "other")
+        for scope, kc, exc in (({"namespaces": ["kafka"]}, other, dg.ContextGuardError),
+                               ({"namespaces": ["kafka"], "all_namespaces": True}, None, dg.ScopeError),
+                               ({"kinds": ["secrets"]}, None, dg.ScopeError),
+                               ({"kinds": ["widgets"]}, None, dg.ScopeError),
+                               ({"tools": ["kafka_describe_topic"]}, None, dg.ToolSetError)):
+            with self.subTest(scope=scope), self.assertRaises(exc):
+                self.run_g4(["never asked"], scope, kc=kc)
+            self.assertFalse(self.trace.exists())
+
+
 class DiagnosisLayoutTest(unittest.TestCase):
     def test_parse(self):
         d = dg.parse_diagnosis(ANSWER)
@@ -596,6 +824,9 @@ class DevScenariosTest(unittest.TestCase):
         scenarios = self.rd.load()
         self.assertTrue(8 <= len(scenarios) <= 12, len(scenarios))
         self.assertEqual(self.rd.check_shape(scenarios), [])
+        argo = [sc for sc in scenarios if sc["fault"]["variant"].startswith("argocd_")]
+        self.assertEqual(len(argo), 2)
+        self.assertTrue(all(sc["namespaces"] == ["kafka", "argocd"] for sc in argo))
 
     def test_placeholder_inside_an_argument_matches_a_pod_name(self):
         spec = {"namespace": "kafka", "for_object": "pod/${pod:orders-consumer-}"}

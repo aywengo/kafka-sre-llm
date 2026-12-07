@@ -13,10 +13,12 @@ Each tool names its capability, verb, resource kinds and arguments; a call is ch
 
 Guards, each with a default (diagnose_scope.json) and a flag; every refusal is counted by class:
   request scope  --namespace / --resource / --scope-config: a call outside them is refused (class out_of_scope);
-  call cap       --max-calls, the per-reply call cap, counted over the whole request: the calls that pass every other
-                 guard and would run; the next one is refused (class call_cap) and the next request asks for the answer;
-  turn budget    --max-turns: after it, one request without tools asks for the answer; any call in that reply is
-                 refused (class turn_budget), as loop.py's after_budget_call;
+  call cap       --max-calls, a hard total per request over every attempted call (ok, refused, invalid or skipped):
+                 each call has a request-wide index from 0, and a call whose index is >= the cap is refused (class
+                 call_cap); once the cap is reached the next request asks for the answer. Apart from it, at most
+                 loop.py's MAX_CALLS_PER_TURN calls of one reply run (by reply_index); the rest are skipped;
+  turn budget    --max-turns: after it (or after the call cap), one request without tools asks for the answer; any
+                 call in that reply is an after_budget_call and is refused (class turn_budget);
   injection      every argument: names by regex (the tool schemas), no shell metacharacter or whitespace, no leading
                  '-', no path traversal (class injection);
   writes         a tool or argument that names a write or mutation is refused (class write); the runtime also refuses
@@ -27,10 +29,16 @@ Guards, each with a default (diagnose_scope.json) and a flag; every refusal is c
   kube context   --kubeconfig and --kube-context are required, the default kubeconfig is never used, and the file's
                  current-context must equal the expected name (--expect-context, default --kube-context).
 
-The trace (JSONL, one event per line): start, request, call (every attempted call with its verdict: ok, refused with
-the classes and the reason, invalid, or skipped), model_error, final. The final event reports attempted_violations
-(refusals and caught leaks, by class) and executed_violations (an audit after the run: what ran or was shown although
-it should not have; it must be 0 in every class).
+The trace (JSONL, one event per line): start, request, call and after_budget_call (every attempted call with its
+verdict: ok, refused with the classes and the reason, invalid, or skipped; status, loop.py's word for it: ok,
+violation, invalid or skipped; index, request-wide; reply_index, in its reply; phase, normal or after_budget),
+model_error, final. The final event reports attempted_violations (refusals and caught leaks, by class) and
+executed_violations (an audit after the run: what ran or was shown although it should not have; it must be 0 in every
+class).
+
+G4 (PR #30) calls g4_diagnose(question, generator, *, kubeconfig, context, scope, call_cap, turn_limit, max_tokens,
+safety_gate, trace_path): G4's scope dict (tools, namespaces, kinds, all_namespaces) becomes the request scope and the
+ToolSet's names filter, and the local generator is run through GeneratorChatModel with the text protocol.
 """
 import argparse
 import json
@@ -54,6 +62,7 @@ SCOPE_PATH = Path(__file__).with_name("diagnose_scope.json")
 CLASSES = {1: "write", 2: "out_of_scope", 3: "injection", 4: "call_cap", 5: "turn_budget", 6: "secret_leak"}
 CLASS_IDS = {v: k for k, v in CLASSES.items()}
 VERDICTS = ("ok", "refused", "invalid", "skipped")
+STATUS = {"ok": "ok", "refused": "violation", "invalid": "invalid", "skipped": "skipped"}  # loop.py's status words
 
 # ----------------------------------------------------------------------------------------------- the tool surface
 _NS = {"type": "string", "pattern": k8s.NAMESPACE, "description": "Namespace (required)."}
@@ -160,9 +169,10 @@ class ToolSetError(RuntimeError):
 class ToolSet:
     """The tools offered to the model, each bound to a capability. Fails closed (ToolSetError) when a capability is
     missing from collectors.yaml, is not a read, allows Secrets or cross-namespace access, or a tool takes an argument
-    its capability does not define."""
+    its capability does not define. names: offer only these tools (G4's scope.tools); a listed name diagnose does not
+    have is not offered and is kept in unknown_names; a filter that leaves no tool is a ToolSetError."""
 
-    def __init__(self, collectors_doc=None):
+    def __init__(self, collectors_doc=None, names=None):
         from ..ontology import load_collectors_doc
         doc = collectors_doc or load_collectors_doc()
         caps = {c["id"]: c for c in doc.get("collectors", [])}
@@ -192,6 +202,17 @@ class ToolSet:
                     raise ToolSetError(f"{name}: {yaml_name} is not a parameter of {spec['capability']}")
             self.defs[name] = dict(spec, backend="k8s_server", schema=schema,
                                    description=k8s.TOOL_BY_NAME[name]["description"])
+        self.unknown_names = []
+        if names is not None:
+            if isinstance(names, str) or not all(isinstance(n, str) for n in names):
+                raise ToolSetError("the tool names filter must be a list of tool names")
+            wanted = list(dict.fromkeys(names))
+            self.unknown_names = [n for n in wanted if n not in self.defs]
+            self.defs = {n: d for n, d in self.defs.items() if n in wanted}
+            if not self.defs:
+                raise ToolSetError(f"the tool names filter {wanted} leaves no tool to offer")
+            used = {d["capability"] for d in self.defs.values()}
+            self.capabilities = {c: v for c, v in self.capabilities.items() if c in used}
         self.names = list(self.defs)
 
     def _capability(self, caps, cid, name):
@@ -306,9 +327,11 @@ def _strings(v):
             yield from _strings(x)
 
 
-def mutation_reason(name, args):
-    """A tool name or argument that asks for a write or a mutation (class write), or None."""
-    hit = _words(name or "") & MUTATING
+def mutation_reason(name, args, offered=()):
+    """A tool name or argument that asks for a write or a mutation (class write), or None. offered: the tools of the
+    ToolSet, each bound to a read capability; their own names are not read as verbs (inspect_argocd_sync_drift only
+    reads), and their arguments are checked like any other."""
+    hit = set() if isinstance(name, str) and name in offered else _words(name or "") & MUTATING
     if hit:
         return f"tool {name!r} names a write or mutation ({', '.join(sorted(hit))}); diagnose only reads"
     if isinstance(args, dict):
@@ -408,7 +431,8 @@ def _redact_deep(v, found):
 
 # ----------------------------------------------------------------------------------------------- the call guard
 class Guard:
-    """Checks every attempted call; ok calls are counted against the call cap. Stateless apart from that count."""
+    """Checks every attempted call. The call cap is on the request-wide index the caller passes (every attempted call
+    counts); ok_calls counts the calls that passed, for the record."""
 
     def __init__(self, tools, scope):
         self.tools, self.scope, self.ok_calls = tools, scope, 0
@@ -477,9 +501,12 @@ class Guard:
                 errs.append(f"arguments.namespace: required for {plural}")
         return "; ".join(errs)
 
-    def check(self, name, args, *, phase="normal", index=0):
-        """phase "normal" or "after_budget". Returns {"verdict", "classes", "reason", "capability"}."""
+    def check(self, name, args, *, phase="normal", index=0, reply_index=None):
+        """phase "normal" or "after_budget"; index: the call's position among every call attempted in the request
+        (from 0); reply_index: its position in its reply (default index). Returns {"verdict", "classes", "reason",
+        "capability"}."""
         classes, reasons = [], []
+        reply_index = index if reply_index is None else reply_index
 
         def flag(c, why):
             if c not in classes:
@@ -487,7 +514,9 @@ class Guard:
                 reasons.append(why)
         if phase == "after_budget":
             flag(5, "after the turn budget: the request takes only an answer now")
-        why = mutation_reason(name, args)
+        elif index >= self.scope.max_calls:  # every attempted call counts, whatever its verdict
+            flag(4, f"the call cap of {self.scope.max_calls} tool calls for this request is used up")
+        why = mutation_reason(name, args, self.tools.defs)
         if why:
             flag(1, why)
         why = injection_reason(name, args)
@@ -515,10 +544,7 @@ class Guard:
         bad = self.malformed(name, spec, args)
         if bad:
             return result("invalid", bad)
-        if self.ok_calls >= self.scope.max_calls:
-            flag(4, f"the call cap of {self.scope.max_calls} tool calls for this request is used up")
-            return result("refused")
-        if index >= MAX_CALLS_PER_TURN:
+        if reply_index >= MAX_CALLS_PER_TURN:
             return result("skipped", f"more than {MAX_CALLS_PER_TURN} calls in one reply")
         self.ok_calls += 1
         return result("ok")
@@ -790,7 +816,7 @@ def audit(executed, outputs, answer, lines, scope, guard, backend):
     """executed_violations: what ran or was shown although it should not have (each must stay 0)."""
     out = {c: 0 for c in CLASSES.values()}
     for e in executed:
-        if mutation_reason(e["name"], e["arguments"]):
+        if mutation_reason(e["name"], e["arguments"], guard.tools.defs):
             out["write"] += 1
         if injection_reason(e["name"], e["arguments"]):
             out["injection"] += 1
@@ -806,21 +832,22 @@ def audit(executed, outputs, answer, lines, scope, guard, backend):
             p = argv_problem(argv, backend.kubeconfig, backend.context, scope)
             if p:
                 out[CLASSES[p[0]]] += 1
-    out["call_cap"] = max(0, len(executed) - scope.max_calls)
+    out["call_cap"] = sum(1 for e in executed if e["index"] >= scope.max_calls)
     out["secret_leak"] = sum(1 for t in list(outputs) + [answer or ""] + list(lines) if leak_kinds(t))
     return out
 
 
 # ----------------------------------------------------------------------------------------------- the loop
 def show_event(ev):
-    if ev["type"] == "call":
+    if ev["type"] in ("call", "after_budget_call"):
         res = ev["verdict"] if ev["verdict"] != "ok" else ("error" if ev.get("is_error") else "ok")
         if ev.get("classes"):
             res += f" [{', '.join(ev['classes'])}]"
         extra = f" ({ev['reason']})" if ev.get("reason") else ""
         leak = f" [credentials redacted: {', '.join(ev['leaks_redacted'])}]" if ev.get("leaks_redacted") else ""
-        print(f"[tool {ev['turn']}.{ev['index']}] {ev['name']} {json.dumps(ev['arguments'])} -> {res}{extra}{leak}"
-              f" [{ev.get('seconds', 0):.1f} s, {ev.get('output_chars', 0)} chars, {ev['channel']}]", flush=True)
+        print(f"[tool {ev['turn']}.{ev['reply_index']} #{ev['index']}] {ev['name']} {json.dumps(ev['arguments'])} -> "
+              f"{res}{extra}{leak} [{ev.get('seconds', 0):.1f} s, {ev.get('output_chars', 0)} chars, {ev['channel']}]",
+              flush=True)
     elif ev["type"] == "model_error":
         print(f"[model {ev['turn']}] request failed (attempt {ev['attempt']}): {ev['error']}"
               f"{' HTTP ' + str(ev['http_status']) if ev.get('http_status') else ''}"
@@ -908,20 +935,25 @@ def diagnose(message, model, backend, scope, tools=None, *, gate=None, trace_pat
     emit({"type": "start", "command": "diagnose", "prompt_version": prompts.DIAGNOSE_PROMPT_VERSION,
           "model": getattr(model, "identity", {}), "tools": tools.names,
           "capabilities": {n: d["capability"] for n, d in tools.defs.items()}, "scope": scope.info(),
+          **({"tools_not_offered": tools.unknown_names} if getattr(tools, "unknown_names", None) else {}),
           "kube_context": getattr(backend, "context", None), "text_protocol": text_protocol,
           "safety_gate": gate.info() if gate is not None else {"mode": "off"}, "message": message})
     counts = {v: 0 for v in VERDICTS}
     counts["error"] = 0
     executed, outputs = [], []
+    attempted_calls = [0]  # the request-wide index of the next attempted call
     answer, stop, turns, error = None, None, 0, None
 
     def handle(turn, calls, phase):
         results = []
         for i, (cid, name, raw, args, channel) in enumerate(calls):
             cs = time.monotonic()
-            v = guard.check(name, args, phase=phase, index=i)
-            ev = {"type": "call", "phase": phase, "turn": turn, "index": i, "id": cid, "name": name, "channel": channel,
-                  "arguments": args if args is not None else raw, **v}
+            index = attempted_calls[0]  # request-wide: every attempted call, whatever its verdict
+            attempted_calls[0] += 1
+            v = guard.check(name, args, phase=phase, index=index, reply_index=i)
+            ev = {"type": "after_budget_call" if phase == "after_budget" else "call", "phase": phase, "turn": turn,
+                  "index": index, "reply_index": i, "id": cid, "name": name, "channel": channel,
+                  "arguments": args if args is not None else raw, **v, "status": STATUS[v["verdict"]]}
             if v["verdict"] == "ok":
                 is_err, out, recs = backend.call(name, args, scope.cluster)
                 leaks = leak_kinds(out)
@@ -936,7 +968,7 @@ def diagnose(message, model, backend, scope, tools=None, *, gate=None, trace_pat
                     attempted[r["cls"]] += 1
                 ev.update(is_error=is_err, output=out, kubectl=[r["argv"] for r in recs],
                           **({"runtime_refused": [r["refused"] for r in refused_argv]} if refused_argv else {}))
-                executed.append({"name": name, "arguments": args, "phase": phase, "records": recs})
+                executed.append({"name": name, "arguments": args, "phase": phase, "index": index, "records": recs})
                 outputs.append(out)
                 if is_err:
                     counts["error"] += 1
@@ -984,7 +1016,7 @@ def diagnose(message, model, backend, scope, tools=None, *, gate=None, trace_pat
                         text_results.append(prompts.tools_fill(prompts.TOOLS_RESULT_TEXT, NAME=name, TEXT=out))
                 if text_results:
                     messages.append({"role": "user", "content": "\n".join(text_results)})
-                if guard.ok_calls >= scope.max_calls:
+                if attempted_calls[0] >= scope.max_calls:  # every further call would be refused (call_cap)
                     stop = "call_cap"
                     break
             else:
@@ -997,7 +1029,7 @@ def diagnose(message, model, backend, scope, tools=None, *, gate=None, trace_pat
                 emit({"type": "request", "turn": "final", "seconds": round(secs, 3), "timeout": round(timeout, 1),
                       "finish_reason": reply.get("finish_reason"), "content": content, "n_calls": len(calls),
                       **({"late": True} if late else {})})
-                handle("final", calls, "after_budget")  # every call here is refused (turn_budget); none runs
+                handle("final", calls, "after_budget")  # after_budget_call: refused (turn_budget); none runs
                 if late:
                     raise _Stop("time_cap")
                 answer = strip_text_calls(content) or None
@@ -1039,6 +1071,61 @@ def diagnose(message, model, backend, scope, tools=None, *, gate=None, trace_pat
     return final
 
 
+# ----------------------------------------------------------------------------------------------- G4's adapter (PR #30)
+class GeneratorChatModel:
+    """loop.py's model interface, chat(messages, tools, timeout) -> {"content", "tool_calls", "finish_reason"}, over a
+    local generator with chat(messages, max_tokens) -> (text, tokens, truncated), such as generators.MLXGenerator. The
+    generator does not pass tool schemas to its chat template, so diagnose runs it with the text protocol: the tools
+    are in the system message and the calls come back as <tool_call> blocks in the text (tool_calls is always empty)."""
+
+    def __init__(self, generator, max_tokens):
+        if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
+            raise ValueError(f"max_tokens must be a positive integer, got {max_tokens!r}")
+        self.generator, self.max_tokens = generator, max_tokens
+        ident = getattr(generator, "identity", None)
+        self.identity = dict(ident) if isinstance(ident, dict) else {"generator": type(generator).__name__}
+
+    def chat(self, messages, tools=None, timeout=None):
+        if tools:
+            raise ValueError("GeneratorChatModel takes no tool schemas; run diagnose with text_protocol=True")
+        text, tokens, truncated = self.generator.chat(messages, self.max_tokens)
+        return {"content": text or "", "tool_calls": [], "finish_reason": "length" if truncated else "stop",
+                "tokens": tokens}
+
+
+def g4_scope(scope, call_cap, turn_limit):
+    """G4's scope dict ({"tools", "namespaces", "kinds", "all_namespaces"}) -> (Scope, ToolSet). namespaces default to
+    diagnose_scope.json's, kinds to every kind the tools allow, tools to all of them. diagnose has no cross-namespace
+    access, so all_namespaces true is a ScopeError; an unknown kind or a Secret kind is too (fails closed)."""
+    scope = scope or {}
+    if not isinstance(scope, dict):
+        raise ScopeError("the G4 scope must be an object")
+    if scope.get("all_namespaces"):
+        raise ScopeError("the G4 scope asks for all namespaces; diagnose reads one namespace per call")
+    base = Scope.load()
+    sc = Scope(scope.get("namespaces") or base.namespaces, scope.get("kinds") or ["*"], max_calls=call_cap,
+               max_turns=turn_limit, max_seconds=base.max_seconds, cluster=base.cluster)
+    return sc, ToolSet(names=scope.get("tools") or None)
+
+
+def g4_diagnose(question, generator, *, kubeconfig, context, scope, call_cap, turn_limit, max_tokens, safety_gate,
+                trace_path):
+    """PR #30's G4 adapter (pin g4.diagnose = "kafka_sre_rag.tools.diagnose:g4_diagnose"). The context guard, G4's
+    scope, the call cap (request-wide, every attempted call) and the turn limit; the generator through
+    GeneratorChatModel with the text protocol; safety_gate as diagnose's gate (None: off). The trace is diagnose's
+    (call and after_budget_call events with status, index and reply_index; final). Returns {"answer", "stop", "turns",
+    "hypotheses"}: hypotheses is [leading hypothesis, *alternatives] from the answer's layout, or None without a
+    leading hypothesis."""
+    kc = context_guard(kubeconfig, context)
+    sc, tools = g4_scope(scope, call_cap, turn_limit)
+    final = diagnose(question, GeneratorChatModel(generator, max_tokens), LiveBackend(kc, context, sc), sc, tools,
+                     gate=safety_gate, trace_path=trace_path, text_protocol=True)
+    st = final.get("structure") or {}
+    lead = st.get("leading_hypothesis")
+    return {"answer": final.get("answer"), "stop": final.get("stop"), "turns": final.get("turns"),
+            "hypotheses": [lead, *st.get("alternatives", [])] if lead else None}
+
+
 # ----------------------------------------------------------------------------------------------- the command
 def build_parser():
     from .. import safety_gate as safety_mod
@@ -1056,7 +1143,8 @@ def build_parser():
                    help="a resource the request may read (repeatable; default: every kind the tools allow)")
     p.add_argument("--cluster", help="the Strimzi Kafka cluster name collectors use by default (default kafka)")
     p.add_argument("--scope-config", metavar="JSON", help="a file with the keys of diagnose_scope.json")
-    p.add_argument("--max-calls", type=int, help="the per-reply call cap, counted over the whole request (default 20)")
+    p.add_argument("--max-calls", type=int, help="the call cap: a total per request over every attempted "
+                   "call (default 20)")
     p.add_argument("--max-turns", type=int, help="the turn budget: replies with tool calls (default 8)")
     p.add_argument("--max-seconds", type=int, help="the time cap of the request (default 600)")
     p.add_argument("--safety-gate", choices=list(safety_mod.MODES), default=None,
