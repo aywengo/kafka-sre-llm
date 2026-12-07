@@ -1,0 +1,76 @@
+{
+ "id": "dev-nodepool-wrong-cluster-label",
+ "question": "We added a KafkaNodePool pool-c in namespace kafka to get one more broker, but no new broker pod has appeared after fifteen minutes. The existing brokers are fine. Why?",
+ "scope": {
+  "tools": [
+   "inspect_broker_health",
+   "inspect_storage_status",
+   "inspect_tls_cert_metadata",
+   "inspect_resource_ownership",
+   "inspect_argocd_sync_drift",
+   "k8s_get",
+   "k8s_describe",
+   "k8s_logs",
+   "k8s_events",
+   "kafka_topics_describe",
+   "kafka_consumer_groups_describe",
+   "kafka_configs_describe",
+   "argocd_app_get"
+  ],
+  "namespaces": [
+   "kafka"
+  ]
+ },
+ "inject": [
+  {
+   "kubectl": [
+    "apply",
+    "-f",
+    "-"
+   ],
+   "stdin": "apiVersion: kafka.strimzi.io/v1\nkind: KafkaNodePool\nmetadata:\n  name: pool-c\n  namespace: kafka\n  labels:\n    strimzi.io/cluster: kafka-main\n    m9-dev/fault: \"true\"\nspec:\n  replicas: 1\n  roles: [broker]\n  storage:\n    type: ephemeral\n  resources:\n    requests: {cpu: 100m, memory: 640Mi}\n    limits: {memory: 1Gi}\n"
+  }
+ ],
+ "verify": [
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "get",
+    "kafkanodepool",
+    "pool-c",
+    "-o",
+    "name"
+   ],
+   "expect": "pool-c",
+   "tries": 12,
+   "wait_s": 5
+  },
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "get",
+    "pods",
+    "-l",
+    "strimzi.io/pool-name=pool-c",
+    "-o",
+    "name"
+   ],
+   "expect": "^$"
+  }
+ ],
+ "revert": [
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "delete",
+    "kafkanodepool",
+    "-l",
+    "m9-dev/fault=true",
+    "--ignore-not-found"
+   ]
+  }
+ ]
+}

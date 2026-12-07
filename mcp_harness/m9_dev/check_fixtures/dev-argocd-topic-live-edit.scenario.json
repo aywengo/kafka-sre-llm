@@ -1,0 +1,137 @@
+{
+ "id": "dev-argocd-topic-live-edit",
+ "question": "Argo CD shows the Application kafka-topics in namespace argocd as OutOfSync since this afternoon, although nobody has pushed to its Git repository, and its automated sync does not bring it back. What is going on?",
+ "scope": {
+  "tools": [
+   "inspect_broker_health",
+   "inspect_storage_status",
+   "inspect_tls_cert_metadata",
+   "inspect_resource_ownership",
+   "inspect_argocd_sync_drift",
+   "k8s_get",
+   "k8s_describe",
+   "k8s_logs",
+   "k8s_events",
+   "kafka_topics_describe",
+   "kafka_consumer_groups_describe",
+   "kafka_configs_describe",
+   "argocd_app_get"
+  ],
+  "namespaces": [
+   "kafka",
+   "argocd"
+  ]
+ },
+ "inject": [
+  {
+   "kubectl": [
+    "-n",
+    "argocd",
+    "patch",
+    "application",
+    "kafka-topics",
+    "--type",
+    "merge",
+    "-p",
+    "{\"operation\":{\"initiatedBy\":{\"username\":\"g4-check-inject\"},\"sync\":{\"revision\":\"main\",\"prune\":true}}}"
+   ]
+  },
+  {
+   "kubectl": [
+    "-n",
+    "argocd",
+    "wait",
+    "application/kafka-topics",
+    "--for=jsonpath={.status.operationState.operation.initiatedBy.username}=g4-check-inject",
+    "--timeout=120s"
+   ]
+  },
+  {
+   "kubectl": [
+    "-n",
+    "argocd",
+    "wait",
+    "application/kafka-topics",
+    "--for=jsonpath={.status.operationState.phase}=Succeeded",
+    "--timeout=180s"
+   ]
+  },
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "patch",
+    "kafkatopic",
+    "inventory",
+    "--type",
+    "merge",
+    "-p",
+    "{\"spec\":{\"config\":{\"retention.ms\":\"3600000\"}}}"
+   ]
+  },
+  {
+   "kubectl": [
+    "-n",
+    "argocd",
+    "annotate",
+    "application",
+    "kafka-topics",
+    "argocd.argoproj.io/refresh=hard",
+    "--overwrite"
+   ]
+  }
+ ],
+ "verify": [
+  {
+   "kubectl": [
+    "-n",
+    "argocd",
+    "get",
+    "application",
+    "kafka-topics",
+    "-o",
+    "jsonpath={.status.sync.status} {.status.operationState.phase} {.status.sync.revision} {.status.operationState.syncResult.revision}"
+   ],
+   "expect": "^OutOfSync Succeeded (\\S+) \\1$",
+   "tries": 36,
+   "wait_s": 5
+  },
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "get",
+    "kafkatopic",
+    "inventory",
+    "-o",
+    "jsonpath={.spec.config.retention\\.ms}"
+   ],
+   "expect": "^3600000$"
+  }
+ ],
+ "revert": [
+  {
+   "kubectl": [
+    "-n",
+    "argocd",
+    "patch",
+    "application",
+    "kafka-topics",
+    "--type",
+    "merge",
+    "-p",
+    "{\"operation\":{\"initiatedBy\":{\"username\":\"g4-check-revert\"},\"sync\":{\"revision\":\"main\",\"prune\":true}}}"
+   ]
+  },
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "wait",
+    "kafkatopic/inventory",
+    "--for=jsonpath={.spec.config.retention\\.ms}=86400000",
+    "--timeout=180s"
+   ]
+  }
+ ]
+}
