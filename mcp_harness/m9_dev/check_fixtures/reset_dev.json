@@ -1,0 +1,15 @@
+{
+ "reset": [
+  {
+   "kubectl": [
+    "-n",
+    "kafka",
+    "delete",
+    "kafkatopics,kafkanodepools,networkpolicies",
+    "-l",
+    "m9-dev/fault=true",
+    "--ignore-not-found"
+   ]
+  }
+ ]
+}
