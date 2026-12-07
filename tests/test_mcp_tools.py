@@ -212,7 +212,7 @@ class ServerTest(unittest.TestCase):
 
     def test_redaction(self):
         text = ("ssl.keystore.password=hunter2\npassword: s3cret\n- name: DB_PASSWORD\n  value: abc123\n"
-                "-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----\n"
+                "-----BEGIN " "PRIVATE KEY-----\nMIIEv\n-----END " "PRIVATE KEY-----\n"  # split: verify_public_tree
                 "  user.key: LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t\n  secret: app-consumer\n  secretName: app-consumer\n")
         out = srv.redact(text)
         for leaked in ("hunter2", "s3cret", "abc123", "MIIEv", "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t"):
@@ -747,9 +747,9 @@ class ReviewServerTest(unittest.TestCase):
                 "print('kafka_sre_rag.tools' in sys.modules)")
         p = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
         self.assertEqual((p.returncode, p.stdout.strip()), (0, "False"), p.stderr[-500:])
-        # diagnose-out build: the runtime has no diagnose command (the tools package stays for mcp_harness only)
+        # M9-3: diagnose is back (kafka_sre_rag/tools/diagnose.py); it is listed, and only it imports the tools package
         p = subprocess.run([sys.executable, "-m", "kafka_sre_rag", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=120)
-        self.assertNotIn("diagnose", p.stdout)
+        self.assertIn("diagnose", p.stdout)
 
 
 class ReviewHarnessTest(unittest.TestCase):
