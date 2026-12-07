@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 from . import assets, config, offline, profiles, revise as revise_mod, service
 from .generators import EmptyAnswerError, ServerError, ThinkFilter
@@ -97,6 +98,56 @@ def answer_profile_options(p):
                    help="with --answer-profile thorough: no reference cards in the check (experimental)")
 
 
+def label_refusal(a):
+    """--config M9: the refusal for an option the label sets itself, or None (also None without --config)."""
+    if getattr(a, "config", None) != "M9":
+        return None
+    if a.cmd == "ask" and a.service_url:
+        return ("--config M9 is not available with --service-url: the service's configuration answers "
+                "(start it with `serve --config M9`)")
+    for flag, on in (("--kb-entries", a.kb_entries), ("--kb-entries-record", a.kb_entries_record),
+                     ("--kb-frames", a.kb_frames)):
+        if on:
+            return f"{flag} cannot be used with --config M9: the label sets its own knowledge base (kafka_sre_rag/label_m9.json)"
+    if a.profile != "frozen":
+        return "--config M9 uses the frozen retrieval profile with its own index; do not combine it with --profile"
+    return None
+
+
+def apply_label(a, root=None, environ=None):
+    """--config M9: the definition (every value filled in), its load checks (before anything slow), and the options it pins
+    unless an explicit option set them: the knowledge base (frames or RE's flat entries), the lookup cards, the gate's mode
+    and retry rule. a.label_defn holds the definition. Raises labels.LabelError or assets.AssetError (exit 2)."""
+    from . import evalhooks, labels, pipeline  # lazy: only --config M9 needs them
+    from . import safety_gate as safety_mod
+    root = Path(root or config.ROOT)
+    defn = labels.definition()
+    labels.check_runtime(defn, root, environ)
+    labels.switch_kwargs(defn, evalhooks.run_item if a.cmd == "serve" else pipeline.ask)  # a switch it lacks: fails here
+    kb = defn["kb"]
+    a.lookup_cards = bool(a.lookup_cards or kb["lookup_cards"])
+    if labels.frames_on(defn):
+        a.kb_frames = str(root / kb["frames"]["record"])
+    else:
+        rec = root / kb["entries"]["record"]
+        a.kb_entries = True
+        # the default record keeps the runtime's own entries check (assets.check_runtime skips it for another record)
+        a.kb_entries_record = None if rec.resolve() == (config.PKG / "kb_entries.json").resolve() else str(rec)
+    mode, rule = labels.gate_setting(defn)
+    if a.safety_gate is None:
+        a.safety_gate = mode
+    if a.safety_retry_rule is None and rule != safety_mod.DEFAULT_RETRY_RULE:
+        a.safety_retry_rule = rule
+    a.label_defn = defn
+    return defn
+
+
+def label_banner(a, ans, opts):
+    """The M9 label line of an answer named M9 (labels.line), with W66's note for `opts` and the gate's note."""
+    from . import labels, measured_config
+    return ans.measured_line + measured_config.post_note(opts) + labels.gate_note(a.label_defn, ans.safety)
+
+
 def thorough_profile(a):
     """The verify_pass.Profile of the options, or None when the profile is off."""
     if not getattr(a, "answer_profile", None):
@@ -188,6 +239,12 @@ def build_parser():
                             "block, a credential hit, an escalate or a failed verification), shares its one retry with "
                             "--revise, may ask a loopback verifier named by KAFKA_SRE_VERIFIER_URL, and labels what stays "
                             "unverified. Not part of any measured configuration")
+        p.add_argument("--config", choices=["M9"], default=None,
+                       help="M9: the label's settings from kafka_sre_rag/label_m9.json (its index, knowledge base, lookup cards "
+                            "and the safety gate's mode and retry), checked before anything slow is loaded; a run with every "
+                            "setting as pinned and a measured build is named M9 on its label line, any other is unmeasured "
+                            "with its reasons. Not with --kb-entries, --kb-frames, --profile or --service-url. Without it, "
+                            "nothing changes (RE keeps its own flags)")
 
     a = sub.add_parser("ask", help="answer one question")
     a.add_argument("question")
@@ -307,13 +364,14 @@ def ask_service(a):
                "measured": extra["measured"], "tokens": extra["tokens"],
                "truncated": extra["truncated"], "unmeasured_reasons": extra["unmeasured_reasons"]}
         out.update({k: extra[k] for k in ("retrieval_profile", "retrieval_settings_sha256") if k in extra})
+        out.update({k: extra[k] for k in ("measured_as", "label_line") if k in extra})  # a service under --config M9 only
         if check:
             out["check"] = check
         if "safety_gate" in extra:
             out["safety_gate"] = extra["safety_gate"]
         print(json.dumps(out, ensure_ascii=False))
         return
-    banner = config.unmeasured_banner(extra["unmeasured_reasons"])
+    banner = extra.get("label_line") or config.unmeasured_banner(extra["unmeasured_reasons"])
     if a.stream:
         print()
     sys.stdout.flush()
@@ -355,12 +413,15 @@ def serve(a, cfg, checker=None):
                           **({} if getattr(a, "safety_retry_rule", None) is None else
                              {"safety_retry_rule": a.safety_retry_rule, "safety_verifier": getattr(a, "safety_verifier_obj", None)}),
                           **({"lookup_kb": a.lookup_kb} if getattr(a, "lookup_kb", None) is not None else {}),
-                          **({"kb_entries": a.kb_entries_obj} if getattr(a, "kb_entries_obj", None) is not None else {}))
+                          **({"kb_entries": a.kb_entries_obj} if getattr(a, "kb_entries_obj", None) is not None else {}),
+                          **({"label": a.label_defn} if getattr(a, "label_defn", None) is not None else {}))
     print("loading the index, the BM25 structures and the reranker ...", file=sys.stderr, flush=True)
     secs = svc.warm_up()
     srv = service.make_server(svc, a.host, a.port, a.allow_non_local)
     print(f"ready in {secs:.1f} s; listening on http://{a.host}:{srv.server_address[1]}/v1 "
           f"(models: {', '.join(service.MODELS)})", file=sys.stderr, flush=True)
+    if getattr(a, "label_defn", None) is not None:  # --config M9 (design 2.4): the line without the "changed" clause
+        print(svc.label_start_line(), file=sys.stderr, flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -405,6 +466,10 @@ def run_one(question, gen, cfg, a, checker=None):
         kw["declared"] = {"backend": a.backend, "model": a.model, "extra_body": a.extra_body}
     if sgate is not None:  # off: the call stays exactly as it was
         kw.update(safety_gate=sgate, safety_stream=sstream)
+    label_defn = getattr(a, "label_defn", None)
+    if label_defn is not None:  # --config M9: the label's index and switches, and its name (off: the call stays as it was)
+        from . import labels
+        kw.update(labels.run_kwargs(label_defn, ask), label=label_defn)
     if thorough is not None:  # off: the call stays exactly as it was
         if thorough.verify and thorough.cards and getattr(a, "thorough_kb", None) is None:  # loaded once (chat)
             from .kb_lookup import KbLookup
@@ -450,11 +515,16 @@ def run_one(question, gen, cfg, a, checker=None):
     if mark_d:  # the answer as it is, with a bracketed note after each destructive step
         marker = safety_mod.mark_destructive if sgate is not None else revise_mod.mark_destructive  # M9-1: no double marks
         shown, n_marks, _ = marker(ans.text if shown is None else shown)
+    w66 = [f for f, on in (("--check", check is not None), ("--revise", getattr(a, "revise", False)),
+                           ("--mark-destructive", mark_d)) if on]
+    m9_line = label_banner(a, ans, w66) if label_defn is not None and ans.measured_as == "M9" else None
     if a.json:
         out = {"question": question, "text": ans.text if shown is None else shown, "sources": ans.sources,
                "expansion": ans.expansion, "timings": ans.timings, "measured": ans.measured, "tokens": ans.tokens,
                "truncated": ans.truncated, "unmeasured_reasons": ans.unmeasured_reasons}
         out.update({"measured_as": ans.measured_as} if ans.measured_as else {})  # B54: only for a named configuration (RE)
+        if m9_line is not None:  # --config M9: the exact line the text output prints on stderr
+            out["label_line"] = m9_line
         out.update(ans.profile_fields)  # nothing for frozen
         if mark_d:
             out["destructive_marks"] = n_marks
@@ -484,7 +554,9 @@ def run_one(question, gen, cfg, a, checker=None):
         print(json.dumps(out, ensure_ascii=False))
         return
     banner = ans.measured_line or config.unmeasured_banner(ans.unmeasured_reasons)  # B54: RE's line, else the banner
-    if ans.measured_line:  # W66: the options that change the shown text are named on RE's line, even when they change nothing
+    if m9_line is not None:  # --config M9 (design 2.2): line, streamed note, W66's note, the gate's note (always last)
+        banner = m9_line
+    elif ans.measured_line:  # W66: the options that change the shown text are named on RE's line, even when they change nothing
         from . import measured_config
         banner += measured_config.post_note([f for f, on in (("--check", check is not None),
                                                              ("--revise", getattr(a, "revise", False)),
@@ -530,6 +602,21 @@ def main(argv=None):
         if why:
             print(f"error: {why}", file=sys.stderr)
             return 2
+    a.label_defn = None
+    if getattr(a, "config", None) == "M9":  # before anything else is checked or loaded; without it nothing here runs
+        why = label_refusal(a)
+        if why:
+            print(f"error: {why}", file=sys.stderr)
+            return 2
+        from .labels import LabelError
+        try:
+            apply_label(a)
+        except LabelError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        except assets.AssetError as e:
+            print(e, file=sys.stderr)
+            return e.code
     if a.cmd == "verify":
         try:
             rep = config.verify()
@@ -544,7 +631,11 @@ def main(argv=None):
         print(f"reranker revision {r['revision']}  local cache: "
               f"{'not found' if r['cached'] is None else ('match' if r['match'] else 'MISMATCH')}")
         print(config.catalogues_line(a.catalogues))
-        return 0
+        from . import labels  # the label M9's lines (design 3.4), after RE's unchanged lines
+        lines, failed = labels.verify_report()
+        for line in lines:
+            print(line)
+        return 1 if failed else 0
     if a.cmd == "serve" and a.mode.startswith("grounded"):
         print(f"error: --mode {a.mode} cannot be used with serve: the service has no grounded mode "
               "(a request would be answered in the default mode)", file=sys.stderr)
