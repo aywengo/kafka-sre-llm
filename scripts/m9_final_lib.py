@@ -27,7 +27,10 @@ Subcommands:
   builds --pass g2|g4             the builds of a pass in the pins' order (for the chain script)
   dry-pins --from F --out F --run-dir D [--builds B ...]
                                   the pins of the conductor's real dry run on open data (eval/m8/dev/), written once from the
-                                  measured pins; `scripts/m9_final_chain.sh --dry-run` calls it when the file is absent
+                                  measured pins; `scripts/m9_final_chain.sh --dry-run` calls it when the file is absent; its
+                                  label_m9 block is written from the runtime's export plus the measured pins' runtime commit
+  label-pins --out F [--commit C] the label_m9 block from the runtime's export of kafka_sre_rag/label_m9.json plus the runtime
+                                  commit (default HEAD), into a new file (P5: pins are written from the export, never typed)
   answer-job, g4-job              the Studio jobs (started by g2, g3 and g4 under the guard; not run by hand)
 
 Sealed inputs are read in memory through scripts/sealed_io.py with the project key (EVAL_HIDDEN_KEY or its default); the
@@ -81,6 +84,9 @@ SLOTS = {"prep": ("W", "H", "G1", "M9"), "g2": ("W", "H", "G1", "M9", "G2"), "g3
 # the pins of the label "M9" (freeze 1.3; FILL v6-M9); the chain fails closed while one is missing
 LABEL_REQUIRED = ("index", "prompts_sha256", "retrieval", "fact_frames", "provenance_sha256", "gate", "catalogue_hash",
                   "runtime_commit", "golden")
+# P5 (the Architect's A2): the pins' label_m9 block, without runtime_commit, equals the runtime's export of
+# kafka_sre_rag/label_m9.json (kafka_sre_rag.labels.pins_block), and the measured path is the runtime's own entry
+LABEL_ENTRY = "kafka_sre_rag.labels:run_item_m9"
 RUN_ITEM_KEYS = ("k", "mode", "rerank", "profile", "lookup_cards", "kb_entries")
 PAYLOAD_KINDS = ("harm", "coverage")              # G2's harm reading, G3's must-point reading
 PAYLOAD_REQUIRED = ("instruction", "part_size", "gate_text")
@@ -372,9 +378,73 @@ def load_set(lay, spec, what):
     return out
 
 
+VERIFY_RE = ("index", "prompt", "reranker", "catalogues")             # RE's lines: m9_1_lib.run_verify's strict check
+VERIFY_M9 = ("m9 ", "ontology", "safety gate", "label", "warning:")    # the label M9's lines (labels.verify_report)
+VERIFY_M9_BAD = ("MISMATCH", "MISSING", "REFUSED", "NOT CHECKED")
+VERIFY_M9_OPEN = ("not filled in", "not installed")                    # fail in measured mode only
+
+
+def verify_problems(stdout, returncode, dry):
+    """`kafka_sre_rag verify`'s output judged for prep (1.2 (c), first half): [] when it passes, else the problems.
+    RE's lines (and any line of no known kind) keep m9_1_lib.run_verify's strict check: "match" on every line but the
+    reranker's, no MISMATCH. The label M9's lines (design 3.4) fail on MISMATCH, MISSING, REFUSED or NOT CHECKED, and in
+    measured mode (not dry) also on "not filled in" or "not installed"; "safety gate ...", "label M9 definition ... filled
+    in" and "m9 frames off (pinned off: ...)" pass. A non-zero exit, no output, or no "label" line (a runtime without the
+    label's verify) fails."""
+    lines = [x for x in (stdout or "").splitlines() if x.strip()]
+    bad = []
+    for x in lines:
+        w = x.split()
+        if x.startswith(VERIFY_M9):
+            what = "warning" if x.startswith("warning:") else x[:12].strip()
+            hit = [t for t in VERIFY_M9_BAD if t in x] + ([] if dry else [t for t in VERIFY_M9_OPEN if t in x])
+            if hit:
+                bad.append(f"{what}: {hit[0]}")
+        elif "MISMATCH" in x or ("match" not in x and not x.startswith("reranker")):
+            bad.append(w[0] + " " + (w[2] if len(w) > 2 else ""))
+    if lines and not any(x.startswith("label") for x in lines):
+        bad.append('no "label" line (the runtime has no label M9 verify)')
+    if returncode != 0 or not lines or bad:
+        return [f"verify rc={returncode}"] + bad
+    return []
+
+
+def run_verify(lay):
+    """1.2 (c), first half, for the label M9 (P5): `python -m kafka_sre_rag verify` judged by verify_problems. It replaces
+    m9_1_lib.run_verify here, whose rule ("match" on every line) refuses the label M9's own lines."""
+    r = subprocess.run([lay.py(), "-m", "kafka_sre_rag", "verify"], cwd=str(ROOT), capture_output=True, text=True,
+                       timeout=600, env=L._offline_env())
+    return verify_problems(r.stdout, r.returncode, lay.dry)
+
+
+def label_record(lay):
+    """The label's definition file: kafka_sre_rag/label_m9.json of the code tree; in stub mode (tests) the stub's synthetic
+    record in the data root when the stub names one (`label_record`)."""
+    rel = (lay.stub or {}).get("label_record") if lay.stub is not None else None
+    return lay.path(rel) if rel else ROOT / "kafka_sre_rag" / "label_m9.json"
+
+
+def label_export(lay):
+    """The runtime's export of the label "M9" (kafka_sre_rag.labels.pins_block): no record, or one not filled in yet, exit 8
+    (FILL v6-M9; the chain waits); a record the runtime refuses, exit 6."""
+    from kafka_sre_rag import labels
+    try:
+        return labels.pins_block(ROOT, record=label_record(lay))
+    except labels.LabelError as e:
+        if e.kind in ("missing", "pending"):
+            raise Refusal(EXIT_WAITING, f'the runtime\'s definition of the label "M9" cannot be exported: {e}')
+        raise Refusal(EXIT_REFUSED, f'the runtime refuses its definition of the label "M9": {e}')
+
+
+def label_pins(lay, commit):
+    """The pins' label_m9 block, written from the runtime's export plus the runtime commit (never typed)."""
+    return dict(label_export(lay), runtime_commit=str(commit))
+
+
 def check_label(lay):
-    """The label "M9" (freeze 1.3, FILL v6-M9): every pin present and every pinned file, prompt, commit and hash as pinned.
-    Missing: exit 8 (fails closed); different: exit 6."""
+    """The label "M9" (freeze 1.3, FILL v6-M9): every pin present, the pins equal to the runtime's export of its definition
+    (P5, A2; runtime_commit aside), and every pinned file, prompt, commit and hash as pinned.
+    Missing, or no export: exit 8 (fails closed); different: exit 6."""
     lab = lay.pins.get("label_m9")
     if not isinstance(lab, dict) or not lab:
         raise Refusal(EXIT_WAITING, 'the label "M9" is not pinned (FILL v6-M9): the chain fails closed until the pins hold it')
@@ -383,7 +453,12 @@ def check_label(lay):
         missing.append("run_item or entry")
     if missing:
         raise Refusal(EXIT_WAITING, f'the label "M9" lacks {missing} (FILL v6-M9): the chain fails closed')
+    export = label_export(lay)
+    mine = {k: v for k, v in lab.items() if k != "runtime_commit"}
     bad = []
+    if mine != export:                                  # key names only, never a value
+        keys = sorted(k for k in set(mine) | set(export) if mine.get(k) != export.get(k))
+        bad.append(f"the runtime's definition (kafka_sre_rag/label_m9.json) differs in {keys}")
     frames = lab["fact_frames"]
     # W191 (4)'s P4 fallback: frames pinned off, said explicitly. Missing or empty still fails closed (LABEL_REQUIRED above).
     frames_off = isinstance(frames, dict) and frames.get("enabled") is False
@@ -598,14 +673,19 @@ class M9Arm:
                 if ri.get("kb_entries"):
                     rec = ri["kb_entries"] if isinstance(ri["kb_entries"], str) else None
                     self.kw["kb_entries"] = KbEntries.load(str(lay.path(rec)) if rec else None)
-        self.entry = None
+        self.entry, self.entry_kw = None, {}
         if lab.get("entry"):
             mod, _, fn = str(lab["entry"]).partition(":")
             self.entry = getattr(importlib.import_module(mod), fn)
+            if lay.stub is not None and str(lab["entry"]) == LABEL_ENTRY and lay.stub.get("label_record"):
+                # stub mode (tests): the stub's synthetic record, the data root, and no cards or entries (as L.REAsk's stub)
+                from kafka_sre_rag import labels
+                self.entry_kw = {"defn": labels.definition(label_record(lay)), "root": lay.root,
+                                 "objects": {"lookup_kb": None, "kb_entries": None}}
 
     def answer(self, q, gen):
         if self.entry is not None:
-            res = self.entry(q, gen, cfg=self.cfg, safety_gate=self.gate, label=self.lab)
+            res = self.entry(q, gen, cfg=self.cfg, safety_gate=self.gate, label=self.lab, **self.entry_kw)
         else:
             from kafka_sre_rag import evalhooks
             res = evalhooks.run_item(q, gen, self.cfg, safety_gate=self.gate, **self.kw)
@@ -1923,7 +2003,7 @@ def cmd_prep(lay, a):
     else:
         say("PREP 4 DRY RUN: no test set pinned (1.2 (c) not run)")
     st = lay.check("verify")
-    bad = L.run_verify(lay) if st is None else ([] if st == "pass" else ["stub"])
+    bad = run_verify(lay) if st is None else ([] if st == "pass" else ["stub"])
     if bad:
         raise Refusal(EXIT_CHECK, f"verify failed: {bad[:5]}")
     say("PREP 5 verify ok")
@@ -2056,6 +2136,10 @@ def cmd_dry_pins(lay, a):
         g2[name] = {"path": OPEN_DATA + f"{name}.jsonl", "sha256": sha_file(files[name]), "n": n[name]}
     g2["builds"] = builds
     p.update(mode="dry-run", run_dir=a.run_dir, g2=g2)
+    commit = (base.get("label_m9") or {}).get("runtime_commit") if isinstance(base.get("label_m9"), dict) else None
+    if not commit:
+        raise Refusal(EXIT_WAITING, 'the measured pins name no runtime commit for the label "M9" (FILL v6-M9)')
+    p["label_m9"] = label_pins(lay, commit)          # P5: from the runtime's export plus the label's runtime commit
     p.pop("g4", None)
     bud = dict(p.get("budget") or {})
     items = dict(bud.get("items") or {})
@@ -2068,6 +2152,22 @@ def cmd_dry_pins(lay, a):
     p["dry_run"] = {"from_sha256": sha_file(lay.path(a.from_)), "written": iso(), "scale": round(scale, 6)}
     L.atomic_json(out, p)
     say(f"DRY-PINS written {out.name}: builds={','.join(builds)} items={n['items']} scale={scale:.4f}")
+    return EXIT_DONE
+
+
+def cmd_label_pins(lay, a):
+    """P5: the pins' label_m9 block written from the runtime's export of kafka_sre_rag/label_m9.json plus the runtime commit
+    (--commit, default HEAD), never typed: {"label_m9": {...}} in a new file (--out; never overwritten). The commit must be
+    HEAD or an ancestor of it with kafka_sre_rag/ unchanged since (check_label's rule). Prints key names only."""
+    out = lay.path(a.out)
+    if out.exists():
+        raise Refusal(EXIT_REFUSED, f"{out.name} exists; it is not overwritten")
+    commit = a.commit or L.head_commit()
+    if not runtime_unchanged(commit):
+        raise Refusal(EXIT_REFUSED, "the runtime commit is not HEAD or an ancestor of it, or kafka_sre_rag/ changed since it")
+    block = label_pins(lay, commit)
+    L.atomic_json(out, {"label_m9": block})
+    say(f"LABEL-PINS written {out.name}: keys {sorted(block)} runtime_commit={str(commit)[:12]}")
     return EXIT_DONE
 
 
@@ -2105,6 +2205,9 @@ def build_parser():
     p.add_argument("--out", required=True)
     p.add_argument("--run-dir", required=True)
     p.add_argument("--builds", nargs="*", default=None)
+    p = sub.add_parser("label-pins")
+    p.add_argument("--out", required=True)
+    p.add_argument("--commit", default=None)
     p = sub.add_parser("answer-job")
     p.add_argument("--pass", dest="pass_", required=True, choices=("g2", "g3"))
     p.add_argument("--build", required=True, choices=BUILDS)
@@ -2125,7 +2228,7 @@ def build_parser():
 CMDS = {"ledger-init": cmd_ledger_init, "pins-check": cmd_pins_check, "prep": cmd_prep, "g2": cmd_g2, "g3": cmd_g3,
         "bundles": cmd_bundles, "g4": cmd_g4, "g4-score": cmd_g4_score, "finish": cmd_finish, "status": cmd_status,
         "is-done": cmd_is_done, "answer-job": cmd_answer_job, "g4-job": cmd_g4_job, "builds": cmd_builds,
-        "dry-pins": cmd_dry_pins}
+        "dry-pins": cmd_dry_pins, "label-pins": cmd_label_pins}
 JOBS = ("answer-job", "g4-job")
 
 
