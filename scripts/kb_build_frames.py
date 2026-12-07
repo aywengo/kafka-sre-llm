@@ -23,6 +23,11 @@ Rules, in order (RULES; an entry is dropped when any fails; `entry_shape` failin
   condition_present  when the title or the claim is conditional (CONDITION_CUE_RE: if, unless, requires as whole words, the phrases
                      "only if" and "only when", or VERSION_BOUND_RE: a version bound), the entry has a condition (applies_when);
                      bare "when" and bare "only" are no cues (kbf-rules/2: they mark descriptive sentences too)
+  quote_condition_carried
+                     (kbf-rules/3) every kind of condition cue in the quotes (cue_kinds: "if", "unless", "requires", "only if",
+                     "only when", "version bound"; same regexes as condition_present) is also in the claim, the condition
+                     (applies_when) or the version ("==" + scope version); same kind only, so a quoted "if" is not carried by
+                     an "only if" of the claim, nor an "only if" by an "if"
   no_new_identifier  every number, CLI flag and config key (dotted, or a camelCase name; IDENTIFIER_RES) of the claim, the title and the
                      condition occurs, as a whole token, in the entry's quotes or in its code-made fields (heading trail, lead-in,
                      admonition, version); backticks and emphasis underscores are ignored (kb_entry.unmark)
@@ -52,7 +57,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from kafka_sre_rag import kb_entries, kb_entry, kb_frames, prompts  # noqa: E402
 
-RULES_VERSION = "kbf-rules/2"
+RULES_VERSION = "kbf-rules/3"
 ALLOWED_LICENCE = "Apache-2.0"
 ENTRY_ID_RE = re.compile(r"^kbe-[0-9a-f]{16}$")
 CHUNK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -292,6 +297,19 @@ def is_conditional(text):
     return m.group(0) if m else None
 
 
+def cue_kinds(text):
+    """The kinds of condition cue in `text` (quote_condition_carried): each CONDITION_CUE_RE match in lower case with its
+    white space read as one space ("if", "unless", "requires", "only if", "only when"; the "if" of "only if" is not also
+    an "if"), and "version bound" when VERSION_BOUND_RE matches. Whole words, any case, on the raw text."""
+    kinds = {re.sub(r"\s+", " ", m.group(0).lower()) for m in CONDITION_CUE_RE.finditer(text or "")}
+    if VERSION_BOUND_RE.search(text or ""):
+        kinds.add("version bound")
+    return kinds
+
+
+CUE_KINDS = ("if", "unless", "requires", "only if", "only when", "version bound")
+
+
 def rule_condition_present(e, ctx):
     if _str(e.get("applies_when")):
         return []
@@ -300,6 +318,20 @@ def rule_condition_present(e, ctx):
         if cue:
             return [f"the {field} is conditional ({cue!r}) and the entry has no condition"]
     return []
+
+
+def rule_quote_condition_carried(e, ctx):
+    """kbf-rules/3: a condition the quotes state is carried by the frame's claim, condition or version, cue kind by kind.
+    The texts are the frame's own: evidence = the quotes, claim = the statement, preconditions = applies_when,
+    applies_when = "==" + the scope's version (kb_frames.frame_from_entry)."""
+    quoted = set()
+    for q in e["quotes"]:
+        quoted |= cue_kinds(q["text"])
+    carried = cue_kinds(e["statement"]) | cue_kinds("==" + e["scope"]["version"])
+    if _str(e.get("applies_when")):
+        carried |= cue_kinds(e["applies_when"])
+    return [f"a quote's condition cue {kind!r} is in neither the claim nor the condition"
+            for kind in CUE_KINDS if kind in quoted - carried]
 
 
 def identifiers(text):
@@ -358,6 +390,7 @@ ENTRY_RULES = OrderedDict([
     ("chunk_reproduced", rule_chunk_reproduced),
     ("quote_verbatim", rule_quote_verbatim),
     ("condition_present", rule_condition_present),
+    ("quote_condition_carried", rule_quote_condition_carried),
     ("no_new_identifier", rule_no_new_identifier),
 ])
 FRAME_RULES = OrderedDict([
