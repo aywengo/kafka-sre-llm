@@ -47,7 +47,7 @@ def is_reference(gen, cfg):
 
 def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_token=None, rerank=True,
         max_tokens=None, profile="frozen", thorough=None, thorough_checker=None, kb=None, lookup_cards=False, lookup_kb=None,
-        kb_entries=None, declared=None, safety_gate=None, safety_stream=None):
+        kb_entries=None, declared=None, safety_gate=None, safety_stream=None, label=None):
     """lookup_cards: EXPERIMENTAL (M7 KA1), off by default: the reference cards of the names in the question and the search
     terms follow the excerpts in the prompt (lookup_kb: a kb_lookup.KbLookup, or None for the shared one).
     thorough: a verify_pass.Profile (EXPERIMENTAL answer profile, off by default) with thorough_checker a
@@ -59,7 +59,9 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
     safety_gate: a safety_gate.SafetyGate (M9-1), or None (off: the call stays exactly as it was). It runs after the answer;
     in mode block a blocked step triggers one retry (a second retrieval and one more generation). The text returned is then
     the gated text, and Answer.safety holds the record; the reasons, the measured flag and RE's name are not changed by it.
-    safety_stream: the safety_gate.SafetyStreamGate that on_token feeds (streamed runs with the gate on), else None."""
+    safety_stream: the safety_gate.SafetyStreamGate that on_token feeds (streamed runs with the gate on), else None.
+    label: --config M9 only (the label's definition, kafka_sre_rag/labels.py), else None (nothing below changes). The run is
+    named M9 when labels.deviations() finds nothing; otherwise its reasons come first in the unmeasured banner."""
     t_start = time.monotonic()
     if thorough is not None and (on_token is not None or thorough_checker is None):
         raise ValueError("the thorough answer profile needs an answer checker and is not streamed")
@@ -146,6 +148,23 @@ def ask(question, gen, cfg=None, *, k="k6", mode="default", index_path=None, on_
             ident, xb = declared, declared.get("extra_body")
         if measured_config.matches(ident, xb, lookup, kb_entries):
             named, named_line, reasons = measured_config.NAME, measured_config.line(streamed=on_token is not None), []
+    if label is not None and named is None:  # --config M9 (labels.py); RE's branch above runs first and is unchanged
+        from . import labels  # lazy: only --config M9 needs it
+        ident, xb = gen.identity, getattr(gen, "extra_body", None)
+        if declared is not None and ident.get("backend") == "stub":
+            ident, xb = declared, declared.get("extra_body")
+        why = labels.deviations(label, ident, xb, {
+            "gate_mode": getattr(safety_gate, "mode", None), "retry_rule": getattr(safety_gate, "retry_rule", None),
+            "mode": mode, "k": k, "profile": profile, "rerank": rerank, "max_tokens": max_tokens,
+            # M9-2b's header switches and M9-4's planner are not parameters here yet: labels.switch_kwargs refuses a label
+            # that turns one on, so none is on in a run that gets this far (wire them here when their PRs land)
+            "thorough": thorough is not None, "index_path": index_path, "switches": {},
+            "lookup": lookup, "kb": kb_entries})
+        if why:
+            reasons = why + reasons
+        else:
+            named, reasons = labels.NAME, []
+            named_line = labels.base_line(labels.build_name(label, ident.get("model")), streamed=on_token is not None)
     sources = [{"source": c["source"], "title": c["title"], "path": c["path"],
                 "bm25_rank": c.get("bm25_rank"), "ce_score": c.get("ce_score")} for c in chunks] + retry_sources
     timings = {"expand_s": t1 - t0, "retrieve_s": t2 - t1, "answer_s": t3 - t2}
