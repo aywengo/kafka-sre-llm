@@ -381,7 +381,8 @@ class TestREUnchanged(unittest.TestCase):
     def test_re_serve_response_and_healthz_byte_for_byte(self):
         got = re_serve_outputs()
         self.assertEqual(got, self.ref["serve"])
-        self.assertNotIn('"label"', got["blocked_healthz"])
+        # no top-level M9 label. safety_gate.label is a key of its own and is null here.
+        self.assertNotIn("label", json.loads(got["blocked_healthz"]))
 
     def test_the_reference_was_written_before_p1(self):
         """The reference names its commit; labels.py did not exist there."""
