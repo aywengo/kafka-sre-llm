@@ -264,7 +264,7 @@ class TestInspectTlsCertMetadataCollector(unittest.TestCase):
         def mock_runner(cmd):
             return 0, json.dumps(dangerous_payload), ""
 
-        facts = inspect_tls_cert_metadata("my-cluster", "kafka", "kind-ctx", runner=mock_runner)
+        facts = inspect_tls_cert_metadata("my-cluster", "kafka", "kind-ctx", secret_name="my-ca-cert", runner=mock_runner)
         fact = facts[0]
         fact_str = json.dumps(fact)
         self.assertNotIn("ca.key", fact_str)
@@ -653,7 +653,9 @@ class TestCollectorEdgeCasesAndTelemetry(unittest.TestCase):
             "pods": {"kind": "List", "items": [{"kind": "Pod", "metadata": {"name": "c-broker-0"}, "status": {}}]},
             "pvc": {"kind": "List", "items": [{"kind": "PersistentVolumeClaim", "metadata": {"name": "data-c-0"}}]},
             "secret": {"name": "c-cluster-ca-cert"},
-            "application": {"kind": "Application", "metadata": {"name": "c-apps"}},
+            "application": {"kind": "Application", "metadata": {"name": "c-apps"},
+                            "spec": {"source": {"repoURL": "https://git.example.com/kafka-gitops"}},
+                            "status": {"sync": {"status": "Synced", "revision": "0123abcd"}}},
             "pod": {"kind": "Pod", "apiVersion": "v1", "metadata": {"name": "p"}},
         }
 
@@ -754,6 +756,35 @@ class TestKubectlListReplies(unittest.TestCase):
         self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-9",
                                                     runner=self._runner(empty)), [])
 
+    def test_reply_that_is_not_the_object_asked_for_gives_no_record(self):
+        # Grok's review of this fix: TLS, Argo CD and ownership took any JSON object as the object asked for
+        empty = {"apiVersion": "v1", "kind": "List", "items": []}
+        for reply in (empty, {}):
+            with self.subTest(reply=reply):
+                self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_argocd_sync_drift("kafka", "argocd", "ctx", app_name="kafka-topics",
+                                                           runner=self._runner(reply)), [])
+                self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-0",
+                                                            runner=self._runner(reply)), [])
+        self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=self._runner(
+            {"name": "kafka-clients-ca-cert"})), [])
+        self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-0",
+                                                    runner=self._runner(self._pod("kafka-broker-1"))), [])
+
+    def test_list_of_several_items_takes_the_named_one(self):
+        apps = {"apiVersion": "v1", "kind": "List", "items": [
+            {"kind": "Application", "metadata": {"name": "other"}, "status": {"sync": {"status": "Synced"}}},
+            {"kind": "Application", "metadata": {"name": "kafka-topics"},
+             "status": {"sync": {"status": "OutOfSync", "revision": "abcdef0123"}}}]}
+        facts = inspect_argocd_sync_drift("kafka", "argocd", "ctx", app_name="kafka-topics", runner=self._runner(apps))
+        self.assertEqual(len(facts), 1)
+        self.assertIn("app/kafka-topics", facts[0]["evidence_ref"]["ref"])
+        self.assertEqual(facts[0]["applies_when"]["sync_state"], "OutOfSync")
+        pods = {"apiVersion": "v1", "kind": "List", "items": [self._pod("kafka-broker-1"), self._pod("kafka-broker-0")]}
+        facts = inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="kafka-broker-0",
+                                           runner=self._runner(pods))
+        self.assertEqual([f["target"]["name"] for f in facts], ["kafka-broker-0"])
+
     def test_unparsable_or_empty_reply_gives_no_record(self):
         for reply in ("", "   ", "not json", "[1, 2]"):
             with self.subTest(reply=reply):
@@ -761,6 +792,8 @@ class TestKubectlListReplies(unittest.TestCase):
                 self.assertEqual(inspect_storage_status("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
                 self.assertEqual(inspect_tls_cert_metadata("kafka", "kafka", "ctx", runner=self._runner(reply)), [])
                 self.assertEqual(inspect_argocd_sync_drift("kafka", "argocd", "ctx", runner=self._runner(reply)), [])
+                self.assertEqual(inspect_resource_ownership("kafka", "kafka", "ctx", kind="Pod", name="p",
+                                                            runner=self._runner(reply)), [])
 
 
 if __name__ == "__main__":

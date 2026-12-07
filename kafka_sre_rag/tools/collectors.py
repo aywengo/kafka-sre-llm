@@ -339,9 +339,10 @@ def inspect_tls_cert_metadata(
     rc, stdout, stderr = run(cmd)
     observed_time = _now_iso(now)
 
-    # The Secret's metadata; no record when it did not come back (missing Secret, failed command, unparsable reply)
+    # The Secret's metadata; no record when it did not come back (missing Secret, failed command, unparsable reply,
+    # a List, or metadata that does not name this Secret)
     metadata = _parse_reply(rc, stdout)
-    if metadata is None:
+    if metadata is None or metadata.get("name") != target_secret:
         return []
 
     # Double check that no data or stringData could ever be present
@@ -424,8 +425,11 @@ def inspect_argocd_sync_drift(
     revision = "HEAD"
     repo_url = "https://git.example.com/kafka-gitops"
 
-    # No record when the Application did not come back (missing Application, failed command, unparsable reply)
-    apps = _reply_objects(rc, stdout, "Application")
+    # No record when the Application did not come back (missing Application, failed command, unparsable reply, an
+    # empty List, an object without spec or status, an Application with another name)
+    apps = [a for a in _reply_objects(rc, stdout, "Application")
+            if (isinstance(a.get("spec"), dict) or isinstance(a.get("status"), dict))
+            and _object_name(a) in (None, target_app)]
     if not apps:
         return []
     try:
@@ -543,6 +547,10 @@ def inspect_resource_ownership(
         if not named:
             return []
         sanitized = named[0]
+    # the object must name itself as the one asked for (a Secret's jsonpath reply is its metadata, with a top-level name)
+    own_name = _object_name(sanitized) if isinstance(sanitized.get("metadata"), dict) else sanitized.get("name")
+    if own_name != name_clean:
+        return []
     if "metadata" in sanitized and isinstance(sanitized["metadata"], dict):
         metadata = sanitized["metadata"]
         if "kind" in sanitized:
