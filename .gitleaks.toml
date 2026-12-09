@@ -1,0 +1,20 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exact public SHA-256 manifests, frozen catalogue digest file, eval ID files, and 4 non-secret constants"
+paths = [
+  '''(^|/)installer/manifest_v4\.0\.1\.json$''',
+  '''(^|/)installer/manifest_v4\.1\.0\.json$''',
+  '''(^|/)kafka_sre_rag/frozen\.json$''',
+  '''(^|/)eval/m4/laptop/ids\.json$''',
+  '''(^|/)eval/m4/g_dev_ids\.json$''',
+  '''(^|/)eval/m4/b4/items\.jsonl$''',
+  '''(^|/)eval/m7/release_test/configs\.json$''',
+]
+regexes = [
+  '''supp_miss_per10_frozen''',
+  '''a4014c4f504c5c10c969362eebbe51006bf7ac47161f1e8ee2e2b35bc4a0b760''',
+  '''cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f''',
+  '''72d0e7b6c3a9901c44d90f83b82d50738179276d''',
+]
