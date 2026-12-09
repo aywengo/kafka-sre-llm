@@ -1,12 +1,12 @@
 {
   "version": "1.204.0",
   "verdict": "YELLOW",
-  "why": "No critical issues; 59 high, 73 medium, 1206 low findings worth a look",
+  "why": "No critical issues; 29 high, 73 medium, 1208 low findings worth a look",
   "counts": {
     "critical": 0,
-    "high": 59,
+    "high": 29,
     "medium": 73,
-    "low": 1206,
+    "low": 1208,
     "info": 25
   },
   "meta": {
@@ -15,20 +15,20 @@
     "commit": null,
     "fetched_via": "local path (copied)",
     "mode": "docker (--network none, read-only)",
-    "profile": "balanced",
-    "files": 797,
-    "seconds": 171.1,
-    "scanned_at": "2026-12-09T17:05:02Z",
+    "profile": "relaxed",
+    "files": 798,
+    "seconds": 88.0,
+    "scanned_at": "2026-12-09T17:48:56Z",
     "tools": {
       "gitleaks": {
-        "findings": 33,
-        "seconds": 2.4,
+        "findings": 6,
+        "seconds": 1.8,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 6.5,
+        "seconds": 5.2,
         "ok": true,
         "version": "1.187.0"
       },
@@ -40,31 +40,45 @@
       },
       "bandit": {
         "findings": 1290,
-        "seconds": 38.0,
+        "seconds": 25.2,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
-        "findings": 52,
-        "seconds": 82.7,
+        "findings": 53,
+        "seconds": 50.8,
         "ok": true,
-        "files": 797
+        "files": 798
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 40.1,
+        "seconds": 3.3,
         "ok": true,
         "version": "2.7.0"
       }
     },
-    "suppressed": 1,
+    "suppressed": 3,
     "suppressions": [
       {
         "rule": "Code reads secrets/credentials near a network call",
-        "reason": "scripts/eval2_items_a1.py line 970 is a sample argocd command that mentions ~/.ssh in prose.",
+        "reason": "scripts/eval2_items_a1.py line 970 is a sample argocd command mentioning an SSH key path in prose.",
         "until": "2027-03-09",
         "status": "active",
         "line": 1
+      },
+      {
+        "rule": "Vulnerable dependency: certifi@2026.7.22",
+        "reason": "requirements.lock pins certifi==2026.10.23; osv-scanner resolves unpinned requirements.txt.",
+        "until": "2027-01-15",
+        "status": "active",
+        "line": 2
+      },
+      {
+        "rule": "Vulnerable dependency: transformers@5.9.0",
+        "reason": "requirements.lock pins transformers==5.22.1; osv-scanner resolves unpinned requirements.txt.",
+        "until": "2027-01-15",
+        "status": "active",
+        "line": 3
       }
     ],
     "pii_redacted": true,
@@ -76,9 +90,9 @@
     "owners": {
       "@aywengo": {
         "critical": 0,
-        "high": 59,
+        "high": 29,
         "medium": 73,
-        "low": 1204,
+        "low": 1206,
         "info": 24
       },
       "unowned": {
@@ -90,7 +104,7 @@
       }
     },
     "capabilities": {
-      "files": 797,
+      "files": 798,
       "network": [
         {
           "value": "strimzi.io",
@@ -1213,10 +1227,10 @@
       ]
     },
     "coverage": {
-      "files_total": 797,
-      "files_scanned": 690,
-      "bytes_total": 23072530,
-      "bytes_scanned": 15350892,
+      "files_total": 798,
+      "files_scanned": 691,
+      "bytes_total": 23073559,
+      "bytes_scanned": 15351615,
       "bytes_scanned_pct": 66.5,
       "skipped": {
         "archive": 0,
@@ -1278,13 +1292,13 @@
     },
     "evidence": {
       "counts": {
-        "static": 1361,
+        "static": 1335,
         "manifest": 0,
-        "dependency": 2,
+        "dependency": 0,
         "api": 0,
         "trace": 0
       },
-      "strongest": "dependency",
+      "strongest": "static",
       "required": null,
       "sufficient": true
     },
@@ -1298,7 +1312,9 @@
         "log line with PII",
         "logged object likely containing PII",
         "***@ctl-1.kafka.lan",
+        "certifi@2026.7.22",
         "s***@yourcompany.com",
+        "transformers@5.9.0",
         "+012****789",
         "docs: 1 address(es) in agents/laptop-tests.md",
         "docs: 1 address(es) in data/runbooks/AUDIT-2.md",
@@ -1349,11 +1365,11 @@
         "no privacy policy file"
       ]
     },
-    "privacy_profile": "Privacy profile: 1 tracker vendor(s), 15 third-party host(s), 15 PII item(s), 1 consent signal(s)",
+    "privacy_profile": "Privacy profile: 1 tracker vendor(s), 15 third-party host(s), 17 PII item(s), 1 consent signal(s)",
     "checks": {
       "gha-curl-pipe-shell": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no workflow pipes a downloaded script into a shell",
@@ -1362,7 +1378,7 @@
       },
       "gha-unpinned-action": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no action is referenced by a moving tag/branch instead of a commit SHA",
@@ -1371,7 +1387,7 @@
       },
       "gha-pwn-request": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no pull_request_target/workflow_run workflow checks out the PR head with secrets",
@@ -1380,7 +1396,7 @@
       },
       "npm lifecycle script 'postinstall' runs automatically on install": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no npm lifecycle hook runs automatically on install",
@@ -1389,7 +1405,7 @@
       },
       "Download-and-execute": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no installer/script is downloaded and executed",
@@ -1398,7 +1414,7 @@
       },
       "gguf-chat-template-command": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no GGUF chat template makes the model print a shell command",
@@ -1407,7 +1423,7 @@
       },
       "Code reads secrets/credentials near a network call": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 1,
         "negative": "no credential file is read next to a network sink",
@@ -1416,7 +1432,7 @@
       },
       "import-time-network": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no network call runs at module scope",
@@ -1425,7 +1441,7 @@
       },
       "third-party-script": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no script is loaded from a third-party host",
@@ -1434,7 +1450,7 @@
       },
       "cookie-flags": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 1,
         "suppressed": 0,
         "negative": "no cookie is written without Secure/SameSite where it matters",
@@ -1443,7 +1459,7 @@
       },
       "pii-in-url": {
         "evaluated": true,
-        "files": 797,
+        "files": 798,
         "hits": 0,
         "suppressed": 0,
         "negative": "no PII is placed in URL query parameters",
@@ -1454,9 +1470,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48356495869",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48365817764",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "87e690ed6abfa0fe37792d59f8bb7372e66ead3d"
+    "scanned_sha": "4c2a71d20c042867c6810aeccbd2baa5cba134b4"
   },
   "privacy_summary": {
     "trackers": {
@@ -1468,7 +1484,9 @@
       "log line with PII",
       "logged object likely containing PII",
       "***@ctl-1.kafka.lan",
+      "certifi@2026.7.22",
       "s***@yourcompany.com",
+      "transformers@5.9.0",
       "+012****789",
       "docs: 1 address(es) in agents/laptop-tests.md",
       "docs: 1 address(es) in data/runbooks/AUDIT-2.md",
@@ -1521,357 +1539,6 @@
   },
   "ai_review": null,
   "findings": [
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.0.1.json",
-      "line": 54,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "special_tokens_map.json\": \"8c785abebea9ae3257b61681b4...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.0.1.json",
-      "line": 55,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"69564b696052886ed0ac63fa39...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.0.1.json",
-      "line": 56,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"7e4c1cc848840aeccdd763458c...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.0.1.json",
-      "line": 89,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"cc8d3a0ce36466ccc1278bf987...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.0.1.json",
-      "line": 90,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"080d9e1aff284e2f6043889cd0...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.1.0.json",
-      "line": 91,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "special_tokens_map.json\": \"8c785abebea9ae3257b61681b4...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.1.0.json",
-      "line": 92,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"69564b696052886ed0ac63fa39...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.1.0.json",
-      "line": 93,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"7e4c1cc848840aeccdd763458c...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.1.0.json",
-      "line": 126,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"cc8d3a0ce36466ccc1278bf987...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "installer/manifest_v4.1.0.json",
-      "line": 127,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"080d9e1aff284e2f6043889cd0...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "kafka_sre_rag/frozen.json",
-      "line": 22,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "apicurio-registry\": \"5662f79947dce0c0...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m4/laptop/ids.json",
-      "line": 87,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "a1-fm_api_a-001\": \"d951d7ffa21516bb9f99db9d3d...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m4/laptop/ids.json",
-      "line": 100,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "a1-real_key_plain-003\": \"8853730fec644b552206f1ad72...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m4/laptop/ids.json",
-      "line": 101,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "a1-real_key_scope-005\": \"ca7c4f2825212277294ecaa8e4...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m4/g_dev_ids.json",
-      "line": 23,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "a1-ns_key_desc_b-001\", \"a1-ns_ke...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m4/g_dev_ids.json",
-      "line": 71,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "a1-ns_key_desc_a-002\", \"a1-ns_ke...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m4/b4/items.jsonl",
-      "line": 10,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "keys, retentio...",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m7/release_test/configs.json",
-      "line": 104,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"cc8d3a0ce36466ccc1278bf987...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m7/release_test/configs.json",
-      "line": 105,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"080d9e1aff284e2f6043889cd0...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m7/release_test/configs.json",
-      "line": 263,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"0997f410c57a1f4e53b09e4be8...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m7/release_test/configs.json",
-      "line": 264,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"792fa3f0cb88b111e54ef3134c...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m7/release_test/configs.json",
-      "line": 420,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"cc8d3a0ce36466ccc1278bf987...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "eval/m7/release_test/configs.json",
-      "line": 421,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"080d9e1aff284e2f6043889cd0...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "scripts/m6_d5_rule.py",
-      "line": 801,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "bkey = \"supp_miss...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "scripts/m8_pairs_assemble.py",
-      "line": 119,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "b220_key\": \"a4014c4f504c5c10c969362eeb...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "scripts/m9_0_mlx_parity.py",
-      "line": 111,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer.json\": \"cc8d3a0ce36466ccc1278bf987...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "high",
-      "rule": "Hardcoded secret",
-      "file": "scripts/m9_0_mlx_parity.py",
-      "line": 117,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "tokenizer_config.json\": \"72d0e7b6c3a9901c...\"",
-      "meaning": "A credential is committed in the repo (redacted).",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
     {
       "tool": "bandit",
       "severity": "high",
@@ -2240,18 +1907,6 @@
       "tool": "agent-checks",
       "severity": "high",
       "rule": "Code reads sensitive credential files",
-      "file": ".repobeagleignore",
-      "line": 1,
-      "title": "Code reads sensitive credential files",
-      "snippet": "Code reads secrets/credentials near a network call # scripts/eval2_items_a1.py line 970 is a sample argocd command that mentions ~/.ssh in prose. @2027-03-09",
-      "meaning": "Accessing SSH keys, wallets, cookies or cloud creds is a hallmark of credential stealers.",
-      "evidence": "static",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "agent-checks",
-      "severity": "high",
-      "rule": "Code reads sensitive credential files",
       "file": "kafka_sre_rag/tools/diagnose.py",
       "line": 769,
       "title": "Code reads sensitive credential files",
@@ -2261,39 +1916,29 @@
       "owner": "@aywengo"
     },
     {
-      "tool": "osv-scanner",
-      "severity": "high",
-      "rule": "Vulnerable dependency",
-      "file": "requirements.txt",
-      "line": 0,
-      "title": "Vulnerable dependency: certifi@2026.7.22",
-      "snippet": "GHSA-6q48-6c7w-9gw2, PYSEC-2026-4320",
-      "meaning": "2 known advisories (max CVSS 9.1); fixed in 2026.10.18",
-      "evidence": "dependency",
-      "fixed_in": [
-        "2026.10.18"
-      ],
-      "remediation": "upgrade to a version past the advisory range",
-      "dependency_depth": null,
-      "dependency_note": "package not found in the lockfile graph",
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
+      "file": "tests/test_m9_final_chain.py",
+      "line": 40,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
       "owner": "@aywengo"
     },
     {
-      "tool": "osv-scanner",
-      "severity": "high",
-      "rule": "Vulnerable dependency",
-      "file": "requirements.txt",
-      "line": 0,
-      "title": "Vulnerable dependency: transformers@5.9.0",
-      "snippet": "GHSA-xrqw-3rrv-vx5w, PYSEC-2026-3929",
-      "meaning": "2 known advisories (max CVSS 7.1); fixed in 5.10.0",
-      "evidence": "dependency",
-      "fixed_in": [
-        "5.10.0"
-      ],
-      "remediation": "upgrade to a version past the advisory range",
-      "dependency_depth": null,
-      "dependency_note": "package not found in the lockfile graph",
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
+      "file": "tests/test_m9_collectors.py",
+      "line": 554,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "token: bearer...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
       "owner": "@aywengo"
     },
     {
@@ -2330,32 +1975,6 @@
       "line": 807,
       "title": "Hardcoded secret: generic-api-key",
       "snippet": "password=hunter...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
-      "file": "tests/test_m9_final_chain.py",
-      "line": 40,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
-      "file": "tests/test_m9_collectors.py",
-      "line": 554,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "token: bearer...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -18757,11 +18376,37 @@
       "tool": "privacy",
       "severity": "low",
       "rule": "pii-email",
+      "file": ".repobeagleignore",
+      "line": 2,
+      "title": "pii-email: certifi@2026.7.22",
+      "snippet": "Vulnerable dependency: certifi@2026.7.22 # requirements.lock pins certifi==2026.10.23; osv-scanner resolves unpinned requirements.txt. @2027-01-15",
+      "meaning": "Hardcoded email address (a person's PII or a DSN); check it is intended to be public.",
+      "evidence": "static",
+      "remediation": "move the value to config/env, or mark it as an example so the rule can ignore it",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "privacy",
+      "severity": "low",
+      "rule": "pii-email",
       "file": "eval/questions_synthetic.jsonl",
       "line": 1,
       "title": "pii-email: s***@yourcompany.com",
       "snippet": "{\"category\": \"argo-cd\", \"question\": \"We want Argo CD RBAC to grant the admin role to everyone in s***@yourcompany.com using Google. Which Dex connector do ",
       "meaning": "Hardcoded email address (a person's PII or a DSN); check it is intended to be public. Seen 2 times.",
+      "evidence": "static",
+      "remediation": "move the value to config/env, or mark it as an example so the rule can ignore it",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "privacy",
+      "severity": "low",
+      "rule": "pii-email",
+      "file": ".repobeagleignore",
+      "line": 3,
+      "title": "pii-email: transformers@5.9.0",
+      "snippet": "Vulnerable dependency: transformers@5.9.0 # requirements.lock pins transformers==5.22.1; osv-scanner resolves unpinned requirements.txt. @2027-01-15",
+      "meaning": "Hardcoded email address (a person's PII or a DSN); check it is intended to be public.",
       "evidence": "static",
       "remediation": "move the value to config/env, or mark it as an example so the rule can ignore it",
       "owner": "@aywengo"
@@ -19247,20 +18892,71 @@
       "suppressed": true,
       "suppression": {
         "rule": "Code reads secrets/credentials near a network call",
-        "reason": "scripts/eval2_items_a1.py line 970 is a sample argocd command that mentions ~/.ssh in prose.",
+        "reason": "scripts/eval2_items_a1.py line 970 is a sample argocd command mentioning an SSH key path in prose.",
         "until": "2027-03-09",
         "line": 1,
         "status": "active"
       }
+    },
+    {
+      "tool": "osv-scanner",
+      "severity": "high",
+      "rule": "Vulnerable dependency",
+      "file": "requirements.txt",
+      "line": 0,
+      "title": "Vulnerable dependency: certifi@2026.7.22",
+      "snippet": "GHSA-6q48-6c7w-9gw2, PYSEC-2026-4320",
+      "meaning": "2 known advisories (max CVSS 9.1); fixed in 2026.10.18",
+      "evidence": "dependency",
+      "fixed_in": [
+        "2026.10.18"
+      ],
+      "remediation": "upgrade to a version past the advisory range",
+      "dependency_depth": null,
+      "dependency_note": "package not found in the lockfile graph",
+      "owner": "@aywengo",
+      "suppressed": true,
+      "suppression": {
+        "rule": "Vulnerable dependency: certifi@2026.7.22",
+        "reason": "requirements.lock pins certifi==2026.10.23; osv-scanner resolves unpinned requirements.txt.",
+        "until": "2027-01-15",
+        "line": 2,
+        "status": "active"
+      }
+    },
+    {
+      "tool": "osv-scanner",
+      "severity": "high",
+      "rule": "Vulnerable dependency",
+      "file": "requirements.txt",
+      "line": 0,
+      "title": "Vulnerable dependency: transformers@5.9.0",
+      "snippet": "GHSA-xrqw-3rrv-vx5w, PYSEC-2026-3929",
+      "meaning": "2 known advisories (max CVSS 7.1); fixed in 5.10.0",
+      "evidence": "dependency",
+      "fixed_in": [
+        "5.10.0"
+      ],
+      "remediation": "upgrade to a version past the advisory range",
+      "dependency_depth": null,
+      "dependency_note": "package not found in the lockfile graph",
+      "owner": "@aywengo",
+      "suppressed": true,
+      "suppression": {
+        "rule": "Vulnerable dependency: transformers@5.9.0",
+        "reason": "requirements.lock pins transformers==5.22.1; osv-scanner resolves unpinned requirements.txt.",
+        "until": "2027-01-15",
+        "line": 3,
+        "status": "active"
+      }
     }
   ],
-  "raw_findings_count": 1377,
+  "raw_findings_count": 1351,
   "notes": [
     "guarddog: no python/npm package manifest at repo root (skipped)",
-    "suppressed 1 finding(s) via .repobeagleignore: Code reads secrets/credentials near a network call",
+    "suppressed 3 finding(s) via .repobeagleignore: Code reads secrets/credentials near a network call, Vulnerable dependency",
     "AI review skipped (set BEAGLE_LLM_URL to enable; REPO_GUARD_LLM_URL also accepted)",
-    "owners: 1360 finding(s) routed via CODEOWNERS, 3 unowned",
-    "evidence: strongest dependency"
+    "owners: 1332 finding(s) routed via CODEOWNERS, 3 unowned"
   ],
   "recommended_actions": [
     "Read the listed findings before trusting it; most may be benign, but confirm each.",

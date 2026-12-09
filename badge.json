@@ -3,10 +3,10 @@
   "label": "repobeagle",
   "message": "YELLOW",
   "color": "yellow",
-  "link": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48356495869",
+  "link": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48365817764",
   "privacy": {
     "trackers": 1,
-    "pii": 15,
+    "pii": 17,
     "storage": 3,
     "consent": 1,
     "network": 16,
