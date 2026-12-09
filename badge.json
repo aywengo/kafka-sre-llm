@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "label": "repobeagle",
+  "message": "YELLOW",
+  "color": "yellow",
+  "link": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48356495869",
+  "privacy": {
+    "trackers": 1,
+    "pii": 15,
+    "storage": 3,
+    "consent": 1,
+    "network": 16,
+    "retention": 2,
+    "uploads": 2,
+    "transparency": 1
+  }
+}
