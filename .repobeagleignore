@@ -1,0 +1,3 @@
+Code reads secrets/credentials near a network call  # scripts/eval2_items_a1.py line 970 is a sample argocd command that mentions ~/.ssh in prose.  @2027-03-09
+Code reads sensitive credential files  # kafka_sre_rag/tools/diagnose.py line 769 is a guard that refuses ~/.kube/config.  @2027-03-09
+Bandit B602  # mcp_harness/harness.py line 59, scripts/m4_e2_manifest.py line 1095, and scripts/run_guarded.py line 204 use shell=True only for our own commands.  @2027-03-09
