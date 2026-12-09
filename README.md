@@ -1,5 +1,7 @@
 # kafka-sre-llm
 
+![RepoBeagle](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/aywengo/kafka-sre-llm/repobeagle/badge.json)
+
 A Kafka / Strimzi / Kubernetes / Argo CD SRE assistant on an open-weight 27B model
 (Qwen3.8-27B), on Apple Silicon with mlx-lm. This repository holds two things:
 
