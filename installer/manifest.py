@@ -36,9 +36,11 @@ Every cross-check that fails stops the generator with a message and writes nothi
 Usage: .venv/bin/python installer/manifest.py --configs ... --out installer/manifest_v4.0.1.json
 """
 import argparse
+import hashlib
 import json
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,6 +56,19 @@ OFFLINE_ENV = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
 # file names of the model folder that configs.json R hashes under a name of its own
 MODEL_NAMED = {"sha256_weight_index": "model.safetensors.index.json", "sha256_config_json": "config.json",
                "sha256_generation_config_json": "generation_config.json"}
+
+# Schema 2 (M9). The four shard hashes are freeze 1.1's DWQ-4 table. The model id is ruling C3.
+M9_MODEL_ID = "kafka-sre-gemma4-31b-mlx-4bit"
+M9_MODEL_REPO = "aywengo/kafka-sre-gemma4-31b-mlx-4bit"
+M9_WEIGHTS_COMMIT = "1faea8c9ef93e193a0704bb13c7438e6c9af8458"
+DWQ4_SHARDS = {
+    "model-00001-of-00004.safetensors": "e0be348a1983de6a19c344d3c5c0421f59c85cb5de24163e8fc091983985d841",
+    "model-00002-of-00004.safetensors": "e41c436a1fbf32bf10cd280f0f5687026bc63766493b93a9a0ecb6dcf45606f1",
+    "model-00003-of-00004.safetensors": "c358c782007fb78250fda8b0eaac9f917a30b58e669659905c40d31560d3b935",
+    "model-00004-of-00004.safetensors": "b5a46bf8c21bee64706bfd384c70c2176db8041d83da578e41045cbe5a67a058",
+}
+FRAMES_OFF_REASON = "W191 (4) P4; W195 (2)"
+RUNTIME_EXTRA = ("scripts/retrieve.py", "scripts/build_m9_index.py")
 
 
 class ManifestError(Exception):
@@ -284,7 +299,340 @@ def generate(template, configs, frozen, index_dir, dataset_revision, reranker_sn
     return m
 
 
+def _sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _lines(raw):
+    if b"\r" in raw:
+        raise ManifestError("the M9 index must use newline line endings")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ManifestError("the M9 index is not UTF-8")
+    if text.endswith("\n"):
+        return text[:-1].split("\n"), True
+    return text.split("\n"), False
+
+
+def _argv_has(argv, flag, value):
+    return any(argv[i] == flag and i + 1 < len(argv) and argv[i + 1] == value for i in range(len(argv)))
+
+
+def _git(repo, args):
+    r = subprocess.run(["git", "-C", str(repo), "--no-pager", *args], capture_output=True)
+    return r.returncode, r.stdout
+
+
+def _runtime_paths(repo, commit):
+    code, out = _git(repo, ["ls-tree", "-r", "--name-only", commit])
+    need(code == 0, "git ls-tree failed; the runtime commit must be a commit in the repository")
+    names = []
+    for line in out.decode("utf-8", "replace").splitlines():
+        if line.startswith("kafka_sre_rag/") or line in RUNTIME_EXTRA:
+            names.append(line)
+    need(names, "the commit has no tracked files under kafka_sre_rag/")
+    return sorted(set(names))
+
+
+def _check_m9_index(label, v3_raw, m9_raw, pin_raw):
+    """Refusals 1 and 2: the derived index is not the v3 file, agrees with the label and the pin, and round-trips."""
+    m9_sha, v3_sha = _sha256_bytes(m9_raw), _sha256_bytes(v3_raw)
+    need(m9_sha != v3_sha, "the M9 index's sha256 equals the v3 file's")
+    need(m9_sha == label["index"]["sha256"], "the M9 index's sha256 differs from the label record")
+    pin_sha = _sha256_bytes(pin_raw)
+    need(pin_sha == label["index"]["pin_file"]["sha256"], "the M9 index's pin file differs from the label record")
+    try:
+        pin = json.loads(pin_raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ManifestError("the M9 index's sha256 differs from the pin file")
+    need(isinstance(pin, dict) and pin.get("output_sha256") == m9_sha, "the M9 index's sha256 differs from the pin file")
+    need(pin.get("input_sha256") == v3_sha, "the M9 index's sha256 differs from the pin file")
+    need(pin.get("header_format") == label["index"]["header_format"], "the M9 index's sha256 differs from the pin file")
+    need(pin.get("round_trip") is True, "the round trip fails")
+    m9_lines, m9_nl = _lines(m9_raw)
+    v3_lines, v3_nl = _lines(v3_raw)
+    need(len(m9_lines) == label["index"]["chunks"] == pin.get("rows"), "the M9 index's sha256 differs from the label record")
+    need(len(m9_lines) == len(v3_lines) and m9_nl == v3_nl, "the round trip fails")
+    stripped = []
+    for n, (ml, vl) in enumerate(zip(m9_lines, v3_lines), 1):
+        try:
+            row = json.loads(ml)
+        except ValueError:
+            raise ManifestError("a row of the M9 index lacks header")
+        header = row.get("header") if isinstance(row, dict) else None
+        if not isinstance(header, str) or not header:
+            raise ManifestError("a row of the M9 index lacks header")
+        pos = ml.rfind("}")
+        marker = ', "header": '
+        i = ml.rfind(marker)
+        if i < 0 or pos < 0 or i > pos:
+            raise ManifestError("the round trip fails")
+        one = ml[:i] + ml[pos:]
+        if one != vl:
+            raise ManifestError("the round trip fails")
+        stripped.append(one)
+    text = "\n".join(stripped) + ("\n" if m9_nl else "")
+    need(text.encode("utf-8") == v3_raw, "the round trip fails")
+    return m9_sha, pin_sha, len(m9_lines)
+
+
+def _check_frames(label, frames_dir, frames_off, frames_repo, frames_revision):
+    """Refusal 3. Returns the frames block. Frames off fetches nothing."""
+    fr = (label.get("kb") or {}).get("frames")
+    enabled = fr.get("enabled") if isinstance(fr, dict) else None
+    if not isinstance(enabled, bool) or bool(frames_off) == bool(frames_dir):
+        raise ManifestError("the frames are neither on nor off")
+    if frames_off:
+        if enabled is not False:
+            raise ManifestError("the frames are neither on nor off")
+        return {"enabled": False, "reason": FRAMES_OFF_REASON}
+    if enabled is not True:
+        raise ManifestError("the frames are neither on nor off")
+    folder = Path(frames_dir)
+    try:
+        rec_raw = (folder / "RECORD.json").read_bytes()
+        rec = json.loads(rec_raw.decode("utf-8"))
+        data = (folder / rec["file"]).read_bytes()
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ManifestError("the frames sha256 differs from the record")
+    got = _sha256_bytes(data)
+    if got != rec.get("sha256"):
+        raise ManifestError("the frames sha256 differs from the record")
+    count = sum(1 for line in data.splitlines() if line.strip())
+    if count != rec.get("frames"):
+        raise ManifestError("the frames count differs from the record")
+    if fr.get("file_sha256") not in (None, got) or fr.get("count") not in (None, count):
+        raise ManifestError("the frames sha256 differs from the record")
+    need(HEX40.fullmatch(frames_revision or "") and frames_repo, "the frames source revision must be a full 40-character commit")
+    return {"enabled": True, "install_to": "work/m9/frames", "file": rec["file"], "sha256": got, "count": count,
+            "record": "RECORD.json", "record_sha256": _sha256_bytes(rec_raw),
+            "rules_version": fr.get("rules_version") or rec.get("rules_version"),
+            "schema_sha256": fr.get("schema_sha256") or rec.get("frame_schema_sha256"),
+            "source": {"kind": "hf_dataset", "repo": frames_repo, "repo_type": "dataset",
+                       "revision": frames_revision, "folder": "frames"}}
+
+
+def _runtime_files(repo, runtime_commit, label_commit, bytecheck):
+    """Refusal 8. Hashes come from git show at the two commits, not from the working tree."""
+    need(HEX40.fullmatch(runtime_commit or "") and HEX40.fullmatch(label_commit or ""),
+         "the runtime commit and the label commit must be full 40-character commits")
+    at_run = _runtime_paths(repo, runtime_commit)
+    at_label = _runtime_paths(repo, label_commit)
+    need(at_run == at_label, "a runtime file exists at only one of the two commits and no byte-check record covers it")
+    rec = None
+    if bytecheck is not None:
+        rec = check_bytecheck_record(bytecheck, runtime_commit)
+        need(rec["old_commit"] == label_commit, "the byte check record does not name the label commit")
+    files, diff = {}, {}
+    for rel in at_run:
+        code_r, blob_r = _git(repo, ["show", "%s:%s" % (runtime_commit, rel)])
+        code_l, blob_l = _git(repo, ["show", "%s:%s" % (label_commit, rel)])
+        need(code_r == 0 and code_l == 0, "%s differs from the label commit and no passing byte-check record is given" % rel)
+        got, pin = _sha256_bytes(blob_r), _sha256_bytes(blob_l)
+        files[rel] = got
+        if got == pin:
+            continue
+        need(rec is not None and rec["files"].get(rel) == got,
+             "%s differs from the label commit and no passing byte-check record is given" % rel)
+        diff[rel] = {"label_pin": pin, "shipped": got, "bytecheck": rec["result"],
+                     "measured_commit": rec["old_commit"], "checked_commit": rec["new_commit"]}
+    return files, diff
+
+
+def generate_m9(template, label, frozen, index_dir, dataset_revision, reranker_snapshot, catalogues_dir,
+                entries_index, entries_record, entries_revision, m9_index, m9_pin, frames_dir=None, frames_off=False,
+                frames_repo=None, frames_revision=None, model_dir=None, model_revision=None, gate_mode=None,
+                gate_retry=None, owner_decision=None, runtime_commit=None, label_commit=None, runtime_tag=None,
+                release_name=None, freeze=None, lock=None, python_versions=None, repo=None, bytecheck=None,
+                label_path=None, shard_table=None):
+    """Schema 2. Refuses with ManifestError (the CLI exits 2 and writes nothing) on each condition in the brief.
+    shard_table defaults to freeze 1.1's DWQ-4 hashes; it is not a command-line option."""
+    m = json.loads(json.dumps(template))
+    m["schema"] = 2
+    m["config"] = "M9"
+    repo = Path(repo or ROOT)
+    index_dir, snap, cat = Path(index_dir), Path(reranker_snapshot), Path(catalogues_dir)
+
+    v3_path = index_dir / m["index"]["file"]
+    need(v3_path.is_file() and (index_dir / "SHA256SUMS").is_file(), "the index folder needs chunks.jsonl and SHA256SUMS")
+    sums = parse_sha256sums((index_dir / "SHA256SUMS").read_text(encoding="utf-8"))
+    v3_raw = v3_path.read_bytes()
+    got = _sha256_bytes(v3_raw)
+    need(frozen["index"]["sha256"] == got and sums.get(m["index"]["file"]) == got, "chunks.jsonl does not match frozen.json")
+    need(HEX40.fullmatch(dataset_revision or ""), "the dataset revision must be a full 40-character commit")
+    need(label["index"]["base"]["sha256"] == got, "the v3 file differs from the label record")
+    need(frozen["index"]["chunks"] == label["index"]["chunks"], "the M9 index's sha256 differs from the label record")
+    m["index"].update(revision=dataset_revision, sha256=got, chunks=label["index"]["chunks"], sha256sums=sums)
+
+    m9_sha, pin_sha, nrows = _check_m9_index(label, v3_raw, Path(m9_index).read_bytes(), Path(m9_pin).read_bytes())
+    m["index_m9"].update(sha256=m9_sha, chunks=nrows, header_format=label["index"]["header_format"])
+    m["index_m9"]["pin_file"]["sha256"] = pin_sha
+
+    ep, er = Path(entries_index), Path(entries_record)
+    need(ep.is_file() and er.is_file(), "the entries index and its record must both exist")
+    rec = json.loads(er.read_text(encoding="utf-8"))
+    egot, rgot = sha256_file(ep), sha256_file(er)
+    with ep.open("rb") as fh:
+        ecount = sum(1 for line in fh if line.strip())
+    need(rec["sha256"] == egot, "the entries index does not match its record")
+    need(ecount == rec["entries"], "the entries count does not match its record")
+    need(HEX40.fullmatch(entries_revision or ""), "the entries revision must be a full 40-character commit")
+    m["entries"].update(sha256=egot, entries=ecount, record_sha256=rgot)
+    m["entries"]["source"]["revision"] = entries_revision
+
+    m["frames"] = _check_frames(label, frames_dir, frames_off, frames_repo, frames_revision)
+
+    prov_path = repo / "kafka_sre_rag" / "ontology" / "PROVENANCE.json"
+    need(prov_path.is_file(), "PROVENANCE.json differs from the label record's ontology.provenance_sha256")
+    prov_sha = sha256_file(prov_path)
+    need(prov_sha == label["ontology"]["provenance_sha256"],
+         "PROVENANCE.json differs from the label record's ontology.provenance_sha256")
+    prov = json.loads(prov_path.read_text(encoding="utf-8"))
+    m["ontology"] = {"dir": "kafka_sre_rag/ontology", "provenance_sha256": prov_sha,
+                     "source_commit": prov.get("source_commit"), "files": prov["files"]}
+
+    lab_mode = label["gate"]["mode"]
+    lab_rule = label["gate"]["retry_rule"]
+    same = (gate_mode, gate_retry) == (lab_mode, lab_rule)
+    if not same:
+        need(isinstance(owner_decision, str) and owner_decision.strip() != "",
+             "REL differs from the label's gate block and no --owner-decision was given")
+    rules_path = repo / "kafka_sre_rag" / "safety_actions.json"
+    need(rules_path.is_file(), "safety_actions.json is missing from the repository")
+    rules = json.loads(rules_path.read_text(encoding="utf-8"))
+    gate = {"mode": gate_mode, "retry_rule": gate_retry, "label": {"mode": lab_mode, "retry_rule": lab_rule},
+            "rules_sha256": sha256_file(rules_path), "actions_sha256": rules["actions_sha256"], "equals_label": bool(same)}
+    if not same:
+        gate["owner_decision"] = owner_decision
+    m["safety_gate"] = gate
+
+    ret = label["retrieval"]
+    m["retrieval"] = {k: ret[k] for k in ("header_prompt", "header_bm25", "header_rerank", "causal_planner", "hybrid")}
+    m["prompts_sha256"] = dict(label["prompts_sha256"])
+    m["golden"] = dict(label["golden"])
+
+    rr = frozen["retrieval"]["reranker"]
+    need(snap.name == rr["revision"], "the snapshot folder is not the frozen reranker revision")
+    rfiles = {p.relative_to(snap).as_posix(): sha256_file(p) for p in sorted(snap.rglob("*")) if p.is_file()}
+    need(rfiles, "the reranker snapshot folder holds no files")
+    m["reranker"].update(repo=rr["model"], revision=rr["revision"], files=rfiles)
+
+    recorded = json.loads((cat / "CATALOGUES.json").read_text(encoding="utf-8"))
+    again = catalogue_hash(cat)
+    need(recorded["catalogue_hash"] == again, "the catalogue hash does not match CATALOGUES.json")
+    if label.get("catalogue_hash"):
+        need(again == label["catalogue_hash"], "the catalogue hash differs from the label record")
+    m["catalogues"].update(hash=again, files=recorded["files"])
+
+    argv = (m.get("launch") or {}).get("argv")
+    need(isinstance(argv, list) and _argv_has(argv, "--config", "M9"), "the launch argv lacks --config M9")
+    need(isinstance(argv, list) and M9_MODEL_ID in argv, "the launch argv lacks the model id")
+    m["launch"]["env"] = dict(OFFLINE_ENV)
+
+    model = Path(model_dir)
+    need(model.is_dir(), "the model folder is missing")
+    need(HEX40.fullmatch(model_revision or ""), "the model revision must be a full 40-character commit")
+    mfiles = {p.relative_to(model).as_posix(): sha256_file(p) for p in sorted(model.rglob("*")) if p.is_file()}
+    table = DWQ4_SHARDS if shard_table is None else shard_table
+    for name, want in table.items():
+        if mfiles.get(name) != want:
+            raise ManifestError("model LFS shard %s differs from freeze 1.1's DWQ-4 table" % name)
+    m["model"].update(build="DWQ-4", of="dpo_e2", repo=M9_MODEL_REPO, revision=model_revision,
+                      weights_commit=M9_WEIGHTS_COMMIT, omlx_model_id=M9_MODEL_ID, files=dict(sorted(mfiles.items())))
+
+    files, diff = _runtime_files(repo, runtime_commit, label_commit, bytecheck)
+    need(isinstance(release_name, str) and release_name.strip() and "\n" not in release_name, "the release name is empty")
+    need(isinstance(freeze, str) and freeze.strip(), "the freeze version is missing")
+    need(runtime_tag, "the runtime tag is missing")
+    m["release"] = release_name
+    m["label"] = {"definition": "kafka_sre_rag/label_m9.json",
+                  "definition_sha256": sha256_file(label_path), "freeze": freeze}
+    m["runtime"] = {"tag": runtime_tag, "commit": runtime_commit, "label_commit": label_commit,
+                    "files": files, "differs_from_label_pin": diff}
+    m["dependencies"] = dependencies_block(lock, python_versions)
+    m["omlx_build"] = None
+    nulls = [p for p in find_nulls(m) if p not in OPTIONAL_NULL]
+    need(not nulls, "values left unfilled: " + ", ".join(nulls))
+    return m
+
+
+def main_m9(argv):
+    """Schema 2. Exit 2 writes nothing."""
+    ap = argparse.ArgumentParser(description="Generate a schema-2 M9 manifest from the label record and the built assets.")
+    ap.add_argument("--template", default=str(HERE / "manifest_template_m9.json"))
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--frozen", required=True)
+    ap.add_argument("--index-dir", required=True)
+    ap.add_argument("--dataset-revision", required=True)
+    ap.add_argument("--reranker-snapshot", required=True)
+    ap.add_argument("--catalogues", required=True)
+    ap.add_argument("--entries-index", required=True)
+    ap.add_argument("--entries-record", required=True)
+    ap.add_argument("--entries-revision", required=True)
+    ap.add_argument("--m9-index", required=True)
+    ap.add_argument("--m9-pin", required=True)
+    fr = ap.add_mutually_exclusive_group(required=True)
+    fr.add_argument("--frames-dir")
+    fr.add_argument("--frames-off", action="store_true")
+    ap.add_argument("--frames-repo", default=None)
+    ap.add_argument("--frames-revision", default=None)
+    ap.add_argument("--model-dir", required=True)
+    ap.add_argument("--model-revision", required=True)
+    ap.add_argument("--gate-mode", required=True)
+    ap.add_argument("--gate-retry", required=True)
+    ap.add_argument("--owner-decision", default=None)
+    ap.add_argument("--runtime-commit", required=True)
+    ap.add_argument("--label-commit", required=True)
+    ap.add_argument("--runtime-tag", required=True)
+    ap.add_argument("--release-name", required=True)
+    ap.add_argument("--freeze", required=True)
+    ap.add_argument("--lock", required=True)
+    ap.add_argument("--python-versions", required=True)
+    ap.add_argument("--repo", default=str(ROOT))
+    ap.add_argument("--bytecheck-record", default=None)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--out")
+    mode.add_argument("--check", metavar="FILE")
+    a = ap.parse_args(argv)
+    load = lambda p: json.loads(Path(p).read_text(encoding="utf-8"))
+    try:
+        versions = [v.strip() for v in a.python_versions.split(",")]
+        m = generate_m9(load(a.template), load(a.label), load(a.frozen), a.index_dir, a.dataset_revision,
+                        a.reranker_snapshot, a.catalogues, a.entries_index, a.entries_record, a.entries_revision,
+                        a.m9_index, a.m9_pin, frames_dir=a.frames_dir, frames_off=a.frames_off,
+                        frames_repo=a.frames_repo, frames_revision=a.frames_revision, model_dir=a.model_dir,
+                        model_revision=a.model_revision, gate_mode=a.gate_mode, gate_retry=a.gate_retry,
+                        owner_decision=a.owner_decision, runtime_commit=a.runtime_commit, label_commit=a.label_commit,
+                        runtime_tag=a.runtime_tag, release_name=a.release_name, freeze=a.freeze, lock=a.lock,
+                        python_versions=versions, repo=a.repo,
+                        bytecheck=load(a.bytecheck_record) if a.bytecheck_record else None, label_path=a.label)
+    except ManifestError as e:
+        print("error: %s" % e, file=sys.stderr)
+        return 2
+    text = render(m)
+    if a.check:
+        path = Path(a.check)
+        if not path.is_file():
+            print("error: %s does not exist; nothing to compare" % path.name, file=sys.stderr)
+            return 2
+        diff = first_difference(path.read_bytes(), text.encode("utf-8"))
+        if diff is not None:
+            print("error: %s differs from the regenerated manifest (first difference at byte %s, line %s)"
+                  % (path.name, diff[0], diff[1]), file=sys.stderr)
+            return 2
+        print("%s equals the regenerated manifest, byte for byte" % path.name)
+        return 0
+    Path(a.out).write_text(text, encoding="utf-8")
+    frames = "off" if m["frames"].get("enabled") is False else "on"
+    print("wrote %s: schema 2, config M9, frames %s" % (Path(a.out).name, frames))
+    return 0
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if any(a == "--label" or a.startswith("--label=") for a in argv):
+        return main_m9(argv)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--template", default=str(HERE / "manifest_template.json"))
     ap.add_argument("--configs", required=True)
