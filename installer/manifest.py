@@ -67,7 +67,6 @@ DWQ4_SHARDS = {
     "model-00003-of-00004.safetensors": "c358c782007fb78250fda8b0eaac9f917a30b58e669659905c40d31560d3b935",
     "model-00004-of-00004.safetensors": "b5a46bf8c21bee64706bfd384c70c2176db8041d83da578e41045cbe5a67a058",
 }
-FRAMES_OFF_REASON = "W191 (4) P4; W195 (2)"
 RUNTIME_EXTRA = ("scripts/retrieve.py", "scripts/build_m9_index.py")
 
 
@@ -396,7 +395,10 @@ def _check_frames(label, frames_dir, frames_off, frames_repo, frames_revision):
     if frames_off:
         if enabled is not False:
             raise ManifestError("the frames are neither on nor off")
-        return {"enabled": False, "reason": FRAMES_OFF_REASON}
+        reason = fr.get("reason")
+        if not isinstance(reason, str) or reason.strip() == "":
+            raise ManifestError("label kb.frames.reason is missing")
+        return {"enabled": False, "reason": reason}
     if enabled is not True:
         raise ManifestError("the frames are neither on nor off")
     for key in ("file_sha256", "count", "record_sha256", "rules_version", "schema_sha256"):

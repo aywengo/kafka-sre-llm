@@ -22,7 +22,6 @@ from tests.test_installer import DATASET_REV, ENTRIES_REV, LOOP, MODEL_REV, RERA
 
 M9_ID = "kafka-sre-gemma4-31b-mlx-4bit"
 V410_SHA = "b688a902433f79a6c346f20f07bdae1f2d6d3c97e3992ffda12a22c9d73189c7"
-FRAMES_OFF = {"enabled": False, "reason": "W191 (4) P4; W195 (2)"}
 
 
 def git(repo, *args):
@@ -84,11 +83,12 @@ class InstallBase(unittest.TestCase):
         prov_sha, _ = self.onto
         return {"index": {"sha256": sha(self.m9), "chunks": 1, "header_format": "m9-header/1",
                           "pin_file": {"sha256": sha(self.pin)}, "base": {"sha256": sha(self.v3)}},
+                "kb": {"frames": {"enabled": False, "reason": "pinned off in the install fixture"}},
                 "gate": {"mode": "block", "retry_rule": "measured"},
                 "ontology": {"provenance_sha256": prov_sha}}
 
     def _frames_block(self):
-        return dict(FRAMES_OFF)
+        return {"enabled": False, "reason": self.label["kb"]["frames"]["reason"]}
 
     def _manifest(self):
         m = {
@@ -200,7 +200,7 @@ class Shape(unittest.TestCase):
         base.setUp()
         self.addCleanup(shutil.rmtree, base.tmp, True)
         self.assertEqual([p for p in core.find_nulls(base.manifest) if p not in core.OPTIONAL_NULL], [])
-        self.assertEqual(core.load_manifest(base.mpath)["frames"], FRAMES_OFF)
+        self.assertEqual(core.load_manifest(base.mpath)["frames"], base._frames_block())
         broken = json.loads(json.dumps(base.manifest))
         broken["retrieval"]["header_prompt"] = None
         path = write(base.tmp / "null.json", json.dumps(broken))
@@ -686,7 +686,7 @@ class Generator(unittest.TestCase):
         return folder
 
     def _label(self, frames_on):
-        frames = {"enabled": False, "rules_version": "kbf-rules/3", "schema_sha256": "5" * 64}
+        frames = {"enabled": False, "reason": "pinned off in the generator fixture"}
         if frames_on:
             frames = {"enabled": True, "file_sha256": self.frame_sha, "count": self.frame_count,
                       "record_sha256": self.record_sha, "rules_version": "kbf-rules/3", "schema_sha256": "5" * 64}
@@ -747,7 +747,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(m["schema"], 2)
         self.assertEqual(m["config"], "M9")
         self.assertIsNone(m["omlx_build"])
-        self.assertEqual(m["frames"], FRAMES_OFF)
+        self.assertEqual(m["frames"], {"enabled": False, "reason": self.label["kb"]["frames"]["reason"]})
         self.assertEqual(m["model"]["omlx_model_id"], M9_ID)
         self.assertIn("--config", m["launch"]["argv"])
         self.assertIn("M9", m["launch"]["argv"])
@@ -775,6 +775,34 @@ class Generator(unittest.TestCase):
         self.assertEqual(m["frames"]["count"], 1)
         self.assertEqual(m["frames"]["source"]["revision"], "a" * 40)
         self.assertTrue(m["frames"]["enabled"] is True)
+
+    def test_frames_off_copies_the_label_reason(self):
+        reason = "G5 FAIL accepted by Owner ruling under W195 (2)"
+        self.label["kb"]["frames"] = {"enabled": False, "reason": reason}
+        m = self.make()
+        self.assertEqual(m["frames"], {"enabled": False, "reason": reason})
+
+    def test_frames_off_without_a_reason_is_refused(self):
+        for bad in ({"enabled": False},
+                    {"enabled": False, "reason": None},
+                    {"enabled": False, "reason": ""},
+                    {"enabled": False, "reason": "  \n"},
+                    {"enabled": False, "reason": 3}):
+            self.label["kb"]["frames"] = dict(bad)
+            self.refuses("label kb.frames.reason is missing")
+
+    def test_frames_on_stays_unchanged(self):
+        self.label = self._label(True)
+        self.assertNotIn("reason", self.label["kb"]["frames"])
+        m = self.make(frames_off=False, frames_dir=self.frames, frames_repo="owner/frames", frames_revision="a" * 40)
+        self.assertEqual(m["frames"]["enabled"], True)
+        self.assertNotIn("reason", m["frames"])
+        self.assertEqual(m["frames"]["sha256"], self.frame_sha)
+        self.assertEqual(m["frames"]["count"], 1)
+        self.assertEqual(m["frames"]["record"], "RECORD.json")
+        self.assertEqual(m["frames"]["rules_version"], "kbf-rules/3")
+        self.assertEqual(m["frames"]["schema_sha256"], "5" * 64)
+        self.assertEqual(m["frames"]["source"]["revision"], "a" * 40)
 
     def test_a_differing_runtime_file_needs_a_passing_byte_check(self):
         (self.repo / "kafka_sre_rag/marker.py").write_bytes(b"print(2)\n")
