@@ -1,13 +1,13 @@
 {
   "version": "1.204.0",
   "verdict": "YELLOW",
-  "why": "No critical issues; 29 high, 73 medium, 1208 low findings worth a look",
+  "why": "No critical issues; 29 high, 73 medium, 1217 low findings worth a look",
   "counts": {
     "critical": 0,
     "high": 29,
     "medium": 73,
-    "low": 1208,
-    "info": 25
+    "low": 1217,
+    "info": 26
   },
   "meta": {
     "target": ".",
@@ -16,19 +16,19 @@
     "fetched_via": "local path (copied)",
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
-    "files": 798,
-    "seconds": 88.0,
-    "scanned_at": "2026-12-09T17:48:56Z",
+    "files": 800,
+    "seconds": 109.8,
+    "scanned_at": "2026-12-10T13:55:49Z",
     "tools": {
       "gitleaks": {
         "findings": 6,
-        "seconds": 1.8,
+        "seconds": 1.9,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 5.2,
+        "seconds": 5.4,
         "ok": true,
         "version": "1.187.0"
       },
@@ -39,20 +39,20 @@
         "version": "3.2.0"
       },
       "bandit": {
-        "findings": 1290,
-        "seconds": 25.2,
+        "findings": 1299,
+        "seconds": 28.2,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
-        "findings": 53,
-        "seconds": 50.8,
+        "findings": 54,
+        "seconds": 63.5,
         "ok": true,
-        "files": 798
+        "files": 800
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 3.3,
+        "seconds": 6.7,
         "ok": true,
         "version": "2.7.0"
       }
@@ -92,8 +92,8 @@
         "critical": 0,
         "high": 29,
         "medium": 73,
-        "low": 1206,
-        "info": 24
+        "low": 1215,
+        "info": 25
       },
       "unowned": {
         "critical": 0,
@@ -104,7 +104,7 @@
       }
     },
     "capabilities": {
-      "files": 798,
+      "files": 800,
       "network": [
         {
           "value": "strimzi.io",
@@ -157,21 +157,21 @@
           "source": "static"
         },
         {
-          "value": "www.apache.org",
-          "file": "data/runbooks/runbooks/kafka/consumer-group-position.md",
-          "line": 8,
+          "value": "example.invalid",
+          "file": "scripts/eval2.py",
+          "line": 589,
           "count": 27,
-          "doc": true,
+          "doc": false,
           "test": false,
           "verified": false,
           "source": "static"
         },
         {
-          "value": "example.invalid",
-          "file": "scripts/eval2.py",
-          "line": 589,
-          "count": 26,
-          "doc": false,
+          "value": "www.apache.org",
+          "file": "data/runbooks/runbooks/kafka/consumer-group-position.md",
+          "line": 8,
+          "count": 27,
+          "doc": true,
           "test": false,
           "verified": false,
           "source": "static"
@@ -564,7 +564,7 @@
           "value": "subprocess.run",
           "file": "data/runbooks/tools/check_runbooks.py",
           "line": 310,
-          "count": 368,
+          "count": 372,
           "doc": false,
           "test": false,
           "verified": false,
@@ -625,7 +625,7 @@
         {
           "value": "OMLX_URL",
           "file": "installer/core.py",
-          "line": 506,
+          "line": 757,
           "count": 26,
           "doc": false,
           "test": false,
@@ -685,7 +685,7 @@
         {
           "value": "HF_HOME",
           "file": "installer/core.py",
-          "line": 115,
+          "line": 247,
           "count": 6,
           "doc": false,
           "test": false,
@@ -706,6 +706,16 @@
           "value": "HOME",
           "file": "kafka_sre_rag/tools/k8s_server.py",
           "line": 194,
+          "count": 5,
+          "doc": false,
+          "test": false,
+          "verified": false,
+          "source": "static"
+        },
+        {
+          "value": "KSRE_ONTOLOGY_PATH",
+          "file": "installer/core.py",
+          "line": 1035,
           "count": 5,
           "doc": false,
           "test": false,
@@ -745,17 +755,7 @@
         {
           "value": "HF_HUB_CACHE",
           "file": "installer/core.py",
-          "line": 116,
-          "count": 3,
-          "doc": false,
-          "test": false,
-          "verified": false,
-          "source": "static"
-        },
-        {
-          "value": "KSRE_ONTOLOGY_PATH",
-          "file": "kafka_sre_rag/assets.py",
-          "line": 488,
+          "line": 248,
           "count": 3,
           "doc": false,
           "test": false,
@@ -1227,11 +1227,11 @@
       ]
     },
     "coverage": {
-      "files_total": 798,
-      "files_scanned": 691,
-      "bytes_total": 23073559,
-      "bytes_scanned": 15351615,
-      "bytes_scanned_pct": 66.5,
+      "files_total": 800,
+      "files_scanned": 693,
+      "bytes_total": 23166517,
+      "bytes_scanned": 15444573,
+      "bytes_scanned_pct": 66.7,
       "skipped": {
         "archive": 0,
         "binary": 0,
@@ -1283,7 +1283,7 @@
       ],
       "languages": {
         "inspected": {
-          "Python": 419,
+          "Python": 420,
           "Shell": 83,
           "Java": 1
         },
@@ -1292,7 +1292,7 @@
     },
     "evidence": {
       "counts": {
-        "static": 1335,
+        "static": 1345,
         "manifest": 0,
         "dependency": 0,
         "api": 0,
@@ -1318,6 +1318,7 @@
         "+012****789",
         "docs: 1 address(es) in agents/laptop-tests.md",
         "docs: 1 address(es) in data/runbooks/AUDIT-2.md",
+        "docs: 1 address(es) in tests/test_installer_m9.py",
         "docs: 1 address(es) in tests/test_verify_public_tree.py",
         "docs: 3 address(es) in tests/test_kb_lookup.py",
         "docs:+0.0****034",
@@ -1365,11 +1366,11 @@
         "no privacy policy file"
       ]
     },
-    "privacy_profile": "Privacy profile: 1 tracker vendor(s), 15 third-party host(s), 17 PII item(s), 1 consent signal(s)",
+    "privacy_profile": "Privacy profile: 1 tracker vendor(s), 15 third-party host(s), 18 PII item(s), 1 consent signal(s)",
     "checks": {
       "gha-curl-pipe-shell": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no workflow pipes a downloaded script into a shell",
@@ -1378,7 +1379,7 @@
       },
       "gha-unpinned-action": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no action is referenced by a moving tag/branch instead of a commit SHA",
@@ -1387,7 +1388,7 @@
       },
       "gha-pwn-request": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no pull_request_target/workflow_run workflow checks out the PR head with secrets",
@@ -1396,7 +1397,7 @@
       },
       "npm lifecycle script 'postinstall' runs automatically on install": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no npm lifecycle hook runs automatically on install",
@@ -1405,7 +1406,7 @@
       },
       "Download-and-execute": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no installer/script is downloaded and executed",
@@ -1414,7 +1415,7 @@
       },
       "gguf-chat-template-command": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no GGUF chat template makes the model print a shell command",
@@ -1423,7 +1424,7 @@
       },
       "Code reads secrets/credentials near a network call": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 1,
         "negative": "no credential file is read next to a network sink",
@@ -1432,7 +1433,7 @@
       },
       "import-time-network": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no network call runs at module scope",
@@ -1441,7 +1442,7 @@
       },
       "third-party-script": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no script is loaded from a third-party host",
@@ -1450,7 +1451,7 @@
       },
       "cookie-flags": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 1,
         "suppressed": 0,
         "negative": "no cookie is written without Secure/SameSite where it matters",
@@ -1459,7 +1460,7 @@
       },
       "pii-in-url": {
         "evaluated": true,
-        "files": 798,
+        "files": 800,
         "hits": 0,
         "suppressed": 0,
         "negative": "no PII is placed in URL query parameters",
@@ -1470,9 +1471,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48365817764",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48561355324",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "4c2a71d20c042867c6810aeccbd2baa5cba134b4"
+    "scanned_sha": "a59b60376b041261a05fc650f86ebd6f306fa5d1"
   },
   "privacy_summary": {
     "trackers": {
@@ -1490,6 +1491,7 @@
       "+012****789",
       "docs: 1 address(es) in agents/laptop-tests.md",
       "docs: 1 address(es) in data/runbooks/AUDIT-2.md",
+      "docs: 1 address(es) in tests/test_installer_m9.py",
       "docs: 1 address(es) in tests/test_verify_public_tree.py",
       "docs: 3 address(es) in tests/test_kb_lookup.py",
       "docs:+0.0****034",
@@ -1919,19 +1921,6 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_final_chain.py",
-      "line": 40,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
       "file": "tests/test_m9_collectors.py",
       "line": 554,
       "title": "Hardcoded secret: generic-api-key",
@@ -1975,6 +1964,19 @@
       "line": 807,
       "title": "Hardcoded secret: generic-api-key",
       "snippet": "password=hunter...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
+      "file": "tests/test_m9_final_chain.py",
+      "line": 40,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -2893,6 +2895,19 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B404",
+      "file": "installer/manifest.py",
+      "line": 43,
+      "title": "Bandit B404: blacklist",
+      "snippet": "42 import shlex 43 import subprocess 44 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
       "file": "kafka_sre_rag/tools/collectors.py",
       "line": 30,
       "title": "Bandit B404: blacklist",
@@ -3673,6 +3688,19 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B404",
+      "file": "tests/test_installer_m9.py",
+      "line": 9,
+      "title": "Bandit B404: blacklist",
+      "snippet": "8 import shutil 9 import subprocess 10 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
       "file": "tests/test_kb_build_frames.py",
       "line": 9,
       "title": "Bandit B404: blacklist",
@@ -4402,9 +4430,9 @@
       "severity": "low",
       "rule": "Bandit B603",
       "file": "installer/core.py",
-      "line": 301,
+      "line": 433,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
-      "snippet": "300 try: 301 out = subprocess.run([\"sysctl\", \"-n\", \"hw.memsize\"], capture_output=True, text=True, timeout=10).stdout 302 return int(out.strip()) / 2 ** 30",
+      "snippet": "432 try: 433 out = subprocess.run([\"sysctl\", \"-n\", \"hw.memsize\"], capture_output=True, text=True, timeout=10).stdout 434 return int(out.strip()) / 2 ** 30",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -4415,9 +4443,22 @@
       "severity": "low",
       "rule": "Bandit B603",
       "file": "installer/core.py",
-      "line": 330,
+      "line": 462,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
-      "snippet": "329 def run(self, cmd, cwd=None, env=None): 330 return subprocess.run(cmd, cwd=cwd or self.root, env=env).returncode 331",
+      "snippet": "461 def run(self, cmd, cwd=None, env=None): 462 return subprocess.run(cmd, cwd=cwd or self.root, env=env).returncode 463",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "installer/manifest.py",
+      "line": 334,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "333 def _git(repo, args): 334 r = subprocess.run([\"git\", \"-C\", str(repo), \"--no-pager\", *args], capture_output=True) 335 return r.returncode, r.stdout",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -5887,6 +5928,45 @@
       "line": 1062,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
       "snippet": "1061 for rel in m[\"runtime\"][\"files\"]: 1062 write(shipped / rel, subprocess.run([\"git\", \"-C\", str(ROOT), \"show\", f\"{m['runtime']['commit']}:{rel}\"], 1063 captur",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "tests/test_installer_m9.py",
+      "line": 31,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "30 \"-C\", str(repo), *args] 31 subprocess.run(cmd, check=True, capture_output=True) 32",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "tests/test_installer_m9.py",
+      "line": 35,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "34 def commit_sha(repo): 35 return subprocess.run([\"git\", \"-C\", str(repo), \"rev-parse\", \"HEAD\"], check=True, capture_output=True, 36 text=True).stdout.strip() 3",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "tests/test_installer_m9.py",
+      "line": 641,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "640 write(self.repo / \"scripts/build_m9_index.py\", b\"# build\\n\") 641 subprocess.run([\"git\", \"init\", \"-b\", \"main\", str(self.repo)], check=True, capture_output=Tr",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -9550,9 +9630,9 @@
       "severity": "low",
       "rule": "Bandit B606",
       "file": "installer/__main__.py",
-      "line": 32,
+      "line": 38,
       "title": "Bandit B606: start_process_with_no_shell",
-      "snippet": "31 if env.venv_python().exists() and (force or Path(sys.prefix).resolve() != (env.root / \".venv\").resolve()): 32 os.execv(py, [py, \"-m\", \"installer\", *argv]) 33",
+      "snippet": "37 if env.venv_python().exists() and (force or Path(sys.prefix).resolve() != (env.root / \".venv\").resolve()): 38 os.execv(py, [py, \"-m\", \"installer\", *argv]) 39",
       "meaning": "Starting a process without a shell.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -9563,9 +9643,22 @@
       "severity": "low",
       "rule": "Bandit B607",
       "file": "installer/core.py",
-      "line": 301,
+      "line": 433,
       "title": "Bandit B607: start_process_with_partial_path",
-      "snippet": "300 try: 301 out = subprocess.run([\"sysctl\", \"-n\", \"hw.memsize\"], capture_output=True, text=True, timeout=10).stdout 302 return int(out.strip()) / 2 ** 30",
+      "snippet": "432 try: 433 out = subprocess.run([\"sysctl\", \"-n\", \"hw.memsize\"], capture_output=True, text=True, timeout=10).stdout 434 return int(out.strip()) / 2 ** 30",
+      "meaning": "Starting a process with a partial executable path",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B607",
+      "file": "installer/manifest.py",
+      "line": 334,
+      "title": "Bandit B607: start_process_with_partial_path",
+      "snippet": "333 def _git(repo, args): 334 r = subprocess.run([\"git\", \"-C\", str(repo), \"--no-pager\", *args], capture_output=True) 335 return r.returncode, r.stdout",
       "meaning": "Starting a process with a partial executable path",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -10138,6 +10231,32 @@
       "line": 1062,
       "title": "Bandit B607: start_process_with_partial_path",
       "snippet": "1061 for rel in m[\"runtime\"][\"files\"]: 1062 write(shipped / rel, subprocess.run([\"git\", \"-C\", str(ROOT), \"show\", f\"{m['runtime']['commit']}:{rel}\"], 1063 captur",
+      "meaning": "Starting a process with a partial executable path",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B607",
+      "file": "tests/test_installer_m9.py",
+      "line": 35,
+      "title": "Bandit B607: start_process_with_partial_path",
+      "snippet": "34 def commit_sha(repo): 35 return subprocess.run([\"git\", \"-C\", str(repo), \"rev-parse\", \"HEAD\"], check=True, capture_output=True, 36 text=True).stdout.strip() 3",
+      "meaning": "Starting a process with a partial executable path",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B607",
+      "file": "tests/test_installer_m9.py",
+      "line": 641,
+      "title": "Bandit B607: start_process_with_partial_path",
+      "snippet": "640 write(self.repo / \"scripts/build_m9_index.py\", b\"# build\\n\") 641 subprocess.run([\"git\", \"init\", \"-b\", \"main\", str(self.repo)], check=True, capture_output=Tr",
       "meaning": "Starting a process with a partial executable path",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -18589,6 +18708,19 @@
       "tool": "privacy",
       "severity": "info",
       "rule": "pii-email",
+      "file": "tests/test_installer_m9.py",
+      "line": 1,
+      "title": "pii-email: docs: 1 address(es) in tests/test_installer_m9.py",
+      "snippet": "d***@example.com",
+      "meaning": "Docs publish these email addresses (contact/maintainer info); confirm they are meant to be public.",
+      "evidence": "static",
+      "remediation": "move the value to config/env, or mark it as an example so the rule can ignore it",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "privacy",
+      "severity": "info",
+      "rule": "pii-email",
       "file": "tests/test_verify_public_tree.py",
       "line": 1,
       "title": "pii-email: docs: 1 address(es) in tests/test_verify_public_tree.py",
@@ -18951,12 +19083,12 @@
       }
     }
   ],
-  "raw_findings_count": 1351,
+  "raw_findings_count": 1361,
   "notes": [
     "guarddog: no python/npm package manifest at repo root (skipped)",
     "suppressed 3 finding(s) via .repobeagleignore: Code reads secrets/credentials near a network call, Vulnerable dependency",
     "AI review skipped (set BEAGLE_LLM_URL to enable; REPO_GUARD_LLM_URL also accepted)",
-    "owners: 1332 finding(s) routed via CODEOWNERS, 3 unowned"
+    "owners: 1342 finding(s) routed via CODEOWNERS, 3 unowned"
   ],
   "recommended_actions": [
     "Read the listed findings before trusting it; most may be benign, but confirm each.",
