@@ -1,4 +1,8 @@
-"""Command line of installer A: `python3 -m installer [--dry-run] [--repair] [--mirror DIR] [check | launch]`."""
+"""Command line: `python3 -m installer [--dry-run] [--repair] [--mirror DIR] [--manifest PATH] [--with-re-model] [check | launch]`.
+
+The default manifest is v4.1.0. check and launch honor an explicit --manifest. When it is omitted they
+read the manifest work/INSTALLED.json names, and fall back to this default when that record names none
+(a v4.1.0 install from before the manifest field)."""
 import argparse
 import json
 import os
@@ -21,6 +25,8 @@ def build_parser():
     ap.add_argument("--model-dir", help="where the model folder is (default: models/gemma-4-31b-it-4bit, "
                     "or <mirror>/model)")
     ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.1.0.json")
+    ap.add_argument("--with-re-model", action="store_true",
+                    help="with a schema-2 manifest, also install the v4.1.0 model (RE). Without it, an M9 install does not")
     return ap
 
 
@@ -46,16 +52,22 @@ def main(argv=None, env=None, execve=os.execve, reexec=True):
                 print(f"note: the release manifest is not filled in yet ({len(nulls)} values); a real run refuses until it is.")
             print("dry run: nothing was downloaded or written.")
             return 0
-        m = core.load_manifest(a.manifest)
+        if a.command in ("check", "launch"):
+            m = core.manifest_for_installed(env.root, a.manifest)
+        else:
+            m = core.load_manifest(a.manifest)
+        core.configure_env(env, m, explicit_model_dir=bool(a.model_dir))
         if a.command == "check":
             core.check_assets(env, m)
-            core.check_server(env)
+            core.check_release_setting(env, m)
+            core.check_server(env, m)
             print("ok: every asset matches the release manifest and the model is served.")
             return 0
         if a.command == "launch":
             core.launch(env, m, execve)
             return 0
-        inst = Installer(env, m, repair=a.repair)
+        recorded = a.manifest or str(core.HERE / core.MANIFEST_NAME)
+        inst = Installer(env, m, repair=a.repair, manifest_path=recorded, with_re_model=a.with_re_model)
         inst.after_venv = (lambda: reexec_in_venv(env, argv, force=inst.venv_rebuilt)) if reexec else None
         return inst.run()
     except InstallError as e:

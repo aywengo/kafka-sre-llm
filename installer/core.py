@@ -111,6 +111,138 @@ def load_manifest(path=None):
     return m
 
 
+def is_m9(m):
+    """Schema 2 is the M9 release. Schema 1 (v4.1.0 and the tests' fixtures) stays on the path below."""
+    return isinstance(m, dict) and m.get("schema") == 2
+
+
+def model_id_of(m):
+    """The model the server must serve. Schema 1 keeps the constant; schema 2 reads the manifest (ruling C3)."""
+    if is_m9(m):
+        return m["model"]["omlx_model_id"]
+    return MODEL_ID
+
+
+def configure_env(env, m, explicit_model_dir=False):
+    """Schema 2's default model folder is models/<omlx_model_id>. A mirror still verifies the model in place,
+    and an explicit --model-dir is left as the caller set it. Schema 1 is untouched."""
+    if explicit_model_dir or env.mirror is not None or not is_m9(m):
+        return
+    env.model_dir = env.root / "models" / m["model"]["omlx_model_id"]
+
+
+def index_m9_spec(m):
+    """The label-shaped block check_index_m9 reads, taken from the manifest's index_m9 and v3 index blocks."""
+    b, pin = m["index_m9"], m["index_m9"]["pin_file"]
+    return {"path": b["install_to"], "sha256": b["sha256"], "chunks": b["chunks"], "header_format": b["header_format"],
+            "pin_file": {"path": pin["install_to"], "sha256": pin["sha256"]},
+            "base": {"path": m["index"]["install_to"], "sha256": m["index"]["sha256"]}}
+
+
+def frames_spec(m):
+    """The label-shaped block check_frames_pinned reads. Off, or a block that is neither on nor off, is passed through."""
+    fr = m.get("frames")
+    if not isinstance(fr, dict) or fr.get("enabled") is not True:
+        return fr
+    install_to = str(fr["install_to"]).rstrip("/")
+    record = fr["record"]
+    rec_rel = record if "/" in str(record) else install_to + "/" + record
+    return {"enabled": True, "record": rec_rel, "record_sha256": fr["record_sha256"], "file_sha256": fr["sha256"],
+            "count": fr["count"], "rules_version": fr["rules_version"], "schema_sha256": fr["schema_sha256"]}
+
+
+def named_manifest_path(root):
+    """The manifest path work/INSTALLED.json records, or None when the record names none (a v4.1.0 install)."""
+    try:
+        rec = json.loads((Path(root) / INSTALLED_REL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    named = rec.get("manifest") if isinstance(rec, dict) else None
+    if not isinstance(named, str) or not named.strip():
+        return None
+    path = Path(named)
+    if not path.is_absolute():
+        path = Path(root) / named
+    return path
+
+
+def manifest_for_installed(root, explicit=None):
+    """check and launch: an explicit --manifest wins. Otherwise the manifest INSTALLED.json names, and when that
+    record names none (a v4.1.0 install that predates the field) the default manifest_v4.1.0.json."""
+    if explicit is not None:
+        return load_manifest(explicit)
+    return load_manifest(named_manifest_path(root))
+
+
+def record_manifest_name(root, path):
+    """A path to store in INSTALLED.json: relative to the checkout when it lives there."""
+    if not path:
+        return None
+    raw = Path(path)
+    if not raw.is_absolute():
+        raw = Path(root) / raw
+    try:
+        return raw.resolve().relative_to(Path(root).resolve()).as_posix()
+    except (OSError, ValueError):
+        return str(raw)
+
+
+def re_manifest_path():
+    """The v4.1.0 manifest, used only when --with-re-model asks for RE's model beside an M9 install."""
+    return HERE / MANIFEST_NAME
+
+
+def check_release_setting(env, m):
+    """Schema 2, at check only: exit 2 when REL differs from the effective default of configuration M9.
+
+    The effective default is the label record's gate when both of its values are filled, otherwise the code
+    default (block, measured), the same order labels._effective_default uses. A difference from the label with
+    no Owner decision is also a difference. Schema 1 has no release setting and is not checked."""
+    if not is_m9(m):
+        return
+    path = Path(env.root) / "kafka_sre_rag" / "label_m9.json"
+    try:
+        defn = json.loads(path.read_text(encoding="utf-8"))
+        gate = defn["gate"]
+        lab = (gate.get("mode"), gate.get("retry_rule"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise InstallError("error: the release manifest has a gate setting, but the label M9 record cannot be read")
+    eff = lab if lab[0] is not None and lab[1] is not None else ("block", "measured")
+    block = m.get("safety_gate") if isinstance(m.get("safety_gate"), dict) else {}
+    rel = (block.get("mode"), block.get("retry_rule"))
+    owner = block.get("owner_decision")
+    decided = isinstance(owner, str) and owner.strip() != ""
+    refused = rel != lab and not decided
+    if rel != eff or refused:
+        raise InstallError("error: the release setting differs from the effective default of configuration M9.")
+
+
+def _m9_builder():
+    """scripts/build_m9_index.py, loaded from this installer. The file is importable; scripts/ is not a package."""
+    import importlib.util
+    path = ROOT / "scripts" / "build_m9_index.py"
+    mod = sys.modules.get("build_m9_index")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("build_m9_index", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["build_m9_index"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def derive_m9_index(index_path, expected_sha256, sources_yaml, out_dir):
+    """Derive the M9 index from the verified v3 file. Nothing is downloaded (the Architect's A7)."""
+    mod = _m9_builder()
+    try:
+        return mod.build_index(index_path, expected_sha256, sources_yaml, out_dir=out_dir)
+    except mod.BuildError as err:
+        raise InstallError("error: the M9 index could not be derived (%s). Run the installer with --repair while online."
+                           % err, "differs")
+    except FileNotFoundError:
+        raise InstallError("error: the M9 index could not be derived (a source file is missing). "
+                           "Run the installer again while online.", "missing")
+
+
 def hf_cache_dir():
     home = Path(os.environ.get("HF_HOME", Path.home() / ".cache/huggingface"))
     return Path(os.environ.get("HF_HUB_CACHE", home / "hub"))
@@ -373,6 +505,46 @@ class Env:
         from huggingface_hub import snapshot_download
         snapshot_download(m["model"]["repo"], revision=m["model"]["revision"], local_dir=str(self.model_dir))
 
+    def fetch_frames(self, dest, m):
+        """The frames file and its record: from the mirror's frames/ folder, or the pinned dataset. The caller checks them.
+        Tests mock this, or pass a mirror; nothing here runs unless the frames are on."""
+        fr, src = m["frames"], m["frames"]["source"]
+        dest = Path(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        names = [fr["file"], fr["record"]]
+        folder_name = src.get("folder") or "frames"
+        if self.mirror:
+            folder = self.mirror / folder_name
+            if not folder.is_dir():
+                raise InstallError("error: the mirror has no %s/ folder." % folder_name, "missing")
+            for name in names:
+                f = folder / name
+                if not f.is_file():
+                    raise InstallError("error: %s is missing. Run the installer again while online." % name, "missing")
+                put_file(f, dest / name)
+            return
+        tmp = dest.parent / ".fetch_frames"
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            from huggingface_hub import snapshot_download
+            snapshot_download(src["repo"], repo_type=src.get("repo_type") or "dataset", revision=src["revision"],
+                              local_dir=str(tmp))
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise InstallError("error: the frames could not be downloaded from the dataset %s at revision %s. "
+                               "Check the network connection and run the installer again while online."
+                               % (src["repo"], str(src["revision"])[:8]), "missing")
+        try:
+            for name in names:
+                f = tmp / folder_name / name
+                if not f.is_file():
+                    f = tmp / name
+                if not f.is_file():
+                    raise InstallError("error: %s is missing. Run the installer again while online." % name, "missing")
+                put_file(f, dest / name)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def fetch_catalogues(self, dest):
         """Build them from the pinned sources (network during setup only), or copy the mirror's built set when
         the mirror has one."""
@@ -421,31 +593,49 @@ def check_model(env, m):
         raise InstallError(msg_model_file_missing(name, mm["repo"], mm["revision"]), "missing")
 
 
-def check_server(env):
-    if MODEL_ID not in env.list_models():
-        raise InstallError(msg_server_model())
+def check_server(env, m=None):
+    mid = model_id_of(m) if m is not None else MODEL_ID
+    if mid not in env.list_models():
+        raise InstallError(msg_server_model(mid))
 
 
 def check_assets(env, m):
     """The offline check of every asset, in the order of the plan. The runtime's `verify` is not enough: it
-    passes with no reranker cache and no catalogues, and it exits 1 on a mismatch."""
+    passes with no reranker cache and no catalogues, and it exits 1 on a mismatch.
+
+    Schema 2 adds the derived M9 index, the frames and the ontology. check_ontology is hash-only and lives in
+    kafka_sre_rag/assets.py, which imports only the standard library, so it runs under the system Python before
+    .venv exists. check_frames_pinned imports kb_frames lazily; that import tree is the standard library too
+    (assets.py records why)."""
     check_venv(env)
     check_index(env.root, m)
+    if is_m9(m):
+        assets.check_index_m9(env.root, index_m9_spec(m))
     check_entries(env.root, m)
+    if is_m9(m):
+        assets.check_frames_pinned(env.root, frames_spec(m))
     check_reranker(env, m)
     check_catalogues(env.root, m)
     check_model(env, m)
+    if is_m9(m):
+        assets.check_ontology(env.root, m["ontology"]["provenance_sha256"])
 
 
 # ---- the installer
 class Installer:
-    def __init__(self, env, manifest, out=None, repair=False, after_venv=None):
+    def __init__(self, env, manifest, out=None, repair=False, after_venv=None, manifest_path=None, with_re_model=False):
         self.env, self.m, self.repair = env, manifest, repair
+        self.manifest_path, self.with_re_model = manifest_path, with_re_model
         self.venv_rebuilt = False     # True when this run made a new .venv: the process must re-execute under it
         self.out = out or (lambda text: print(text, flush=True))      # a line per step, at once, also into a pipe
         self.after_venv = after_venv      # the CLI re-executes under .venv/bin/python here (huggingface_hub lives there)
 
     def plan(self):
+        if is_m9(self.m):
+            return self.plan_m9()
+        return self.plan_re()
+
+    def plan_re(self):
         m = self.m
         unset = "(filled in at release)"
         r8 = lambda k: str(m[k]["revision"])[:8] if m[k]["revision"] else unset
@@ -467,6 +657,49 @@ class Installer:
             "launcher: ./kafka-sre.sh (offline variables set; chat with the flags of configuration RE)",
         ]
 
+    def plan_m9(self):
+        """Nine lines, the same count as v4.1.0. Nulls print as not yet filled so a dry run of the template works."""
+        m = self.m
+        unset = "(filled in at release)"
+
+        def rev(block):
+            r = (m.get(block) or {}).get("revision") if isinstance(m.get(block), dict) else None
+            return str(r)[:8] if r else unset
+
+        def repo(block):
+            r = (m.get(block) or {}).get("repo") if isinstance(m.get(block), dict) else None
+            return r or unset
+
+        model = m.get("model") if isinstance(m.get("model"), dict) else {}
+        mem = model.get("min_memory_gb") or MIN_MEM_GB
+        disk = model.get("min_disk_gb") or MIN_DISK_GB
+        mid = model.get("omlx_model_id") or unset
+        gate = m.get("safety_gate") if isinstance(m.get("safety_gate"), dict) else {}
+        mode = gate.get("mode") or unset
+        rule = gate.get("retry_rule") or unset
+        fr = m.get("frames") if isinstance(m.get("frames"), dict) else {}
+        if fr.get("enabled") is False:
+            frames = "frames: off (pinned off)"
+        elif fr.get("enabled") is True:
+            frames = "frames fetched from the pinned source and checked"
+        else:
+            frames = "frames (filled in at release)"
+        return [
+            f"preflight: Apple Silicon, macOS >= {MIN_MACOS[0]}, memory >= {mem} GB, free disk >= {disk} GB, "
+            f"Python 3.12 or 3.13, oMLX reachable at OMLX_URL, model {mid}",
+            f"venv: .venv and pip install --require-hashes --only-binary :all: -r {LOCK_NAME} (every wheel's sha256 is checked; "
+            "an earlier .venv is set aside, not deleted)",
+            f"index: v3 {repo('index')} (dataset) at {rev('index')} -> {INDEX_REL}, then the M9 index derived by "
+            f"scripts/build_m9_index.py into work/m9/index/ (never downloaded); entries as in v4.1.0; {frames}",
+            f"reranker: {repo('reranker')} at {rev('reranker')} into the Hugging Face cache; every file checked",
+            f"catalogues: fetch_sources.py, fetch_catalogue_sources.py, build_catalogues.py -> {CATALOGUES_REL}; hash checked",
+            f"model: {repo('model')} at {rev('model')} ({model.get('build') or 'DWQ-4'}); every file's sha256 checked",
+            f"server: the model list of oMLX must serve {mid} (loading it in oMLX is your step)",
+            f"verify: python -m kafka_sre_rag verify, then check_ontology, then {INSTALLED_REL}",
+            f"launcher: ./kafka-sre.sh (offline variables set; chat with the flags of configuration M9; "
+            f"safety gate {mode}, {rule})",
+        ]
+
     def say(self, n, name, text):
         self.out(f"[{n}/9] {name}: {text}")
 
@@ -476,15 +709,33 @@ class Installer:
         if self.after_venv:
             self.after_venv()
         self.index()
+        if is_m9(self.m):
+            self.index_m9()
         self.entries()
+        if is_m9(self.m):
+            self.frames()
         self.reranker()
         self.catalogues()
         self.model()
-        check_server(self.env)
-        self.say(7, "server", f"{MODEL_ID} is served")
+        if self.with_re_model and is_m9(self.m):
+            self.install_re_model()
+        mid = model_id_of(self.m)
+        check_server(self.env, self.m)
+        self.say(7, "server", f"{mid} is served")
         self.verify()
         self.say(9, "launcher", "run ./kafka-sre.sh to open the chat (the network is not used after setup)")
         return 0
+
+    def _floors(self):
+        """Schema 1: the constants, including the smaller disk floor when a mirror verifies the model in place.
+        Schema 2: the manifest's model block (memory and the model's name). A mirror verifies the model in place
+        and does not copy it, so the smaller disk floor applies on schema 2 as well."""
+        if not is_m9(self.m):
+            need = MIN_DISK_GB_MIRROR if self.env.mirror else MIN_DISK_GB
+            return MIN_MEM_GB, need, MODEL_ID
+        model = self.m["model"]
+        need = MIN_DISK_GB_MIRROR if self.env.mirror else model["min_disk_gb"]
+        return model["min_memory_gb"], need, model["omlx_model_id"]
 
     def preflight(self):
         e = self.env
@@ -494,10 +745,10 @@ class Installer:
         mac = tuple(e.macos_version())
         if mac and mac < MIN_MACOS:
             raise InstallError(msg_macos(".".join(map(str, mac))))
-        if e.memory_gb() < MIN_MEM_GB - 0.5:
-            raise InstallError(f"error: {MIN_MEM_GB} GB of memory or more is needed for {MODEL_ID} "
+        mem_gb, need, model_name = self._floors()
+        if e.memory_gb() < mem_gb - 0.5:
+            raise InstallError(f"error: {mem_gb} GB of memory or more is needed for {model_name} "
                                f"(found {e.memory_gb():.0f} GB).")
-        need = MIN_DISK_GB_MIRROR if e.mirror else MIN_DISK_GB
         if e.free_disk_gb(e.root) < need:
             raise InstallError(f"error: at least {need} GB of free disk is needed (found {e.free_disk_gb(e.root):.0f} GB).")
         py = tuple(e.python_version())
@@ -666,6 +917,78 @@ class Installer:
         check_model(e, m)
         self.say(6, "model", "downloaded; every file matches")
 
+    def index_m9(self):
+        """Derive the M9 index from the v3 file that step 3 just verified. --repair redoes only this part."""
+        root, m = self.env.root, self.m
+        spec = index_m9_spec(m)
+        try:
+            assets.check_index_m9(root, spec)
+            return self.say(3, "index", "M9 index already derived and matching, skipped")
+        except InstallError as err:
+            if err.kind == "" or (err.kind == "differs" and not self.repair):
+                raise
+        derive_m9_index(root / INDEX_REL, m["index"]["sha256"], root / "sources.yaml", root / "work" / "m9" / "index")
+        assets.check_index_m9(root, spec)
+        self.say(3, "index", "M9 index derived by scripts/build_m9_index.py from the verified v3 file")
+
+    def frames(self):
+        """Frames on: fetch or copy, then check_frames_pinned. Frames off: one line, and nothing is fetched.
+        --repair replaces only the frames files."""
+        e, m, root = self.env, self.m, self.env.root
+        spec = frames_spec(m)
+        if isinstance(spec, dict) and spec.get("enabled") is False:
+            assets.check_frames_pinned(root, spec)
+            self.out("[3/9] frames: off (pinned off)")
+            return
+        try:
+            assets.check_frames_pinned(root, spec)
+            return self.say(3, "frames", "already installed and matching, skipped")
+        except InstallError as err:
+            if err.kind == "" or (err.kind != "missing" and not self.repair):
+                raise
+        dest = root / m["frames"]["install_to"]
+        if self.repair:
+            for name in (m["frames"].get("file"), m["frames"].get("record")):
+                if not name:
+                    continue
+                p = dest / name
+                if p.is_file() or p.is_symlink():
+                    p.unlink()
+        e.fetch_frames(dest, m)
+        assets.check_frames_pinned(root, frames_spec(m))
+        if e.mirror:
+            came = "copied from the mirror"
+        else:
+            src = m["frames"]["source"]
+            came = "downloaded from %s at %s" % (src["repo"], str(src["revision"])[:8])
+        self.say(3, "frames", "%s; check_frames_pinned passed" % came)
+
+    def install_re_model(self):
+        """RE's model, only when asked. The M9 model stays the one step 6 already installed.
+
+        A mirror verifies the M9 model in place and does not fetch, so --with-re-model is refused before any
+        file is touched. A differing file is refused the same way as step 6 when --repair is off, including
+        when another file of the same model is missing."""
+        if self.env.mirror:
+            raise InstallError("error: --with-re-model cannot be used with --mirror. "
+                               "A mirror verifies the model in place and does not fetch RE's model.")
+        re_m = load_manifest(re_manifest_path())
+        saved = self.env.model_dir
+        self.env.model_dir = self.env.root / "models" / re_m["model"]["omlx_model_id"]
+        try:
+            bad = bad_model_files(self.env, re_m)
+            differs = [n for n, why in bad if why == "differs"]
+            if differs and not self.repair:
+                check_model(self.env, re_m)             # raises: delete it and run the installer again
+            if bad:
+                for n in differs:
+                    (self.env.model_dir / n).unlink()
+                self.env.fetch_model(re_m)
+                check_model(self.env, re_m)
+        finally:
+            self.env.model_dir = saved
+        self.say(6, "model", "RE model installed on request")
+
     def verify(self):
         e, m, root = self.env, self.m, self.env.root
         check_assets(e, m)
@@ -675,6 +998,17 @@ class Installer:
                 "release": m.get("release"), "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "python": ".".join(map(str, e.python_version())), "machine": " ".join(e.machine()),
                 "model_id": MODEL_ID, "mirror": bool(e.mirror), "lock_sha256": sha256_file(root / LOCK_NAME)}
+        named = record_manifest_name(root, self.manifest_path)
+        if named:
+            info["manifest"] = named
+        if is_m9(m):
+            fr = m.get("frames") if isinstance(m.get("frames"), dict) else {}
+            gate = m["safety_gate"]
+            info.update(config=m.get("config"), model_id=m["model"]["omlx_model_id"],
+                        frames=fr.get("enabled") is True,
+                        safety_gate={"mode": gate["mode"], "retry_rule": gate["retry_rule"]},
+                        label_sha256=m["label"]["definition_sha256"],
+                        runtime_commit=m["runtime"]["commit"])
         wheels, _ = pip_report_wheels(root / PIP_REPORT_REL, read_lock(root))
         if wheels:
             info["wheels"] = {n: h for n, _, h in sorted(wheels)}
@@ -695,8 +1029,13 @@ def launch_env(m, base=None):
 
 
 def launch(env, m, execve=os.execve):
-    """The offline check first; `chat` starts only when every asset is verified and the model is served."""
+    """The offline check first; `chat` starts only when every asset is verified and the model is served.
+    Under configuration M9 a set KSRE_ONTOLOGY_PATH refuses the launch (the Architect's A5). The argv and the
+    environment come from the manifest's launch block."""
+    if is_m9(m) and os.environ.get("KSRE_ONTOLOGY_PATH"):
+        raise InstallError("error: KSRE_ONTOLOGY_PATH is set: under --config M9 the ontology is the pinned copy in "
+                           "kafka_sre_rag/ontology (A5); unset it")
     check_assets(env, m)
-    check_server(env)
+    check_server(env, m)
     cmd = launch_command(m, env.venv_python())
     execve(cmd[0], cmd, launch_env(m))
