@@ -1,7 +1,8 @@
 """Command line: `python3 -m installer [--dry-run] [--repair] [--mirror DIR] [--manifest PATH] [--with-re-model] [check | launch]`.
 
-The default manifest is v4.1.0. check and launch read the manifest work/INSTALLED.json names, and fall back
-to this default when that record names none (a v4.1.0 install from before the manifest field)."""
+The default manifest is v4.1.0. check and launch honor an explicit --manifest. When it is omitted they
+read the manifest work/INSTALLED.json names, and fall back to this default when that record names none
+(a v4.1.0 install from before the manifest field)."""
 import argparse
 import json
 import os

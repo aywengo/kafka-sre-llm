@@ -319,6 +319,17 @@ def _argv_has(argv, flag, value):
     return any(argv[i] == flag and i + 1 < len(argv) and argv[i + 1] == value for i in range(len(argv)))
 
 
+def _plain_rel(rel):
+    """A non-empty relative path: no absolute path, no '..', no backslash and no NUL."""
+    return isinstance(rel, str) and bool(rel) and "\\" not in rel and "\x00" not in rel \
+        and not Path(rel).is_absolute() and ".." not in Path(rel).parts
+
+
+def _header_suffix(header):
+    """The exact text scripts/build_m9_index.py inserts before a row's final '}'."""
+    return ', "header": ' + json.dumps(header, ensure_ascii=False, separators=(", ", ": "), sort_keys=True)
+
+
 def _git(repo, args):
     r = subprocess.run(["git", "-C", str(repo), "--no-pager", *args], capture_output=True)
     return r.returncode, r.stdout
@@ -364,11 +375,10 @@ def _check_m9_index(label, v3_raw, m9_raw, pin_raw):
         if not isinstance(header, str) or not header:
             raise ManifestError("a row of the M9 index lacks header")
         pos = ml.rfind("}")
-        marker = ', "header": '
-        i = ml.rfind(marker)
-        if i < 0 or pos < 0 or i > pos:
+        suffix = _header_suffix(header)
+        if pos < len(suffix) or ml[pos - len(suffix):pos] != suffix:
             raise ManifestError("the round trip fails")
-        one = ml[:i] + ml[pos:]
+        one = ml[:pos - len(suffix)] + ml[pos:]
         if one != vl:
             raise ManifestError("the round trip fails")
         stripped.append(one)
@@ -389,12 +399,20 @@ def _check_frames(label, frames_dir, frames_off, frames_repo, frames_revision):
         return {"enabled": False, "reason": FRAMES_OFF_REASON}
     if enabled is not True:
         raise ManifestError("the frames are neither on nor off")
+    for key in ("file_sha256", "count", "record_sha256", "rules_version", "schema_sha256"):
+        if fr.get(key) is None:
+            raise ManifestError("label kb.frames.%s is null" % key)
     folder = Path(frames_dir)
     try:
         rec_raw = (folder / "RECORD.json").read_bytes()
         rec = json.loads(rec_raw.decode("utf-8"))
+    except (OSError, ValueError, TypeError):
+        raise ManifestError("the frames sha256 differs from the record")
+    if not isinstance(rec, dict) or not _plain_rel(rec.get("file")):
+        raise ManifestError("the frames file is not a plain relative path")
+    try:
         data = (folder / rec["file"]).read_bytes()
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, TypeError):
         raise ManifestError("the frames sha256 differs from the record")
     got = _sha256_bytes(data)
     if got != rec.get("sha256"):
@@ -402,13 +420,21 @@ def _check_frames(label, frames_dir, frames_off, frames_repo, frames_revision):
     count = sum(1 for line in data.splitlines() if line.strip())
     if count != rec.get("frames"):
         raise ManifestError("the frames count differs from the record")
-    if fr.get("file_sha256") not in (None, got) or fr.get("count") not in (None, count):
-        raise ManifestError("the frames sha256 differs from the record")
+    rec_sha = _sha256_bytes(rec_raw)
+    if fr["record_sha256"] != rec_sha:
+        raise ManifestError("RECORD.json's sha256 differs from the label record")
+    if rec.get("rules_version") != fr["rules_version"]:
+        raise ManifestError("rules_version differs from the label record")
+    if rec.get("frame_schema_sha256") != fr["schema_sha256"]:
+        raise ManifestError("frame_schema_sha256 differs from the label record")
+    if fr["file_sha256"] != got:
+        raise ManifestError("file_sha256 differs from the label record")
+    if fr["count"] != count:
+        raise ManifestError("count differs from the label record")
     need(HEX40.fullmatch(frames_revision or "") and frames_repo, "the frames source revision must be a full 40-character commit")
     return {"enabled": True, "install_to": "work/m9/frames", "file": rec["file"], "sha256": got, "count": count,
-            "record": "RECORD.json", "record_sha256": _sha256_bytes(rec_raw),
-            "rules_version": fr.get("rules_version") or rec.get("rules_version"),
-            "schema_sha256": fr.get("schema_sha256") or rec.get("frame_schema_sha256"),
+            "record": "RECORD.json", "record_sha256": rec_sha,
+            "rules_version": fr["rules_version"], "schema_sha256": fr["schema_sha256"],
             "source": {"kind": "hf_dataset", "repo": frames_repo, "repo_type": "dataset",
                        "revision": frames_revision, "folder": "frames"}}
 
@@ -492,6 +518,9 @@ def generate_m9(template, label, frozen, index_dir, dataset_revision, reranker_s
     m["ontology"] = {"dir": "kafka_sre_rag/ontology", "provenance_sha256": prov_sha,
                      "source_commit": prov.get("source_commit"), "files": prov["files"]}
 
+    from kafka_sre_rag.safety_gate import MODES, RETRY_RULES
+    need(gate_mode in MODES, "the safety gate mode must be one of %s" % ", ".join(MODES))
+    need(gate_retry in RETRY_RULES, "the safety retry rule must be one of %s" % ", ".join(RETRY_RULES))
     lab_mode = label["gate"]["mode"]
     lab_rule = label["gate"]["retry_rule"]
     same = (gate_mode, gate_retry) == (lab_mode, lab_rule)
@@ -527,7 +556,7 @@ def generate_m9(template, label, frozen, index_dir, dataset_revision, reranker_s
 
     argv = (m.get("launch") or {}).get("argv")
     need(isinstance(argv, list) and _argv_has(argv, "--config", "M9"), "the launch argv lacks --config M9")
-    need(isinstance(argv, list) and M9_MODEL_ID in argv, "the launch argv lacks the model id")
+    need(isinstance(argv, list) and _argv_has(argv, "--model", M9_MODEL_ID), "the launch argv lacks the model id")
     m["launch"]["env"] = dict(OFFLINE_ENV)
 
     model = Path(model_dir)
@@ -546,6 +575,7 @@ def generate_m9(template, label, frozen, index_dir, dataset_revision, reranker_s
     need(isinstance(freeze, str) and freeze.strip(), "the freeze version is missing")
     need(runtime_tag, "the runtime tag is missing")
     m["release"] = release_name
+    need(label_path is not None, "the label path is missing")
     m["label"] = {"definition": "kafka_sre_rag/label_m9.json",
                   "definition_sha256": sha256_file(label_path), "freeze": freeze}
     m["runtime"] = {"tag": runtime_tag, "commit": runtime_commit, "label_commit": label_commit,

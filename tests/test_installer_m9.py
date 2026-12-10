@@ -238,11 +238,8 @@ class Happy(InstallBase):
         self.assertTrue(info["manifest"])
         rc, out, err, _ = self.go(["check"])
         self.assertEqual((rc, err), (0, ""), out)
-        # The default manifest is v4.1.0. check must not use it: these files would not match.
+        # The default manifest is v4.1.0. With no --manifest, check uses the one INSTALLED.json names.
         rc, out, err = cli_only(["check", "--root", str(self.root)], self.env())
-        self.assertEqual(rc, 0, err)
-        bogus = write(self.tmp / "other.json", json.dumps({"schema": 1, "omlx_build": None, "release": "nope"}))
-        rc, out, err = cli_only(["check", "--root", str(self.root), "--manifest", str(bogus)], self.env())
         self.assertEqual(rc, 0, err)
 
     def test_a_second_run_does_not_derive_again(self):
@@ -379,6 +376,115 @@ class Happy(InstallBase):
         rc, _, err, _ = self.go([])
         self.assertEqual(rc, 2)
         self.assertIn("the release manifest is not filled in", err)
+
+    def test_an_explicit_manifest_wins_over_the_installed_record(self):
+        self.install()
+        alt = json.loads(json.dumps(self.manifest))
+        alt["index"]["sha256"] = "0" * 64
+        bad = write(self.tmp / "other.json", json.dumps(alt))
+        rc, _, err = cli_only(["check", "--root", str(self.root), "--manifest", str(bad)], self.env())
+        self.assertEqual(rc, 2)
+        self.assertIn("does not match", err)
+        rc, _, err = cli_only(["check", "--root", str(self.root)], self.env())
+        self.assertEqual(rc, 0, err)
+        got = []
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["launch", "--root", str(self.root), "--manifest", str(bad)], env=self.env(),
+                          reexec=False, execve=lambda *a: got.append(a))
+        self.assertEqual(rc, 2)
+        self.assertEqual(got, [])
+        info = json.loads((self.root / "work/INSTALLED.json").read_text())
+        info.pop("manifest")
+        write(self.root / "work/INSTALLED.json", json.dumps(info))
+        self.assertIsNone(core.named_manifest_path(self.root))
+        fallback = core.manifest_for_installed(self.root, None)
+        shipped = json.loads((ROOT / "installer/manifest_v4.1.0.json").read_text())
+        self.assertEqual(fallback["schema"], shipped["schema"])
+        self.assertEqual(fallback["release"], shipped["release"])
+        honored = core.manifest_for_installed(self.root, str(self.mpath))
+        self.assertEqual(honored["schema"], 2)
+        self.assertEqual(honored["release"], "v9.9.9")
+
+    def _re_manifest(self):
+        return {"schema": 1, "release": "v4.1.0", "omlx_build": None,
+                "model": {"repo": "mlx-community/gemma-4-31b-it-4bit", "revision": MODEL_REV,
+                          "omlx_model_id": "gemma-4-31b-it-4bit",
+                          "files": {n: sha(b) for n, b in self.rel.model.items()}}}
+
+    def test_re_model_refuses_a_differing_file_when_another_is_missing(self):
+        re_path = write(self.tmp / "re.json", json.dumps(self._re_manifest()))
+        dest = self.root / "models" / "gemma-4-31b-it-4bit"
+        dest.mkdir(parents=True)
+        differing = dest / "config.json"
+        differing.write_bytes(b"not-the-file")
+        (dest / "model-00002-of-00002.safetensors").write_bytes(self.rel.model["model-00002-of-00002.safetensors"])
+        env = self.env()
+        inst = core.Installer(env, self.manifest, out=lambda text: None, with_re_model=True)
+        with mock.patch("installer.core.re_manifest_path", return_value=re_path):
+            with self.assertRaises(core.InstallError) as cm:
+                inst.install_re_model()
+        self.assertIn("sha256 differs", str(cm.exception))
+        self.assertEqual(differing.read_bytes(), b"not-the-file")
+        self.assertTrue((dest / "model-00002-of-00002.safetensors").is_file())
+        self.assertFalse((dest / "model-00001-of-00002.safetensors").exists())
+        self.assertNotIn("model", env.fetched)
+
+    def test_re_model_with_a_mirror_refuses_before_touching_files(self):
+        re_path = write(self.tmp / "re.json", json.dumps(self._re_manifest()))
+        dest = self.root / "models" / "gemma-4-31b-it-4bit"
+        dest.mkdir(parents=True)
+        differing = dest / "config.json"
+        differing.write_bytes(b"keep-me")
+        env = self.env()
+        env.mirror = self.rel.remote
+        inst = core.Installer(env, self.manifest, out=lambda text: None, repair=True, with_re_model=True)
+        with mock.patch("installer.core.re_manifest_path", return_value=re_path):
+            with self.assertRaises(core.InstallError) as cm:
+                inst.install_re_model()
+        self.assertIn("--with-re-model cannot be used with --mirror", str(cm.exception))
+        self.assertEqual(differing.read_bytes(), b"keep-me")
+        self.assertNotIn("model", env.fetched)
+        self.assertEqual(env.model_dir, self.root / "models" / "gemma-4-31b-it-4bit")
+
+    def test_schema2_mirror_uses_the_small_disk_floor(self):
+        env = self.env()
+        inst = core.Installer(env, self.manifest, out=lambda text: None)
+        self.assertEqual(inst._floors()[1], self.manifest["model"]["min_disk_gb"])
+        env.mirror = self.rel.remote
+        self.assertEqual(inst._floors(), (self.manifest["model"]["min_memory_gb"], core.MIN_DISK_GB_MIRROR, M9_ID))
+        env.disk = 4.0
+        inst.preflight()
+        env.disk = 2.0
+        with self.assertRaises(core.InstallError) as cm:
+            inst.preflight()
+        self.assertIn("at least %s GB" % core.MIN_DISK_GB_MIRROR, str(cm.exception))
+
+    def test_an_empty_error_kind_is_not_repaired_by_deriving_or_fetching(self):
+        self.manifest["index_m9"]["install_to"] = "/abs/chunks_m9.jsonl"
+        env = self.env()
+        inst = core.Installer(env, self.manifest, out=lambda text: None, repair=True)
+        with mock.patch("installer.core.derive_m9_index", side_effect=AssertionError("derived")):
+            with self.assertRaises(core.InstallError) as cm:
+                inst.index_m9()
+        self.assertEqual(cm.exception.kind, "")
+        self.manifest["index_m9"]["install_to"] = "work/m9/index/chunks_m9.jsonl"
+        self.manifest["frames"] = {"enabled": True, "install_to": "work/m9/frames", "file": "frames.jsonl",
+                                   "sha256": "a" * 64, "count": 1, "record": "/etc/RECORD.json",
+                                   "record_sha256": "b" * 64, "rules_version": "kbf-rules/3",
+                                   "schema_sha256": "c" * 64}
+        inst = core.Installer(env, self.manifest, out=lambda text: None, repair=True)
+        with self.assertRaises(core.InstallError) as cm:
+            inst.frames()
+        self.assertEqual(cm.exception.kind, "")
+        self.assertNotIn("frames", env.fetched)
+
+    def test_verify_checks_the_ontology_once(self):
+        _, env = self.install()
+        inst = core.Installer(env, self.manifest, out=lambda text: None)
+        with mock.patch("installer.core.assets.check_ontology", wraps=core.assets.check_ontology) as chk:
+            inst.verify()
+        self.assertEqual(chk.call_count, 1)
 
 
 def cli_only(args, env):
@@ -748,7 +854,13 @@ class Generator(unittest.TestCase):
         self.refuses("lacks --config M9")
         self.template["launch"]["argv"] = ["--config", "M9", "--model", "other"]
         self.refuses("lacks the model id")
+        self.template["launch"]["argv"] = ["--config", "M9", "--backend", M9_ID]
+        self.refuses("lacks the model id")
         self.template = json.loads((ROOT / "installer/manifest_template_m9.json").read_text())
+
+        self.refuses("safety gate mode", gate_mode="sideways", owner_decision="the Owner said so")
+        self.refuses("safety retry rule", gate_retry="twice", owner_decision="the Owner said so")
+        self.refuses("label path", label_path=None)
 
         self.refuses("DWQ-4", shard_table=None)
 
@@ -776,6 +888,58 @@ class Generator(unittest.TestCase):
         self.assertFalse(m["safety_gate"]["equals_label"])
         self.assertEqual(m["safety_gate"]["owner_decision"], "the Owner said so")
         self.assertEqual(m["safety_gate"]["label"], {"mode": "block", "retry_rule": "measured"})
+
+    def test_frames_on_requires_the_five_pins_and_a_plain_file_path(self):
+        kw = dict(frames_off=False, frames_dir=self.frames, frames_repo="owner/frames", frames_revision="a" * 40)
+        self.label = self._label(True)
+        for key in ("file_sha256", "count", "record_sha256", "rules_version", "schema_sha256"):
+            self.label["kb"]["frames"][key] = None
+            self.refuses("label kb.frames.%s is null" % key, **kw)
+            self.label = self._label(True)
+        self.label["kb"]["frames"]["record_sha256"] = "0" * 64
+        self.refuses("RECORD.json's sha256 differs from the label record", **kw)
+        self.label = self._label(True)
+        self.label["kb"]["frames"]["file_sha256"] = "0" * 64
+        self.refuses("file_sha256 differs from the label record", **kw)
+        self.label = self._label(True)
+        self.label["kb"]["frames"]["count"] = 9
+        self.refuses("count differs from the label record", **kw)
+
+        rec = json.loads((self.frames / "RECORD.json").read_text())
+        rec["rules_version"] = "kbf-rules/9"
+        (self.frames / "RECORD.json").write_text(json.dumps(rec))
+        self.label = self._label(True)
+        self.label["kb"]["frames"]["record_sha256"] = sha((self.frames / "RECORD.json").read_bytes())
+        self.refuses("rules_version differs from the label record", **kw)
+        rec["rules_version"] = "kbf-rules/3"
+        rec["frame_schema_sha256"] = "6" * 64
+        (self.frames / "RECORD.json").write_text(json.dumps(rec))
+        self.label = self._label(True)
+        self.label["kb"]["frames"]["record_sha256"] = sha((self.frames / "RECORD.json").read_bytes())
+        self.refuses("frame_schema_sha256 differs from the label record", **kw)
+
+        self.frames = self._frames_dir()
+        outside = self.tmp / "secret"
+        outside.write_bytes(b"secret\n")
+        rec = json.loads((self.frames / "RECORD.json").read_text())
+        rec["file"] = "../secret"
+        (self.frames / "RECORD.json").write_text(json.dumps(rec))
+        self.label = self._label(True)
+        self.refuses("not a plain relative path", **kw)
+        self.assertEqual(outside.read_bytes(), b"secret\n")
+
+    def test_the_header_suffix_is_the_one_the_builder_writes(self):
+        line = self.v3.decode().rstrip("\n")
+        header = "café"
+        suffix = ', "header": ' + json.dumps(header, ensure_ascii=False, separators=(", ", ": "), sort_keys=True)
+        good = (line[:-1] + suffix + "}\n").encode()
+        pin = json.loads(self.pin_path.read_text())
+        self.retarget(good, pin)
+        m = self.make()
+        self.assertEqual(m["index_m9"]["chunks"], 1)
+        wrong = (line[:-1] + ', "header": ' + json.dumps(header, ensure_ascii=True) + "}\n").encode()
+        self.retarget(wrong, json.loads(self.pin_path.read_text()))
+        self.refuses("round trip fails")
 
 
 if __name__ == "__main__":

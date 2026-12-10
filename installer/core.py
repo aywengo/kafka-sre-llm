@@ -167,12 +167,11 @@ def named_manifest_path(root):
 
 
 def manifest_for_installed(root, explicit=None):
-    """check and launch: the manifest INSTALLED.json names. No name, or a v4.1.0 install that predates the field:
-    today's file (the --manifest argument, otherwise manifest_v4.1.0.json)."""
-    named = named_manifest_path(root)
-    if named is None:
+    """check and launch: an explicit --manifest wins. Otherwise the manifest INSTALLED.json names, and when that
+    record names none (a v4.1.0 install that predates the field) the default manifest_v4.1.0.json."""
+    if explicit is not None:
         return load_manifest(explicit)
-    return load_manifest(named)
+    return load_manifest(named_manifest_path(root))
 
 
 def record_manifest_name(root, path):
@@ -729,12 +728,14 @@ class Installer:
 
     def _floors(self):
         """Schema 1: the constants, including the smaller disk floor when a mirror verifies the model in place.
-        Schema 2: the manifest's model block (memory, disk, and the model's name)."""
+        Schema 2: the manifest's model block (memory and the model's name). A mirror verifies the model in place
+        and does not copy it, so the smaller disk floor applies on schema 2 as well."""
         if not is_m9(self.m):
             need = MIN_DISK_GB_MIRROR if self.env.mirror else MIN_DISK_GB
             return MIN_MEM_GB, need, MODEL_ID
         model = self.m["model"]
-        return model["min_memory_gb"], model["min_disk_gb"], model["omlx_model_id"]
+        need = MIN_DISK_GB_MIRROR if self.env.mirror else model["min_disk_gb"]
+        return model["min_memory_gb"], need, model["omlx_model_id"]
 
     def preflight(self):
         e = self.env
@@ -924,7 +925,7 @@ class Installer:
             assets.check_index_m9(root, spec)
             return self.say(3, "index", "M9 index already derived and matching, skipped")
         except InstallError as err:
-            if err.kind == "differs" and not self.repair:
+            if err.kind == "" or (err.kind == "differs" and not self.repair):
                 raise
         derive_m9_index(root / INDEX_REL, m["index"]["sha256"], root / "sources.yaml", root / "work" / "m9" / "index")
         assets.check_index_m9(root, spec)
@@ -943,7 +944,7 @@ class Installer:
             assets.check_frames_pinned(root, spec)
             return self.say(3, "frames", "already installed and matching, skipped")
         except InstallError as err:
-            if err.kind != "missing" and not self.repair:
+            if err.kind == "" or (err.kind != "missing" and not self.repair):
                 raise
         dest = root / m["frames"]["install_to"]
         if self.repair:
@@ -963,18 +964,22 @@ class Installer:
         self.say(3, "frames", "%s; check_frames_pinned passed" % came)
 
     def install_re_model(self):
-        """RE's model, only when asked. The M9 model stays the one step 6 already installed."""
+        """RE's model, only when asked. The M9 model stays the one step 6 already installed.
+
+        A mirror verifies the M9 model in place and does not fetch, so --with-re-model is refused before any
+        file is touched. A differing file is refused the same way as step 6 when --repair is off, including
+        when another file of the same model is missing."""
+        if self.env.mirror:
+            raise InstallError("error: --with-re-model cannot be used with --mirror. "
+                               "A mirror verifies the model in place and does not fetch RE's model.")
         re_m = load_manifest(re_manifest_path())
         saved = self.env.model_dir
         self.env.model_dir = self.env.root / "models" / re_m["model"]["omlx_model_id"]
         try:
             bad = bad_model_files(self.env, re_m)
             differs = [n for n, why in bad if why == "differs"]
-            if bad and not differs:
-                pass
-            elif differs and not self.repair and bad:
-                if not any(why == "missing" for _, why in bad):
-                    check_model(self.env, re_m)
+            if differs and not self.repair:
+                check_model(self.env, re_m)             # raises: delete it and run the installer again
             if bad:
                 for n in differs:
                     (self.env.model_dir / n).unlink()
@@ -989,8 +994,6 @@ class Installer:
         check_assets(e, m)
         if e.run([str(e.venv_python()), "-m", "kafka_sre_rag", "verify"]) != 0:
             raise InstallError("error: `python -m kafka_sre_rag verify` failed; the install is not usable.")
-        if is_m9(m):
-            assets.check_ontology(root, m["ontology"]["provenance_sha256"])
         info = {"manifest_sha256": hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest(),
                 "release": m.get("release"), "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "python": ".".join(map(str, e.python_version())), "machine": " ".join(e.machine()),
