@@ -195,9 +195,10 @@ def re_manifest_path():
 def check_release_setting(env, m):
     """Schema 2, at check only: exit 2 when REL differs from the effective default of configuration M9.
 
-    The effective default is the label record's gate when both of its values are filled, otherwise the code
-    default (block, measured), the same order labels._effective_default uses. A difference from the label with
-    no Owner decision is also a difference. Schema 1 has no release setting and is not checked."""
+    The effective default is the label record's gate when both of its values are filled, otherwise the
+    literal ("annotate", "measured"). The fallback is a literal because this file is stdlib-only, and
+    importing labels pulls in yaml. A difference from the label with no Owner decision is also a
+    difference. Schema 1 has no release setting and is not checked."""
     if not is_m9(m):
         return
     path = Path(env.root) / "kafka_sre_rag" / "label_m9.json"
@@ -207,7 +208,7 @@ def check_release_setting(env, m):
         lab = (gate.get("mode"), gate.get("retry_rule"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise InstallError("error: the release manifest has a gate setting, but the label M9 record cannot be read")
-    eff = lab if lab[0] is not None and lab[1] is not None else ("block", "measured")
+    eff = lab if lab[0] is not None and lab[1] is not None else ("annotate", "measured")
     block = m.get("safety_gate") if isinstance(m.get("safety_gate"), dict) else {}
     rel = (block.get("mode"), block.get("retry_rule"))
     owner = block.get("owner_decision")
