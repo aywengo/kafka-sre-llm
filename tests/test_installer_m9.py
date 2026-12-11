@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from installer import __main__ as cli  # noqa: E402
 from installer import core, manifest as gen  # noqa: E402
+from kafka_sre_rag import labels  # noqa: E402
 from tests.test_installer import DATASET_REV, ENTRIES_REV, LOOP, MODEL_REV, RERANK_REV, FakeEnv, Release, sha, write  # noqa: E402
 
 M9_ID = "kafka-sre-gemma4-31b-mlx-4bit"
@@ -359,7 +360,9 @@ class Happy(InstallBase):
         """Null label gate fields: the release-setting check uses annotate and measured.
 
         An Owner decision is set so a null label is not itself a refusal. The check then
-        accepts a release setting of annotate and measured, and refuses block and measured."""
+        accepts a release setting of annotate and measured, and refuses block and measured.
+        The installer hard-codes that pair, so it must stay the code default."""
+        self.assertEqual(("annotate", "measured"), labels.code_default_pair())
         label = json.loads((self.root / "kafka_sre_rag/label_m9.json").read_text())
         label["gate"]["mode"] = None
         label["gate"]["retry_rule"] = None
