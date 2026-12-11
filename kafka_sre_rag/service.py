@@ -231,7 +231,7 @@ class Service:
         self.lock = threading.Lock()
         self.load_seconds = None
         # M9-1: the safety gate's default for requests that do not name one ("block", "annotate" or "off"; None = "off" for
-        # this class, so that a direct caller is unchanged; `serve` passes the command line's mode, block by default)
+        # this class, so that a direct caller is unchanged; `serve` passes the command line's mode, annotate by default)
         if safety_gate is None:
             self.safety_default = "off"
         else:

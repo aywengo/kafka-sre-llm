@@ -157,14 +157,14 @@ def run_cli(argv, gen, kb, *, prepare=None):
     return out.getvalue(), err.getvalue()
 
 
-RE_CASES = {  # name: (extra argv, answers)
-    "json_blocked": (["--json"], [BLOCKED, RETRY]),
-    "json_clean": (["--json"], [CLEAN]),
+RE_CASES = {  # name: (extra argv, answers). block is explicit: the code default is annotate.
+    "json_blocked": (["--json", "--safety-gate", "block"], [BLOCKED, RETRY]),
+    "json_clean": (["--json", "--safety-gate", "block"], [CLEAN]),
     "json_gate_off": (["--json", "--no-safety-gate"], [BLOCKED]),
-    "text_blocked": ([], [BLOCKED, RETRY]),
-    "text_clean": ([], [CLEAN]),
-    "text_stream_blocked": (["--stream"], [BLOCKED, RETRY]),
-    "text_mark_destructive": (["--mark-destructive"], [BLOCKED, RETRY]),
+    "text_blocked": (["--safety-gate", "block"], [BLOCKED, RETRY]),
+    "text_clean": (["--safety-gate", "block"], [CLEAN]),
+    "text_stream_blocked": (["--stream", "--safety-gate", "block"], [BLOCKED, RETRY]),
+    "text_mark_destructive": (["--mark-destructive", "--safety-gate", "block"], [BLOCKED, RETRY]),
     "text_annotate": (["--safety-gate", "annotate"], [BLOCKED]),
 }
 
@@ -183,7 +183,8 @@ def re_ask_outputs():
         out[name] = {"stdout": so, "stderr": se}
     # not RE: another model id (the unmeasured banner and the gate's change line)
     with stubbed(cat):
-        so, se = run_cli(re_argv("another-model", xb), StubGen("another-model", xb, [BLOCKED, RETRY]), StubKb(rec))
+        so, se = run_cli(re_argv("another-model", xb) + ["--safety-gate", "block"],
+                         StubGen("another-model", xb, [BLOCKED, RETRY]), StubKb(rec))
     out["text_not_re"] = {"stdout": so, "stderr": se}
     return out
 
@@ -784,7 +785,7 @@ class TestVerify(unittest.TestCase):
         self.assertEqual(kinds[:4], ["m9 index", "m9 header", "m9 frames", "ontology"])
         self.assertEqual(kinds.count("m9 prompt"), len(d["prompts_sha256"]))
         self.assertTrue(all(" match " in l for l in lines if l.startswith(("m9 ", "ontology"))), lines)
-        self.assertIn("safety gate  code default block, one retry; label M9 block, one retry (applied under --config M9)", lines)
+        self.assertIn("safety gate  code default annotate; label M9 block, one retry (applied under --config M9)", lines)
         self.assertEqual(env.calls, list(labels.P2_CHECKS))
 
     def test_frames_off_and_entries_lines(self):

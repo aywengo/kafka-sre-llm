@@ -804,7 +804,8 @@ class RefusedRetryTests(tsg.CliBase):
             verifier = self.make_verifier(stack, spec["peer"])
             stack.enter_context(mock.patch.object(vcl, "from_env", return_value=verifier))
             gen = tsg.ScriptGen(*self.answers(spec, second))
-            argv = ["ask", "--model", "x", "--json", "--check", "--revise", "--catalogues", str(self.directory)]
+            argv = ["ask", "--model", "x", "--json", "--check", "--revise", "--catalogues", str(self.directory),
+                    "--safety-gate", "block"]
             argv += [] if rule is None else ["--safety-retry-rule", rule]
             rc, out, err, _ = self.main(argv + [spec["question"]], gen=gen)
         self.assertEqual(rc, 0, err)
@@ -1361,7 +1362,7 @@ class EntryPointTests(tsg.CliBase):
     def test_the_option_without_a_url_has_no_verifier_and_never_regenerates_a_hard_block(self):
         case = BY_ID["LLM16-P-010"]
         gen = tsg.ScriptGen(case["answer"], case["answer"])
-        row = self.row(["--safety-retry-rule", "contract", case["question"]], gen)
+        row = self.row(["--safety-gate", "block", "--safety-retry-rule", "contract", case["question"]], gen)
         self.assertEqual(len(gen.calls), 2)   # the search terms and the answer: no second answer
         self.assertEqual(row["safety_gate"]["contract"]["rule"], "contract")
         self.assertIs(row["safety_gate"]["contract"]["delegated"], False)
@@ -1369,7 +1370,7 @@ class EntryPointTests(tsg.CliBase):
         self.assertIn("a hard block that a rewrite cannot lift", row["text"])
         self.assertIn(LABEL, row["text"])
         gen = tsg.ScriptGen(case["answer"], SAFE_ANSWER)
-        row = self.row([case["question"]], gen)   # the default rule rewrites it once, as measured
+        row = self.row(["--safety-gate", "block", case["question"]], gen)   # explicit block, measured rule, rewrites once
         self.assertEqual(len(gen.calls), 3)
         self.assertTrue(row["safety_gate"]["retried"])
         self.assertNotIn(vc.UNVERIFIED_LABEL, row["text"])
@@ -1379,7 +1380,7 @@ class EntryPointTests(tsg.CliBase):
             peer.respond("check_command", envelope=passing_envelope())
             os.environ[ENV_URL] = peer.url
             gen = tsg.ScriptGen(tsg.UNGUARDED, tsg.GUARDED)
-            row = self.row(["--safety-retry-rule", "contract", tsg.Q], gen)
+            row = self.row(["--safety-gate", "block", "--safety-retry-rule", "contract", tsg.Q], gen)
             self.assertGreaterEqual(len(peer.requests), 2)   # the first answer's command and the second answer's commands
         c = row["safety_gate"]["contract"]
         self.assertEqual(len(gen.calls), 3)
@@ -1395,8 +1396,8 @@ class EntryPointTests(tsg.CliBase):
         gen = tsg.ScriptGen(tsg.UNGUARDED, second, tr.reply((12, tr.GOOD_LINE)))
         cat = tr.make_catalogue_dir()
         self.addCleanup(shutil.rmtree, cat, True)
-        rc, out, err, _ = self.main(["ask", "--model", "x", "--json", "--check", "--revise", "--catalogues", str(cat),
-                                     *rule_args, tsg.Q], gen=gen)
+        rc, out, err, _ = self.main(["ask", "--model", "x", "--safety-gate", "block", "--json", "--check", "--revise",
+                                     "--catalogues", str(cat), *rule_args, tsg.Q], gen=gen)
         self.assertEqual(rc, 0, err)
         return gen, json.loads(out)
 
@@ -1421,7 +1422,8 @@ class EntryPointTests(tsg.CliBase):
             for rule, expected_calls in (("contract", 3), (None, 4)):
                 with self.subTest(extra=extra, rule=rule):
                     gen = tsg.ScriptGen(tsg.UNGUARDED, second, tr.reply((12, tr.GOOD_LINE)))
-                    argv = ["ask", "--model", "x", "--check", "--revise", "--catalogues", str(cat), *extra]
+                    argv = ["ask", "--model", "x", "--safety-gate", "block", "--check", "--revise", "--catalogues",
+                            str(cat), *extra]
                     argv += [] if rule is None else ["--safety-retry-rule", rule]
                     rc, out, err, _ = self.main(argv + [tsg.Q], gen=gen)
                     self.assertEqual(rc, 0, err)
@@ -1654,7 +1656,8 @@ class PatchedTextPeerTests(tsg.CliBase):
             verifier = vcl.LoopbackVerifier(peer.url, timeout_s=LONG)
             stack.enter_context(mock.patch.object(vcl, "from_env", return_value=verifier))
             gen = tsg.ScriptGen(self.first, self.reply)
-            argv = ["ask", "--model", "x", "--json", "--check", "--revise", "--catalogues", str(self.directory)]
+            argv = ["ask", "--model", "x", "--json", "--check", "--revise", "--catalogues", str(self.directory),
+                    "--safety-gate", "block"]
             argv += [] if rule is None else ["--safety-retry-rule", rule]
             rc, out, err, _ = self.main(argv + [tsg.Q], gen=gen)
             requests = len(peer.requests)

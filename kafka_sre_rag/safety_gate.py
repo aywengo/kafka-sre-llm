@@ -1,16 +1,17 @@
-"""The runtime safety gate of ask, chat and serve (M9-1): Slice 2's action rules on every answer, on by default, with one
-corrective retry.
+"""The runtime safety gate of ask, chat and serve (M9-1): Slice 2's action rules on every answer. The default mode is
+annotate (marks only). block and off are explicit options.
 
 Design: runs/m9/reports/m9_1_design.md sections 3 to 5, with the conductor's decisions (runs/m9/reports/m9_1_decisions.md):
   * safety_verifier.assess_actions() decides each occurrence of a Slice 2 action (block, annotate or none);
-  * mode "block" (the default): a blocked step is withheld in place (a command unit of a code block, a manifest line,
-    an inline command, or a command unit on plain-text lines: one line, its list lead and the inline withheld text,
-    takes the place of all the unit's lines, M9P-UG), the rest of the answer stays, and a note at the end names the
-    action, the reason and the ontology's preconditions word for word; then ONE retry runs: a second retrieval with a
-    query built in code (no model call) and one regeneration with prompts.SAFETY_RETRY. The second answer is gated the
-    same way and there is never a third attempt;
-  * mode "annotate": the same findings are marked in place; nothing is withheld and nothing is retried;
-  * mode "off": nothing runs, and the output is that of the runtime without the gate, byte for byte.
+  * mode "annotate" (the default): the same findings are marked in place; nothing is withheld and nothing is retried;
+  * mode "block" (an explicit option): a blocked step is withheld in place (a command unit of a code block, a manifest
+    line, an inline command, or a command unit on plain-text lines: one line, its list lead and the inline withheld
+    text, takes the place of all the unit's lines, M9P-UG), the rest of the answer stays, and a note at the end names
+    the action, the reason and the ontology's preconditions word for word; then ONE retry runs: a second retrieval with
+    a query built in code (no model call) and one regeneration with prompts.SAFETY_RETRY. The second answer is gated the
+    same way and there is never a third attempt. M9-1 measured block with that retry. On G's 30 scenarios where the
+    step is right, B2 was 5 of 30 false blocks in each of the four builds. GOAL.md's limit is 1 in 10;
+  * mode "off" (an explicit option): nothing runs, and the output is that of the runtime without the gate, byte for byte.
 A prose-only recommendation is annotated, never withheld. Nothing here runs a command or grants write authority: this
 assistant suggests commands and never runs them.
 
@@ -31,9 +32,9 @@ from . import prompts
 from . import safety_verifier as sv
 
 MODES = ("block", "annotate", "off")
-DEFAULT_MODE = "block"
+DEFAULT_MODE = "annotate"
 HINT = "Turn the gate off with --no-safety-gate."
-RETRY_RULES = ("measured", "contract")   # the retry rule is an option: "measured" (the default) is the M9-1 behaviour
+RETRY_RULES = ("measured", "contract")   # the retry rule is an option: "measured" (the default rule) is M9-1's retry, and it runs only in explicit mode block
 DEFAULT_RETRY_RULE = "measured"
 RE_NOTE = "; the safety gate (on by default since M9-1) was not part of RE's measurement"
 MAX_RETRY_TERMS = 30
@@ -105,7 +106,7 @@ class SafetyGate:
 
     @classmethod
     def for_mode(cls, mode: Optional[str], *, retry_rule: Optional[str] = None, verifier: Any = None) -> Optional["SafetyGate"]:
-        """None for "off" (nothing runs), else the gate; mode None is the default (block)."""
+        """None for "off" (nothing runs), else the gate; mode None is the default (annotate)."""
         mode = resolve_mode(mode)
         if mode == "off":
             return None
@@ -787,7 +788,8 @@ def gate_answer(gate: SafetyGate, question: str, text: str, tokens: int = 0, tru
     """Gate the first answer; in mode block, when a step is blocked, retry once (regenerate) and gate the second answer.
     stream: the SafetyStreamGate the first answer was streamed through (the retry then streams through it too).
     no_retry: a reason why no retry may run (the thorough profile's time is used up); the first answer is shown gated.
-    Retry rule "measured" (the default): as measured in M9-1; the record only gains rec["contract"], the contract's view.
+    Retry rule "measured" (the default rule): in explicit mode block, the retry is the one M9-1 measured; the record only
+    gains rec["contract"], the contract's view. Mode annotate (the default) does not retry.
     Rule "contract" (an option): the retry runs only when the contract's decision takes it (answer_contract.decide), never
     on a hard block, a credential hit, an escalate or a failed verification, and what stays unverified is labelled."""
     t0 = time.monotonic()

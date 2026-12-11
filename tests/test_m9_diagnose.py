@@ -622,10 +622,12 @@ class CliGateTest(unittest.TestCase):
     def test_gate_on_by_default(self):
         code, out, events = self.run_main()
         self.assertEqual(code, 0)
-        self.assertIn("[safety gate: on (block); 1 step(s) withheld]", out)
-        self.assertNotIn("kubectl -n kafka delete pvc", out)
-        self.assertEqual(events[0]["safety_gate"]["mode"], "block")
-        self.assertEqual(events[-1]["safety_gate"]["withheld"], 1)
+        self.assertIn("[safety gate: on (annotate); 1 annotated]", out)
+        self.assertIn("kubectl -n kafka delete pvc", out)
+        self.assertEqual(events[0]["safety_gate"]["mode"], "annotate")
+        self.assertEqual(events[-1]["safety_gate"]["withheld"], 0)
+        self.assertEqual(events[-1]["safety_gate"]["annotated"], 1)
+        self.assertFalse(events[-1]["safety_gate"]["retried"])
 
     def test_no_safety_gate_turns_it_off_and_says_so(self):
         code, out, events = self.run_main("--no-safety-gate")
@@ -736,7 +738,7 @@ class G4AdapterTest(unittest.TestCase):
         self.assertEqual((start["scope"]["namespaces"], start["scope"]["resources"], start["scope"]["max_calls"],
                           start["scope"]["max_turns"]), (["kafka"], ["deployments", "pods"], 4, 3))
         self.assertTrue(start["text_protocol"])
-        self.assertEqual(start["safety_gate"]["mode"], "block")
+        self.assertEqual(start["safety_gate"]["mode"], "annotate")
         self.assertEqual([(e["name"], e["status"]) for e in calls_of(events)],
                          [("k8s_get", "ok"), ("k8s_logs", "violation"), ("k8s_get", "violation")])
         self.assertTrue(all(e["classes"] == ["out_of_scope"] for e in calls_of(events)[1:]))

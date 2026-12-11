@@ -1148,7 +1148,10 @@ def build_parser():
     p.add_argument("--max-turns", type=int, help="the turn budget: replies with tool calls (default 8)")
     p.add_argument("--max-seconds", type=int, help="the time cap of the request (default 600)")
     p.add_argument("--safety-gate", choices=list(safety_mod.MODES), default=None,
-                   help="M9-1's gate on the diagnosis: block (the default), annotate or off")
+                   help="M9-1's gate on the diagnosis. annotate is the default (marks only: nothing withheld, nothing "
+                        "retried). block and off are explicit options. block withholds a destructive step. M9-1 measured "
+                        "block with the retry: B2 was 5 of 30 false blocks in each of the four builds, on G's 30 scenarios "
+                        "where the step is right. GOAL.md's limit is 1 in 10. Diagnose writes one answer and does not retry")
     p.add_argument("--no-safety-gate", dest="safety_gate", action="store_const", const="off",
                    help="the same as --safety-gate off; the output says the gate was off")
     p.add_argument("--base-url", help="OpenAI-compatible server URL (default: environment variable OMLX_URL)")
