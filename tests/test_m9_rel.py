@@ -18,8 +18,9 @@ REFUSAL = labels.REL_REFUSAL
 UNREADABLE = "error: the release manifest has a gate setting, but the label M9 record cannot be read"
 BASE_GATE = ("safety gate  code default annotate; label M9 block, one retry "
              "(applied under --config M9)")
-MATCH = ("safety gate  code default annotate; label M9 block, one retry; "
-         "release setting block, one retry: differs")
+CODE_ANNOTATE_LABEL_BLOCK_RELEASE_BLOCK_DIFFERS = (
+    "safety gate  code default annotate; label M9 block, one retry; "
+    "release setting block, one retry: differs")
 MISSING_GATE = ("safety gate  code default annotate; label M9 block, one retry; "
                 "release setting MISSING in the installed manifest")
 DIFFERS_DEFAULT = ("safety gate  code default annotate; label M9 block, one retry; "
@@ -372,7 +373,7 @@ class TestVerifyLine(TempTree):
         d = filled()  # block, measured
         lines, failed = m9_report(d, {"config": "RE", "safety_gate": gate_block("block", "measured")})
         self.assertTrue(failed)  # REL block is not the code default annotate
-        self.assert_one_gate(lines, MATCH)
+        self.assert_one_gate(lines, CODE_ANNOTATE_LABEL_BLOCK_RELEASE_BLOCK_DIFFERS)
 
         ann = filled(mode="annotate")
         lines, failed = m9_report(ann, {"config": "M9", "safety_gate": gate_block("annotate", "measured")})
@@ -426,7 +427,7 @@ class TestVerifyLine(TempTree):
         self.assertEqual(gate_lines(lines), [MISSING_GATE])
         install(self.root, gate_block("block", "measured"), config_name="RE")
         lines, _ = labels.verify_report(self.root, record=path)
-        self.assertEqual(gate_lines(lines), [MATCH])
+        self.assertEqual(gate_lines(lines), [CODE_ANNOTATE_LABEL_BLOCK_RELEASE_BLOCK_DIFFERS])
 
 
 # ---------------------------------------------------------------- /healthz

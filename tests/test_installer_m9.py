@@ -355,6 +355,29 @@ class Happy(InstallBase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(got), 1)
 
+    def test_null_label_gate_fields_use_annotate_and_measured(self):
+        """Null label gate fields: the release-setting check uses annotate and measured.
+
+        An Owner decision is set so a null label is not itself a refusal. The check then
+        accepts a release setting of annotate and measured, and refuses block and measured."""
+        label = json.loads((self.root / "kafka_sre_rag/label_m9.json").read_text())
+        label["gate"]["mode"] = None
+        label["gate"]["retry_rule"] = None
+        write(self.root / "kafka_sre_rag/label_m9.json", json.dumps(label))
+        env = self.env()
+        core.check_release_setting(env, {
+            "schema": 2,
+            "safety_gate": {"mode": "annotate", "retry_rule": "measured",
+                            "owner_decision": "the code default"},
+        })
+        with self.assertRaises(core.InstallError) as caught:
+            core.check_release_setting(env, {
+                "schema": 2,
+                "safety_gate": {"mode": "block", "retry_rule": "measured",
+                                "owner_decision": "not the code default"},
+            })
+        self.assertIn("effective default", str(caught.exception))
+
     def test_re_model_is_installed_only_on_request(self):
         self.install()
         self.assertFalse((self.root / "models/gemma-4-31b-it-4bit").exists())
