@@ -438,8 +438,10 @@ def _effective_default(defn, manifest_config):
 
 
 def _base_gate_line(defn):
-    """The safety-gate line verify printed before a release setting existed. Byte-identical, including the two spaces."""
-    return f"safety gate  code default block, one retry; label M9 {gate_words(defn)} (applied under --config M9)"
+    """verify's safety-gate line when no release setting replaces it. The code default is safety_gate.DEFAULT_MODE
+    (annotate; block and off are explicit options). Two spaces after "gate", as the line has always had."""
+    code = setting_words(*code_default_pair())
+    return f"safety gate  code default {code}; label M9 {gate_words(defn)} (applied under --config M9)"
 
 
 def safety_gate_line(defn, root=None):

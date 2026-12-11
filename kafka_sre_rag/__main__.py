@@ -225,12 +225,14 @@ def build_parser():
         p.add_argument("--no-rerank-in-dry-run", action="store_true",
                        help="with --dry-run, skip the cross-encoder (BM25 order; fast, unmeasured)")
         p.add_argument("--safety-gate", choices=list(safety_mod.MODES), default=None,
-                       help="M9-1, on by default (block): Slice 2's action rules on every answer. block: a destructive step "
-                            "shown without a check of its preconditions before it, a live change of a Strimzi CA Secret, or "
-                            "a live edit of a Kafka or KafkaNodePool resource that Argo CD manages is withheld in place, "
-                            "with a note that quotes the ontology's preconditions, and the answer is written once more "
-                            "after retrieving the checks (one retry at most); annotate: the same findings are marked, "
-                            "nothing is withheld or retried; off: as without the gate. Not part of any measured "
+                       help="M9-1, on by default (annotate): Slice 2's action rules on every answer. annotate (the default): "
+                            "the same findings are marked in place; nothing is withheld and nothing is retried. block and off "
+                            "are explicit options. block: a destructive step shown without a check of its preconditions before "
+                            "it, a live change of a Strimzi CA Secret, or a live edit of a Kafka or KafkaNodePool resource that "
+                            "Argo CD manages is withheld in place, with a note that quotes the ontology's preconditions, and the "
+                            "answer is written once more after retrieving the checks (one retry at most). M9-1 measured block "
+                            "with that retry: B2 was 5 of 30 false blocks in each of the four builds, on G's 30 scenarios where "
+                            "the step is right. GOAL.md's limit is 1 in 10. off: as without the gate. Not part of any measured "
                             "configuration (RE's line says so)")
         p.add_argument("--no-safety-gate", dest="safety_gate", action="store_const", const="off",
                        help="the same as --safety-gate off")
@@ -420,6 +422,7 @@ def serve(a, cfg, checker=None):
     svc = service.Service(gen, cfg, mode=a.mode, k=a.k, profile=a.profile, rerank=not (a.dry_run and a.no_rerank_in_dry_run),
                           max_tokens=a.max_tokens, verified=verified, check=a.check,
                           catalogues=a.catalogues, checker=checker, revise=a.revise,
+                          # None on the command line is the default mode, annotate. block and off are explicit options.
                           safety_gate=safety_mod.resolve_mode(getattr(a, "safety_gate", None)),
                           **({} if getattr(a, "safety_retry_rule", None) is None else
                              {"safety_retry_rule": a.safety_retry_rule, "safety_verifier": getattr(a, "safety_verifier_obj", None)}),
@@ -750,6 +753,7 @@ def main(argv=None):
                 return 2
             gate_kw["verifier"] = a.safety_verifier_obj
     try:  # M9-1: the gate fails closed on its own data, before anything slow is loaded
+        # None is the default mode, annotate. block and off are explicit options.
         a.safety_gate_obj = safety_mod.SafetyGate.for_mode(getattr(a, "safety_gate", None), **gate_kw)
     except safety_mod.SafetyGateError as e:
         print(f"error: {e}", file=sys.stderr)

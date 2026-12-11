@@ -743,7 +743,7 @@ class TestVerifyForPrep(unittest.TestCase):
         for frames in (True, False):
             out, rc = verify_output(self.record(frames=frames))
             self.assertEqual(rc, 0, out)
-            self.assertIn("safety gate  code default block, one retry; label M9 block, one retry", out)
+            self.assertIn("safety gate  code default annotate; label M9 block, one retry", out)
             self.assertIn("filled in; lookup cards off", out)
             if not frames:
                 self.assertIn("m9 frames    off (pinned off: W191 (4) P4; W195 (2))", out)

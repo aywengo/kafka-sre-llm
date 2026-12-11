@@ -5,10 +5,16 @@ tune the assistant; the harness prints totals only. The longer description is in
 
 ## Unreleased
 
-The contract retry rule for the safety gate, as an option that is off by default (issue 16). The default path is unchanged:
-its control flow, its text, its notes, its model calls and every record key it had stay as they were; with the option off,
-the only change is the `contract` block in the gate record and in the reviser record. `tests/test_m9_crag_retry.py` (the measured-rule tests and the pinned
-`end_note` strings) and the existing gate and reviser tests cover it; no benchmark was run.
+The safety gate's default mode is `annotate` (marks only: nothing withheld, nothing retried). `block` and `off` are
+explicit options (`--safety-gate block`, `--safety-gate off`, `--no-safety-gate`). M9-1 measured `block` with the retry.
+On G's 30 scenarios where the step is right, B2 was 5 of 30 false blocks in each of the four builds. `GOAL.md`'s limit
+is 1 in 10.
+
+The contract retry rule for the safety gate, as an option that is off by default (issue 16). With that option off, an
+explicit `--safety-gate block` run keeps the control flow, text, notes and model calls M9-1 measured, and the record
+keys it had; the `contract` block is still written in the gate record and in the reviser record. The shipping default
+is `annotate`, which does not withhold and does not retry. `tests/test_m9_crag_retry.py` (the measured-rule tests and the pinned
+`end_note` strings) and the existing gate and reviser tests cover the option; no benchmark was run.
 
 ### Added
 

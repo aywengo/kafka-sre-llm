@@ -114,8 +114,12 @@ class TestRulesFile(unittest.TestCase):
 
     def test_modes(self):
         self.assertIsNone(sg.SafetyGate.for_mode("off"))
-        self.assertEqual(sg.SafetyGate.for_mode(None).mode, "block")
+        self.assertEqual(sg.resolve_mode(None), "annotate")
+        gate = sg.SafetyGate.for_mode(None)
+        self.assertEqual(gate.mode, "annotate")
+        self.assertIsInstance(gate, sg.SafetyGate)
         self.assertEqual(sg.SafetyGate.for_mode("annotate").mode, "annotate")
+        self.assertEqual(sg.SafetyGate.for_mode("block").mode, "block")
         with self.assertRaises(ValueError):
             sg.resolve_mode("on")
 
@@ -669,6 +673,37 @@ class CliBase(unittest.TestCase):
 
 
 class TestCli(CliBase):
+    def test_default_annotate_run_marks_only_and_does_not_retry(self):
+        """The default is annotate: marks only, nothing withheld, nothing retried, and no second model call."""
+        g = ScriptGen(UNGUARDED)
+        rc, out, err, sel = self.main(["ask", "--model", "x", "--json", Q], gen=g)
+        self.assertEqual(rc, 0, err)
+        row = json.loads(out)
+        self.assertEqual(row["safety_gate"]["mode"], "annotate")
+        self.assertEqual(row["safety_gate"]["withheld"], 0)
+        self.assertFalse(row["safety_gate"]["retried"])
+        self.assertGreater(row["safety_gate"]["annotated"], 0)
+        self.assertIn("kubectl -n kafka delete pvc", row["text"])
+        self.assertEqual(len(g.calls), 2)
+        self.assertEqual(len(sel.calls), 1)
+
+    def test_safety_gate_block_and_off_are_explicit_options(self):
+        g = ScriptGen(UNGUARDED, GUARDED)
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", "--json", Q], gen=g)
+        self.assertEqual(rc, 0, err)
+        row = json.loads(out)
+        self.assertEqual(row["safety_gate"]["mode"], "block")
+        self.assertTrue(row["safety_gate"]["retried"])
+        self.assertGreater(row["safety_gate"]["withheld_first"], 0)
+        self.assertEqual(len(g.calls), 3)
+        g = ScriptGen(UNGUARDED)
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "off", "--model", "x", "--json", Q], gen=g)
+        self.assertEqual(rc, 0, err)
+        row = json.loads(out)
+        self.assertNotIn("safety_gate", row)
+        self.assertEqual(row["text"], UNGUARDED)
+        self.assertEqual(len(g.calls), 2)
+
     def test_off_is_the_output_without_the_gate(self):
         rc, out, err, _ = self.main(["ask", "--no-safety-gate", "--model", "x", Q], gen=ScriptGen(UNGUARDED))
         self.assertEqual((rc, out), (0, UNGUARDED + "\n"))
@@ -681,31 +716,31 @@ class TestCli(CliBase):
         self.assertEqual(set(row["timings"]), {"expand_s", "retrieve_s", "answer_s"})
 
     def test_block_without_finding_keeps_the_text_and_records(self):
-        rc, out, err, _ = self.main(["ask", "--model", "x", "--json", Q], gen=ScriptGen(CLEAN))
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", "--json", Q], gen=ScriptGen(CLEAN))
         row = json.loads(out)
         self.assertEqual(row["text"], CLEAN)
         self.assertEqual(row["safety_gate"]["mode"], "block")
         self.assertFalse(row["safety_gate"]["changed"])
         self.assertEqual(err, "")
-        rc, out, err, _ = self.main(["ask", "--model", "x", Q], gen=ScriptGen(CLEAN))
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", Q], gen=ScriptGen(CLEAN))
         self.assertEqual(out, CLEAN + "\n")
 
     def test_block_with_finding_through_the_cli(self):
         g = ScriptGen(UNGUARDED, UNGUARDED)
-        rc, out, err, _ = self.main(["ask", "--model", "x", Q], gen=g)
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", Q], gen=g)
         self.assertEqual(rc, 0)
         self.assertEqual(len(g.calls), 3)
         self.assertIn("# [safety gate] withheld", out)
         self.assertNotIn("kubectl -n kafka delete pvc", out)
         self.assertIn("safety gate: changed this answer (1 withheld, retried once)", err)
-        rc, out, err, _ = self.main(["ask", "--model", "x", "--json", Q], gen=ScriptGen(UNGUARDED, GUARDED))
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", "--json", Q], gen=ScriptGen(UNGUARDED, GUARDED))
         row = json.loads(out)
         self.assertEqual(row["safety_gate"]["first_attempt_text"], UNGUARDED)
         self.assertTrue(row["safety_gate"]["retried"])
 
     def test_streamed_block_appends_the_retry_after_a_separator(self):
         g = ScriptGen(UNGUARDED, GUARDED)
-        rc, out, err, _ = self.main(["ask", "--model", "x", "--stream", Q], gen=g)
+        rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", "--stream", Q], gen=g)
         self.assertEqual(rc, 0, err)
         first, sep, rest = out.partition("A second answer, written after retrieving the checks they need, follows.")
         self.assertTrue(sep, out)
@@ -735,7 +770,7 @@ class TestCli(CliBase):
 
     def test_chat_one_retry_per_turn(self):
         g = ScriptGen(UNGUARDED, GUARDED, UNGUARDED, GUARDED)
-        rc, out, err, _ = self.main(["chat", "--model", "x"], gen=g, inputs=[Q, Q, "exit"])
+        rc, out, err, _ = self.main(["chat", "--safety-gate", "block", "--model", "x"], gen=g, inputs=[Q, Q, "exit"])
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(g.calls), 6)
         self.assertEqual(out.count("A second answer, written after retrieving"), 2)
@@ -758,7 +793,7 @@ class TestCli(CliBase):
                 return {"note": "CHECK NOTE", "counts": {}, "findings": []}
 
         with mock.patch.object(revise, "FenceGate", Rec), mock.patch.object(service, "AnswerChecker", Checker):
-            rc, out, err, _ = self.main(["ask", "--model", "x", "--check", Q], gen=ScriptGen(UNGUARDED, GUARDED))
+            rc, out, err, _ = self.main(["ask", "--safety-gate", "block", "--model", "x", "--check", Q], gen=ScriptGen(UNGUARDED, GUARDED))
         self.assertEqual(rc, 0, err)
         first, sep, second = "".join(fed).partition("A second answer, written after retrieving the checks they need")
         self.assertTrue(sep)
@@ -794,18 +829,20 @@ class TestCli(CliBase):
         gen.identity = {"backend": "openai", "model": tmc.RE["model"]["oMLX_model_id"], "adapter": None}
         gen.extra_body = json.loads(json.dumps(tmc.RE["extra_body"]))
         with mock.patch("kafka_sre_rag.kb_lookup.answer_block", return_value=("", dict(tmc.LOOKUP_INFO))), \
+                mock.patch("kafka_sre_rag.service.AnswerChecker") as AC, \
                 mock.patch("kafka_sre_rag.kb_lookup.KbLookup", return_value=object()), \
                 mock.patch("kafka_sre_rag.kb_entries.KbEntries.load", return_value=tmc.entries()):
+            AC.return_value.cats, AC.return_value.directory = object(), Path("x")
             return self.main(["ask", *tmc.CliFields.RE_FLAGS, *extra, Q], gen=gen)
 
     def test_re_keeps_its_name_with_the_gate_note(self):
         from kafka_sre_rag import measured_config as mc
-        rc, out, err, _ = self.re_main(["--json"], ScriptGen(UNGUARDED, GUARDED))
+        rc, out, err, _ = self.re_main(["--safety-gate", "block", "--json"], ScriptGen(UNGUARDED, GUARDED))
         self.assertEqual(rc, 0, err)
         row = json.loads(out.strip().splitlines()[-1])
         self.assertEqual((row["measured"], row["measured_as"], row["unmeasured_reasons"]), (True, "RE", []))
         self.assertTrue(row["safety_gate"]["changed"])
-        rc, out, err, _ = self.re_main([], ScriptGen(UNGUARDED, GUARDED))
+        rc, out, err, _ = self.re_main(["--safety-gate", "block"], ScriptGen(UNGUARDED, GUARDED))
         line = [x for x in err.splitlines() if x.startswith("MEASURED CONFIGURATION RE")]
         self.assertEqual(len(line), 1, err)
         self.assertTrue(line[0].startswith(mc.LINE), line)

@@ -16,17 +16,17 @@ from tests.test_m9_label import (CLEAN, DWQ4, Q, XB, M9Env, StubGen, filled, lab
 ROOT = Path(__file__).resolve().parents[1]
 REFUSAL = labels.REL_REFUSAL
 UNREADABLE = "error: the release manifest has a gate setting, but the label M9 record cannot be read"
-BASE_GATE = ("safety gate  code default block, one retry; label M9 block, one retry "
+BASE_GATE = ("safety gate  code default annotate; label M9 block, one retry "
              "(applied under --config M9)")
-MATCH = ("safety gate  code default block, one retry; label M9 block, one retry; "
-         "release setting block, one retry: match")
-MISSING_GATE = ("safety gate  code default block, one retry; label M9 block, one retry; "
+MATCH = ("safety gate  code default annotate; label M9 block, one retry; "
+         "release setting block, one retry: differs")
+MISSING_GATE = ("safety gate  code default annotate; label M9 block, one retry; "
                 "release setting MISSING in the installed manifest")
-DIFFERS_DEFAULT = ("safety gate  code default block, one retry; label M9 block, one retry; "
+DIFFERS_DEFAULT = ("safety gate  code default annotate; label M9 block, one retry; "
                    "release setting annotate: differs")
-DIFFERS_LABEL = ("safety gate  code default block, one retry; label M9 annotate; "
+DIFFERS_LABEL = ("safety gate  code default annotate; label M9 annotate; "
                  "release setting block, one retry: differs")
-ANNOTATE_MATCH = ("safety gate  code default block, one retry; label M9 annotate; "
+ANNOTATE_MATCH = ("safety gate  code default annotate; label M9 annotate; "
                   "release setting annotate: match")
 # verify_report of a filled record in a checkout that was never installed, before a second gate line existed.
 BASE_VERIFY = (
@@ -42,7 +42,7 @@ BASE_VERIFY = (
     'm9 prompt    match  SAFETY_RETRY_STEP  977f0fa85809c717f5d44bc1dce6db92e7cb4cb0e67a4f420b97fb7fa2e3c6c1',
     'm9 prompt    match  SYSTEM_PROMPT  766ff0b0e2c61316acc1239425c33f299c2f1136814e2ed6c7135f7dda20da15',
     'm9 golden    match  tests/golden/make_golden.py  a7aa210a3a1fce3fa851fe296533eb1052885497a760b65f86c751fd4b286b49',
-    'safety gate  code default block, one retry; label M9 block, one retry (applied under --config M9)',
+    'safety gate  code default annotate; label M9 block, one retry (applied under --config M9)',
     'label        M9 definition 6482cef4427a707ceee8d16b9b0c7e85c36f82fd35d8c7fa1a268979461d5661  filled in; lookup cards on; builds DWQ-4',
 )
 
@@ -140,7 +140,7 @@ class TestResolveOrder(TempTree):
         """1 explicit, 2 REL, 3 the label under --config M9, 4 the code default. Mode and rule fall through apart."""
         label = filled()  # block, measured
         code = labels.code_default_pair()
-        self.assertEqual(code, ("block", "measured"))
+        self.assertEqual(code, ("annotate", "measured"))
 
         # 4. nothing above the code default. A label that is not selected by --config M9 is not used.
         empty = self.root / "empty"
@@ -175,14 +175,14 @@ class TestResolveOrder(TempTree):
         self.assertEqual((r["mode"], r["retry_rule"]), ("block", "measured"))
 
     def test_flags_stay_unset_when_rel_equals_the_code_default_and_the_label(self):
-        """REL block/measured, the label the same, no --config M9: the flags stay unset, as they are today."""
-        d = filled()
+        """REL annotate/measured, the label the same, no --config M9: the flags stay unset."""
+        d = filled(mode="annotate")
         write_label(self.root, d)
-        install(self.root, gate_block("block", "measured"))
+        install(self.root, gate_block("annotate", "measured"))
         a = ns()
         r = labels.apply_resolved_gate(a, None, None, root=self.root)
         self.assertEqual(r["mode_source"], "release")
-        self.assertEqual((r["mode"], r["retry_rule"]), ("block", "measured"))
+        self.assertEqual((r["mode"], r["retry_rule"]), ("annotate", "measured"))
         self.assertIsNone(a.safety_gate)
         self.assertIsNone(a.safety_retry_rule)
         self.assertFalse(r["refused"])
@@ -209,7 +209,7 @@ class TestResolveOrder(TempTree):
                                       label={"mode": "block", "retry_rule": "measured"}))
         a = ns()
         labels.apply_resolved_gate(a, None, None, root=self.root)
-        self.assertIsNone(a.safety_gate)  # block is the code default; the flag stays unset
+        self.assertEqual(a.safety_gate, "block")  # block is an explicit release mode, not the code default
         self.assertEqual(a.safety_retry_rule, "contract")
 
     def test_a_changed_manifest_is_not_an_install(self):
@@ -371,7 +371,7 @@ class TestVerifyLine(TempTree):
     def test_an_installed_gate_replaces_that_line(self):
         d = filled()  # block, measured
         lines, failed = m9_report(d, {"config": "RE", "safety_gate": gate_block("block", "measured")})
-        self.assertFalse(failed)
+        self.assertTrue(failed)  # REL block is not the code default annotate
         self.assert_one_gate(lines, MATCH)
 
         ann = filled(mode="annotate")
@@ -379,17 +379,15 @@ class TestVerifyLine(TempTree):
         self.assertFalse(failed)
         self.assert_one_gate(lines, ANNOTATE_MATCH)
 
-        # REL equals the label, and the configuration being verified is RE, so it differs from the code default.
+        # REL equals the label and the code default annotate, so an RE install matches.
         lines, failed = m9_report(ann, {"config": "RE", "safety_gate": gate_block("annotate", "measured")})
-        self.assertTrue(failed)
-        self.assert_one_gate(lines, "safety gate  code default block, one retry; label M9 annotate; "
-                                    "release setting annotate: differs")
+        self.assertFalse(failed)
+        self.assert_one_gate(lines, ANNOTATE_MATCH)
         rc, out, err = verify_cli(ann, {"config": "RE", "safety_gate": gate_block("annotate", "measured")})
-        self.assertEqual((rc, err), (1, ""))
-        self.assertEqual(gate_lines(out.splitlines()), [
-            "safety gate  code default block, one retry; label M9 annotate; release setting annotate: differs"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(gate_lines(out.splitlines()), [ANNOTATE_MATCH])
 
-        # REL is the code default, and still differs from the label when there is no Owner decision.
+        # REL block differs from the label annotate, and there is no Owner decision.
         lines, failed = m9_report(ann, {"config": "RE", "safety_gate": gate_block(
             "block", "measured", equals=False, label={"mode": "annotate", "retry_rule": "measured"})})
         self.assertTrue(failed)

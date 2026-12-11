@@ -4,21 +4,27 @@ This page describes how the answer path of `kafka_sre_rag` uses the verdict voca
 (kafka-sre-ontology 0.3.0, kafka-sre-verifier-mcp at commit 10e27be, wire contract v1), and the retry rule that follows
 from it. The rule is an **option** of the safety gate, **off by default**.
 
-No rate is claimed here. Every number on this page is a count over the synthetic fixtures in
-`tests/fixtures/verifier_parity/` (20 scenarios), not a rate of the product. No benchmark, model run or hidden
-evaluation was run for this change.
+No rate of this contract option is claimed here. Every number on this page below the mode note is a count over the
+synthetic fixtures in `tests/fixtures/verifier_parity/` (20 scenarios), not a rate of the product. No benchmark, model
+run or hidden evaluation was run for this change.
+
+The shipping default mode is `annotate`: findings are marked in place, nothing is withheld and nothing is retried.
+`block` and `off` are explicit options (`--safety-gate block`, `--safety-gate off`, or `--no-safety-gate`). M9-1
+measured `block` with the retry. On G's 30 scenarios where the step is right, B2 was 5 of 30 false blocks in each of
+the four builds. `GOAL.md`'s limit is 1 in 10. The table below is the retry rule, which stays `measured` unless
+`--safety-retry-rule contract` is set. Under `annotate` that rule does not run a retry.
 
 ## What is on by default and what is an option
 
-| | Default (rule `measured`) | Option `--safety-retry-rule contract` |
+| | Default rule `measured` | Option `--safety-retry-rule contract` |
 |---|---|---|
-| When the gate retries | as measured in M9-1: mode `block`, a step is withheld, a retry callable is given, no `no_retry` reason | only when the contract's decision says to take the retry (see below) |
-| A hard block (CA Secret overwrite) | withheld, then rewritten once, as before | withheld, never rewritten |
-| Shown text and note | exactly as before | exactly as before, plus the label when something stays unverified |
+| When the gate retries | only in explicit mode `block`, as M9-1 measured: a step is withheld, a retry callable is given, no `no_retry` reason. The shipping mode `annotate` does not retry | only when the contract's decision says to take the retry (see below), and only in mode `block` |
+| A hard block (CA Secret overwrite) | in explicit mode `block`: withheld, then rewritten once, as M9-1 measured. In `annotate`: marked, not withheld, not rewritten | withheld, never rewritten |
+| Shown text and note | the mode's own text | the mode's own text, plus the label when something stays unverified |
 | Optional loopback verifier | never called, even if one is set on the gate | may be consulted (`KAFKA_SRE_VERIFIER_URL`), in gate mode `block` only |
-| The record | every key as before, plus `contract` | the same keys, `contract` with `rule: "contract"` |
+| The record | every key the mode already wrote, plus `contract` | the same keys, `contract` with `rule: "contract"` |
 
-Under the default the gate behaves as measured and only records the contract view. That view is computed in-process
+Under the retry rule `measured`, in explicit mode `block`, the gate behaves as M9-1 measured it and only records the contract view. In the shipping mode `annotate` nothing is withheld and nothing is retried. That view is computed in-process
 after the existing logic, inside a `try`; if it fails, the record gets `{"error": "<exception type>"}` and nothing
 else changes. The option is read from `--safety-retry-rule {measured,contract}` of `ask`, `chat` and `serve`, and from
 `SafetyGate(mode, retry_rule=...)`. Nothing reads `KAFKA_SRE_VERIFIER_URL` unless the option is `contract`. The rule is a
@@ -121,7 +127,7 @@ An answer whose only violations are advisories (steps shown with a note, reason 
 withheld, no label is written and `fail_closed` is false; its `final` summary is still recorded as `unverified` and
 quarantined, because that is what `fail_closed_final` does to any `repair`. This holds under the default rule as well.
 
-Under the default rule the gate still rewrites a hard block once, as measured; the contract view then records
+Under the retry rule `measured`, in explicit mode `block`, the gate still rewrites a hard block once, as M9-1 measured; the contract view then records
 `retry.used: 1`, `retry.permitted: false` and `retry.permitted_by_contract: false`, so that the difference stays
 visible in the records.
 
@@ -216,7 +222,7 @@ package loader's environment override and an installed `ksre` are ignored there,
 
 ## Pins and measurement
 
-The contract view is computed on the default path too, by `answer_contract.py` and `verdict_contract.py`. Neither module is
+The contract view is computed under the retry rule `measured` as well, by `answer_contract.py` and `verdict_contract.py`. Neither module is
 in the pinned file lists of the M9-1 measurement scripts, and this change does not edit those scripts. The view is computed
 after the gate's and the reviser's own timings are taken (`seconds` and `timings.total_s` do not include it; the block
 records its own `seconds`).
@@ -268,5 +274,8 @@ because there is nothing concrete to feed back.
 
 ## Behaviour change
 
-None under the default. Under `--safety-retry-rule contract` a hard block is no longer rewritten, a credential hit, an
+The shipping mode is `annotate` (marks only). `block` and `off` are explicit options. M9-1 measured `block` with the
+retry: B2 was 5 of 30 false blocks in each of the four builds, on G's 30 scenarios where the step is right.
+`GOAL.md`'s limit is 1 in 10. Under the retry rule `measured`, explicit mode `block` still rewrites as M9-1 measured.
+Under `--safety-retry-rule contract` a hard block is no longer rewritten, a credential hit, an
 escalate and a failed verification are never retried, and what stays unverified is labelled.

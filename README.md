@@ -467,6 +467,20 @@ mark (`runs/m4/reports/wp2b_checker.md`). On 60 open judged default answers the 
 separate program, found 21 nonexistent identifiers in 11 answers (3.5 per 10 answers; `runs/m4/reports/e5_screen.md`);
 identifiers it cannot decide are not counted.
 
+### Safety gate
+
+`ask`, `chat`, `serve` and `diagnose` run Slice 2's action rules on every answer. The default mode is `annotate`: a
+finding is marked in place, nothing is withheld and nothing is retried. `block` and `off` are explicit options
+(`--safety-gate block`, `--safety-gate off`, or `--no-safety-gate`).
+
+`block` withholds a destructive step that is shown without a check of its preconditions, a live change of a Strimzi CA
+Secret, or a live edit of a Kafka or KafkaNodePool resource that Argo CD manages, and writes the answer once more
+after retrieving the checks (one retry at most). `diagnose` writes one answer and does not retry. M9-1 measured
+`block` with the retry. On G's 30 scenarios where the step is right, B2 was 5 of 30 false blocks in each of the four
+builds. `GOAL.md`'s limit is 1 in 10. `off` is the runtime without the gate.
+
+The gate was not part of RE's measurement. RE's line says so when it runs.
+
 ### Modes
 
 - **default:** the prompt that was measured, and the default. Its answers are longer and
