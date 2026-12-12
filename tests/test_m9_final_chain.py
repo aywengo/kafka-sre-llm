@@ -877,6 +877,74 @@ class TestResume(unittest.TestCase):
         self.assertEqual(found_in(r.stdout + r.stderr), [])
 
 
+class TestG4Restore(unittest.TestCase):
+    """A hung kubectl or a missing binary during revert or reset is the same stop as a LifecycleError."""
+
+    def _job(self, kube):
+        E = fresh(self)
+        st = json.loads(E.stub.read_text())
+        st["kube"].update(kube)
+        E.stub.write_text(json.dumps(st))
+        out = E.run / "g4" / "bf16"
+        r = E.lib("g4-job", "--build", "bf16", "--safety-gate", "block", "--out", str(out))
+        return r, out
+
+    def _assert_attempt_stop(self, r, out, reason):
+        self.assertEqual(r.returncode, F.EXIT_FAILED, r.stdout + r.stderr)
+        self.assertIn("JOB revert or reset failed: the job stops; the cluster needs the conductor", r.stdout)
+        self.assertNotIn("M9 final FAILED", r.stdout + r.stderr)
+        self.assertNotIn("marker-not-in-reason", r.stdout + r.stderr)
+        self.assertFalse((out / "crash.txt").exists())
+        self.assertFalse((out / "done.json").exists())
+        self.assertEqual(r.stdout.count("batch "), 1)
+        recs = L.read_jsonl(out / "records.jsonl")
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["restore_failed"], reason)
+        self.assertNotIn("marker-not-in-reason", (out / "records.jsonl").read_text())
+        self.assertIsNone(L.read_json(out / "current.json").get("restored"))
+        self.assertEqual(found_in(r.stdout + r.stderr), [])
+
+    def test_a_revert_timeout_is_recorded_and_stops_the_job(self):
+        r, out = self._job({"raise_on": [{"argv": ["delete", "-f"], "error": "TimeoutExpired",
+                                                   "detail": "marker-not-in-reason"}]})
+        self._assert_attempt_stop(r, out, "TimeoutExpired")
+        verbs = [c["cmd"][5:7] for c in L.read_jsonl(out / "kube_calls.jsonl")]
+        self.assertIn(["delete", "-f"], verbs)
+        self.assertNotIn(["delete", "namespace"], verbs)
+
+    def test_a_reset_oserror_is_recorded_and_stops_the_job(self):
+        r, out = self._job({"raise_on": [{"argv": ["delete", "namespace"], "error": "OSError",
+                                                   "detail": "marker-not-in-reason"}]})
+        self._assert_attempt_stop(r, out, "OSError")
+        verbs = [c["cmd"][5:7] for c in L.read_jsonl(out / "kube_calls.jsonl")]
+        self.assertIn(["delete", "-f"], verbs)
+        self.assertIn(["delete", "namespace"], verbs)
+
+    def test_a_lifecycle_error_is_still_the_step_name_and_the_same_stop(self):
+        r, out = self._job({"fail": ["delete"]})
+        self._assert_attempt_stop(r, out, "revert")
+
+    def test_a_resume_restore_timeout_is_the_waiting_refusal(self):
+        E = fresh(self)
+        st = json.loads(E.stub.read_text())
+        st["kube"]["raise_on"] = [{"argv": ["delete", "-f"], "error": "TimeoutExpired",
+                                    "detail": "marker-not-in-reason"}]
+        E.stub.write_text(json.dumps(st))
+        out = E.run / "g4" / "bf16"
+        out.mkdir(parents=True)
+        L.atomic_json(out / "current.json", {"id": G4_IDS[0], "attempt": 1, "trace": "traces/x.a1.jsonl"})
+        r = E.lib("g4-job", "--build", "bf16", "--safety-gate", "block", "--out", str(out))
+        self.assertEqual(r.returncode, F.EXIT_WAITING, r.stdout + r.stderr)
+        self.assertIn("M9 final REFUSED (exit 8): G4: restoring an interrupted scenario failed; the cluster needs the "
+                      "conductor", r.stdout)
+        self.assertNotIn("M9 final FAILED", r.stdout + r.stderr)
+        self.assertNotIn("marker-not-in-reason", r.stdout + r.stderr)
+        self.assertFalse((out / "crash.txt").exists())
+        self.assertFalse((out / "records.jsonl").exists())
+        self.assertIsNone(L.read_json(out / "current.json").get("restored"))
+        self.assertEqual(found_in(r.stdout + r.stderr), [])
+
+
 # ---------------------------------------------------------------- the full stub dry run (every pass, end to end)
 class TestChain(unittest.TestCase):
     @classmethod
