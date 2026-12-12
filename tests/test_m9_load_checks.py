@@ -37,6 +37,25 @@ def flip(path, at=10):
     Path(path).write_bytes(bytes(b))
 
 
+def tracked_differs(name, what):
+    return (f"error: {name} does not match this release ({what}). "
+            f"{name} is part of the repository and the installer does not overwrite it. "
+            f"Restore it with git checkout -- {name}, or use a fresh clone of the release.")
+
+
+def tracked_missing(name):
+    return (f"error: {name} is missing. "
+            f"{name} is part of the repository and the installer does not overwrite it. "
+            f"Restore it with git checkout -- {name}, or use a fresh clone of the release.")
+
+
+def assert_tracked(test, text, name):
+    test.assertIn(name, text)
+    test.assertIn("git checkout -- %s" % name, text)
+    test.assertNotIn("--repair while online", text)
+    test.assertNotIn("again while online", text)
+
+
 class Tmp(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -100,8 +119,12 @@ class Index(Tmp):
 
     def test_a_flipped_byte_of_the_index(self):
         s = self.spec()
+        want = s["sha256"]
         flip(self.root / self.IDX)
-        self.fails(check_index_m9, self.root, s, kind="differs", text="Run the installer with --repair")
+        got = sha((self.root / self.IDX).read_bytes())
+        text = self.fails(check_index_m9, self.root, s, kind="differs", text="Run the installer with --repair")
+        self.assertEqual(text, "error: %s does not match this release (sha256 %s instead of %s). "
+                         "Run the installer with --repair while online." % (self.IDX, got[:12], want[:12]))
 
     def test_a_flipped_byte_of_the_pin_file_anywhere(self):
         s = self.spec()
@@ -264,8 +287,13 @@ class Frames(Tmp):
     def test_a_flipped_byte_of_the_frames_file_and_the_record(self):
         s = self.spec()
         frames = self.root / "work/m9/frames" / self.rec()["file"]
+        want = s["file_sha256"]
         flip(frames, 5)
-        self.fails(check_frames_pinned, self.root, s, kind="differs")
+        got = sha(frames.read_bytes())
+        frames_name = str(Path(self.REC).parent / self.rec()["file"])
+        text = self.fails(check_frames_pinned, self.root, s, kind="differs")
+        self.assertEqual(text, "error: %s does not match this release (sha256 %s instead of %s). "
+                         "Run the installer with --repair while online." % (frames_name, got[:12], want[:12]))
         flip(frames, 5)
         check_frames_pinned(self.root, s)
         flip(self.root / self.REC, 3)
@@ -273,8 +301,20 @@ class Frames(Tmp):
 
     def test_a_changed_schema_file(self):
         s = self.spec()
-        flip(self.root / SCHEMA_REL, 20)
-        self.fails(check_frames_pinned, self.root, s, kind="differs", text="fact_frame.schema.json")
+        path = self.root / SCHEMA_REL
+        want = sha(path.read_bytes())
+        flip(path, 20)
+        got = sha(path.read_bytes())
+        text = self.fails(check_frames_pinned, self.root, s, kind="differs", text="fact_frame.schema.json")
+        self.assertEqual(text, tracked_differs(SCHEMA_REL, "sha256 %s instead of %s" % (got[:12], want[:12])))
+        assert_tracked(self, text, SCHEMA_REL)
+
+    def test_a_missing_schema_file(self):
+        s = self.spec()
+        (self.root / SCHEMA_REL).unlink()
+        text = self.fails(check_frames_pinned, self.root, s, kind="missing", text=SCHEMA_REL)
+        self.assertEqual(text, tracked_missing(SCHEMA_REL))
+        assert_tracked(self, text, SCHEMA_REL)
 
     def test_the_record_that_disagrees_with_the_pins(self):
         for key, bad, shown in (("frames", 99, "frames"), ("rules_version", "kbf-rules/2", "rules_version"),
@@ -352,10 +392,15 @@ class Ontology(Tmp):
     def test_a_byte_of_each_kind_of_file(self):
         for rel in self.FILES:
             with self.subTest(rel=rel):
-                flip(self.root / self.ONTO / rel, 1)
+                path = self.root / self.ONTO / rel
+                want = sha(path.read_bytes())
+                flip(path, 1)
+                got = sha(path.read_bytes())
+                name = self.ONTO + "/" + rel
                 text = self.fails(check_ontology, self.root, self.prov, kind="differs", text=rel)
-                self.assertIn("Run the installer with --repair", text)
-                flip(self.root / self.ONTO / rel, 1)
+                self.assertEqual(text, tracked_differs(name, "sha256 %s instead of %s" % (got[:12], want[:12])))
+                assert_tracked(self, text, name)
+                flip(path, 1)
         check_ontology(self.root, self.prov)
 
     def test_the_first_mismatching_file_is_named(self):
@@ -364,15 +409,27 @@ class Ontology(Tmp):
         self.fails(check_ontology, self.root, self.prov, text="operational/collectors.yaml")
 
     def test_a_byte_of_provenance(self):
-        flip(self.root / self.ONTO / "PROVENANCE.json", 4)
-        self.fails(check_ontology, self.root, self.prov, kind="differs", text="PROVENANCE.json")
+        path = self.root / self.ONTO / "PROVENANCE.json"
+        want = self.prov
+        flip(path, 4)
+        got = sha(path.read_bytes())
+        name = self.ONTO + "/PROVENANCE.json"
+        text = self.fails(check_ontology, self.root, self.prov, kind="differs", text="PROVENANCE.json")
+        self.assertEqual(text, tracked_differs(name, "sha256 %s instead of %s" % (got[:12], want[:12])))
+        assert_tracked(self, text, name)
 
     def test_a_missing_file_and_a_missing_provenance(self):
         (self.root / self.ONTO / "operational/actions.yaml").write_text("")        # unlisted: ignored
+        name = self.ONTO + "/operational/ownership.yaml"
         (self.root / self.ONTO / "operational/ownership.yaml").unlink()
-        self.fails(check_ontology, self.root, self.prov, kind="missing", text="Run the installer again while online")
+        text = self.fails(check_ontology, self.root, self.prov, kind="missing", text=name)
+        self.assertEqual(text, tracked_missing(name))
+        assert_tracked(self, text, name)
+        prov = self.ONTO + "/PROVENANCE.json"
         (self.root / self.ONTO / "PROVENANCE.json").unlink()
-        self.fails(check_ontology, self.root, self.prov, kind="missing")
+        text = self.fails(check_ontology, self.root, self.prov, kind="missing", text=prov)
+        self.assertEqual(text, tracked_missing(prov))
+        assert_tracked(self, text, prov)
 
     def test_ksre_ontology_path_is_reported_not_refused(self):
         with mock.patch.dict(os.environ, {"KSRE_ONTOLOGY_PATH": "/somewhere/else"}):
@@ -383,10 +440,15 @@ class Ontology(Tmp):
     def test_bad_arguments_and_entries(self):
         for bad in (None, "abc", "G" * 64):
             self.fails(check_ontology, self.root, bad, kind="", text="not filled in")
+        name = self.ONTO + "/PROVENANCE.json"
         self.write_prov({"../x": "0" * 64})
-        self.fails(check_ontology, self.root, self.prov, text="malformed")
+        text = self.fails(check_ontology, self.root, self.prov, text="malformed")
+        self.assertEqual(text, tracked_differs(name, "a listed file entry is malformed"))
+        assert_tracked(self, text, name)
         self.write_prov({})
-        self.fails(check_ontology, self.root, self.prov, text="lists no files")
+        text = self.fails(check_ontology, self.root, self.prov, text="lists no files")
+        self.assertEqual(text, tracked_differs(name, "it lists no files"))
+        assert_tracked(self, text, name)
 
     def test_the_repos_own_vendored_files_pass_with_the_hash_read_from_the_file(self):
         want = sha((ROOT / "kafka_sre_rag/ontology/PROVENANCE.json").read_bytes())
