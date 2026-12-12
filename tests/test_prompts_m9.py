@@ -1,10 +1,12 @@
 """M9 header-prompt golden: tests/golden/prompts_m9.json.
 
-The constants and the synthetic pack are recomputed with no work/ data. The 40 questions are
-recomputed only when work/m9/index/chunks_m9.jsonl is present and its sha256 is the one recorded
-in the golden file; otherwise that part is skipped. A question recorded as skipped (k6 ids not in
-this index) is compared as that record, and the others are recomputed. A missing golden file is a
-failure.
+The constants and the synthetic pack are recomputed with no work/ data. The questions test
+checks the index when work/m9/index/chunks_m9.jsonl is present. It recomputes the 40 questions
+only when that file's sha256 is the one recorded in the golden file and
+work/v3/real_exp_base.jsonl is present. An absent index, or an index whose sha256 differs,
+skips the whole questions test. An absent questions file still checks the index, including a
+question recorded as skipped (k6 ids not in this index), then skips the per-question
+comparison. A present questions file that is wrong fails. A missing golden file is a failure.
 
 The real index is not in this tree, and prompts_m9.json is written by the conductor, so the
 comparison tests fail with "file missing" until that file exists.
@@ -77,6 +79,52 @@ def write_questions(path, n=40):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# Only an absent questions file skips. A present file that is wrong still fails.
+QUESTIONS_ABSENT_REASON = "work/v3/real_exp_base.jsonl absent"
+
+
+def compare_questions(case, index_path, questions_path, gold):
+    """Index checks, then the per-question comparison.
+
+    The index digest and any check that needs no question text run whenever the index
+    matches the golden file. The per-question comparison is skipped only when the
+    questions file is absent. A present file is loaded: a row without a question, a
+    count that differs, or rendered hashes that differ all fail.
+    """
+    reason = G.questions_skip_reason(index_path, gold["index"]["sha256"])
+    if reason:
+        case.skipTest(reason)
+    by_id, n_rows, digest = G.load_index(index_path)
+    case.assertEqual(gold["index"], {
+        "name": G.INDEX_NAME, "sha256": digest, "rows": n_rows,
+        "packs": {"name": PACKS.name, "sha256": hashlib.sha256(PACKS.read_bytes()).hexdigest()},
+    })
+    pack_rows = G.read_packs(G.PACKS)
+    case.assertEqual(len(pack_rows), 40)
+    case.assertEqual(set(gold["questions"]), {str(i) for i in range(1, 41)})
+    for i, row in enumerate(pack_rows, 1):
+        got = gold["questions"][str(i)]
+        missing = sum(1 for cid in row["k6"] if cid not in by_id)
+        if missing or "skipped" in got:
+            case.assertEqual(got, {"skipped": "k6 ids not in this index", "missing": missing})
+    if not Path(questions_path).is_file():
+        case.skipTest(QUESTIONS_ABSENT_REASON)
+    texts = G.load_question_texts(pack_rows, questions_path)
+    steps = G.example_steps()
+    for i, (row, question) in enumerate(zip(pack_rows, texts), 1):
+        got = gold["questions"][str(i)]
+        missing = sum(1 for cid in row["k6"] if cid not in by_id)
+        if missing or "skipped" in got:
+            case.assertEqual(got, {"skipped": "k6 ids not in this index", "missing": missing})
+            continue
+        chunks = G.chunks_for(by_id, row["k6"])
+        case.assertEqual(h(P.user_message(question, chunks, header_prompt=True)), got["user_k6"], i)
+        case.assertEqual(h(P.pack_text_m9(chunks)), got["pack_k6"], i)
+        retry = P.safety_retry_messages(question, chunks, steps, header_prompt=True)[1]["content"]
+        case.assertEqual(h(retry), got["retry_k6"], i)
+        case.assertNotIn(G.CARDS, P.user_message(question, chunks, header_prompt=True))
+
+
 class CompareToGolden(unittest.TestCase):
     """Recomputed constants, synthetic renderings and, when the index matches, the 40 questions."""
 
@@ -113,32 +161,7 @@ class CompareToGolden(unittest.TestCase):
                                 gold["synthetic"][name]["re"]["sha256"], name)
 
     def test_questions(self):
-        gold = self.golden()
-        reason = G.questions_skip_reason(G.DEFAULT_INDEX, gold["index"]["sha256"])
-        if reason:
-            self.skipTest(reason)
-        by_id, n_rows, digest = G.load_index(G.DEFAULT_INDEX)
-        self.assertEqual(gold["index"], {
-            "name": G.INDEX_NAME, "sha256": digest, "rows": n_rows,
-            "packs": {"name": PACKS.name, "sha256": hashlib.sha256(PACKS.read_bytes()).hexdigest()},
-        })
-        pack_rows = G.read_packs(G.PACKS)
-        texts = G.load_question_texts(pack_rows, G.DEFAULT_QUESTIONS)
-        self.assertEqual(len(pack_rows), 40)
-        self.assertEqual(set(gold["questions"]), {str(i) for i in range(1, 41)})
-        steps = G.example_steps()
-        for i, (row, question) in enumerate(zip(pack_rows, texts), 1):
-            got = gold["questions"][str(i)]
-            missing = sum(1 for cid in row["k6"] if cid not in by_id)
-            if missing or "skipped" in got:
-                self.assertEqual(got, {"skipped": "k6 ids not in this index", "missing": missing})
-                continue
-            chunks = G.chunks_for(by_id, row["k6"])
-            self.assertEqual(h(P.user_message(question, chunks, header_prompt=True)), got["user_k6"], i)
-            self.assertEqual(h(P.pack_text_m9(chunks)), got["pack_k6"], i)
-            retry = P.safety_retry_messages(question, chunks, steps, header_prompt=True)[1]["content"]
-            self.assertEqual(h(retry), got["retry_k6"], i)
-            self.assertNotIn(G.CARDS, P.user_message(question, chunks, header_prompt=True))
+        compare_questions(self, G.DEFAULT_INDEX, G.DEFAULT_QUESTIONS, self.golden())
 
 
 class SyntheticProperties(unittest.TestCase):
@@ -495,6 +518,109 @@ class PackRowGaps(unittest.TestCase):
             self.assertNotIn("skipped", err)
             self.assertFalse(out.exists())
             self.assertEqual(golden_state(), self.golden_before)
+
+
+def pinned_index_stand_in(tmp):
+    """A temp tree whose index is the one the golden copy pins, and no questions file.
+
+    Questions the golden records as skipped have that many of their k6 ids left out,
+    the same way the pinned index does, so the index-only skip record still matches.
+    The copy's index.sha256 and row count are this stand-in file's.
+    """
+    rows = json.loads(PACKS.read_text(encoding="utf-8"))["rows"]
+    gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    counts = {}
+    for row in rows:
+        for cid in row["k6"]:
+            counts[cid] = counts.get(cid, 0) + 1
+    drop = set()
+    for i, row in enumerate(rows):
+        got = gold["questions"][str(i + 1)]
+        if "skipped" not in got:
+            continue
+        unique = [cid for cid in row["k6"] if counts[cid] == 1]
+        need = got["missing"]
+        if not isinstance(need, int) or len(unique) < need:
+            raise AssertionError("question %d records %s missing and has %d unique k6 ids"
+                                 % (i + 1, need, len(unique)))
+        drop.update(unique[:need])
+    kept = []
+    seen = set()
+    for row in rows:
+        for cid in row["k6"]:
+            if cid in drop or cid in seen:
+                continue
+            seen.add(cid)
+            kept.append(cid)
+    index = Path(tmp) / "work/m9/index/chunks_m9.jsonl"
+    index.parent.mkdir(parents=True)
+    write_index(index, kept)
+    questions = Path(tmp) / "work/v3/real_exp_base.jsonl"
+    _by_id, n_rows, digest = G.load_index(index)
+    gold["index"]["sha256"] = digest
+    gold["index"]["rows"] = n_rows
+    return index, questions, gold
+
+
+class QuestionsFile(unittest.TestCase):
+    """The pinned index with no questions file skips. A present but wrong file fails."""
+
+    def test_pinned_index_and_absent_questions_file_skips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index, questions, gold = pinned_index_stand_in(tmp)
+            self.assertTrue(index.is_file())
+            self.assertFalse(questions.exists())
+            with self.assertRaises(unittest.SkipTest) as caught:
+                compare_questions(self, index, questions, gold)
+        self.assertEqual(str(caught.exception), QUESTIONS_ABSENT_REASON)
+        self.assertIn("work/v3/real_exp_base.jsonl", str(caught.exception))
+        self.assertIn("absent", str(caught.exception))
+
+    def test_row_without_a_question_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index, questions, gold = pinned_index_stand_in(tmp)
+            questions.parent.mkdir(parents=True)
+            lines = []
+            for i in range(1, 41):
+                row = {"id": "q%d" % i, "expansion": "terms"}
+                if i != 1:
+                    row["question"] = "synthetic question %d" % i
+                lines.append(json.dumps(row))
+            questions.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self.assert_refuses(index, questions, gold, "lacks a question")
+
+    def test_different_count_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index, questions, gold = pinned_index_stand_in(tmp)
+            questions.parent.mkdir(parents=True)
+            write_questions(questions, n=3)
+            self.assert_refuses(index, questions, gold, "has 3 questions, the packs file has 40 rows")
+
+    def test_different_rendered_hash_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index, questions, gold = pinned_index_stand_in(tmp)
+            questions.parent.mkdir(parents=True)
+            write_questions(questions, n=40)
+            needle = gold["questions"]["1"]["user_k6"]["sha256"]
+            self.assertNotIn("skipped", gold["questions"]["1"])
+            try:
+                compare_questions(self, index, questions, gold)
+            except unittest.SkipTest as exc:
+                self.fail("skipped (%s)" % exc)
+            except AssertionError as exc:
+                self.assertIn(needle, str(exc))
+            else:
+                self.fail("expected the per-question comparison to fail")
+
+    def assert_refuses(self, index, questions, gold, text):
+        try:
+            compare_questions(self, index, questions, gold)
+        except unittest.SkipTest as exc:
+            self.fail("skipped (%s)" % exc)
+        except G.Refuse as exc:
+            self.assertIn(text, str(exc))
+        else:
+            self.fail("expected Refuse")
 
 
 if __name__ == "__main__":
