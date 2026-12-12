@@ -1038,6 +1038,51 @@ class TestDryRun(unittest.TestCase):
         self.assertEqual(r2.returncode, 0)
         self.assertIn("nothing to do", r2.stdout)
 
+    def test_a_dry_run_refusal_writes_state_under_its_run_folder(self):
+        """A dry refusal and its open-fixture result go to <run_dir>/state/. The measured folder stays runs/m9/final/,
+        and status reads the waiting file of the pins it was given."""
+        E = fresh(self)
+        final = E.p("runs/m9/final")
+        before = {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob("*") if p.is_file()}
+        dry_rel = "runs/m9/m9_dry_state_pins.json"
+        p = E.pins_obj()
+        p["mode"] = "dry-run"
+        p["run_dir"] = "runs/m9/final_dry"
+        p.pop("label_m9")
+        E.p(dry_rel).write_text(json.dumps(p, indent=1, sort_keys=True))
+        fx = E.lib("--pins", dry_rel, "prep", "--fixtures-only")
+        self.assertEqual(fx.returncode, 0, fx.stdout + fx.stderr)
+        dry_state = E.p("runs/m9/final_dry/state")
+        self.assertTrue((dry_state / "prep" / "fixtures_result.json").is_file())
+        refused = E.lib("--pins", dry_rel, "prep")
+        self.assertEqual(refused.returncode, 8, refused.stdout + refused.stderr)
+        dry_w = L.read_json(dry_state / "waiting.json")
+        self.assertIn("FILL v6-M9", dry_w["reason"])
+        self.assertEqual(before, {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob("*") if p.is_file()})
+        self.assertFalse((final / "waiting.json").exists())
+        st_dry = E.lib("--pins", dry_rel, "status")
+        self.assertEqual(st_dry.returncode, 0, st_dry.stdout + st_dry.stderr)
+        dry_lines = [ln for ln in st_dry.stdout.splitlines() if ln.startswith("waiting:")]
+        self.assertEqual(dry_lines, [f"waiting: prep exit 8: {dry_w['reason']}"])
+        measured = E.pins_obj()
+        measured["freeze"]["version"] = "v6e"
+        E.set_pins(measured)
+        r = E.lib("prep")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        meas_w = E.waiting()
+        self.assertIn("version", meas_w["reason"])
+        self.assertEqual((final / "waiting.json").resolve(), E.p("runs/m9/final/waiting.json").resolve())
+        self.assertEqual(L.read_json(dry_state / "waiting.json")["reason"], dry_w["reason"])
+        st_meas = E.lib("status")
+        self.assertEqual(st_meas.returncode, 0, st_meas.stdout + st_meas.stderr)
+        meas_lines = [ln for ln in st_meas.stdout.splitlines() if ln.startswith("waiting:")]
+        self.assertEqual(meas_lines, [f"waiting: prep exit 6: {meas_w['reason']}"])
+        self.assertNotIn("FILL v6-M9", meas_lines[0])
+        st_dry2 = E.lib("--pins", dry_rel, "status")
+        dry_lines2 = [ln for ln in st_dry2.stdout.splitlines() if ln.startswith("waiting:")]
+        self.assertEqual(dry_lines2, dry_lines)
+        self.assertNotIn("version", dry_lines2[0])
+
     def test_dry_pins_never_overwrite_and_plain_files_only_from_open_data(self):
         E = fresh(self)
         E.p("runs/m9/m9_final_dry_pins.json").write_text("{}")

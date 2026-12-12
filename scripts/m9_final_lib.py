@@ -37,7 +37,9 @@ Sealed inputs are read in memory through scripts/sealed_io.py with the project k
 answers, prompts and traces of sealed items go only to the run folder that the pins file names (`run_dir`), never to the
 repository. Printed lines carry an opaque counter and the build, never an item id, a scenario name, a seed or any item text;
 totals only. Exit codes (M9-1's): 0 done, 1 failed, 3 a check failed, 5 --until or a deadline, 6 refused, 8 waiting for the
-Owner or the conductor, 143 SIGTERM. A refusal writes runs/m9/final/waiting.json.
+Owner or the conductor, 143 SIGTERM. A measured run's refusal writes runs/m9/final/waiting.json. A dry run's refusal
+writes <run_dir>/state/waiting.json, and its open-fixture result goes to <run_dir>/state/prep/, so the measured run's
+folder stays runs/m9/final/.
 """
 import argparse
 import contextlib
@@ -170,11 +172,31 @@ class Layout(L.Layout):
         self.freeze, self.freeze_sha = r / "runs/m9/FREEZE.md", r / "runs/m9/FREEZE.sha256"
         self.ledger = r / "runs/m9/STUDIO_HOURS.md"
         self.heartbeat = r / "runs/v3/HEARTBEAT.md"
-        self.state = r / "runs/m9/final"          # waiting.json and the open-fixture result: no sealed content
-        self.waiting = self.state / "waiting.json"
-        self.prep = self.state / "prep"
         self.logs = r / "runs/m9/logs"
         self._pins = None
+
+    @property
+    def state(self):
+        """waiting.json and the open-fixture result (no sealed content). A measured run keeps runs/m9/final/. A dry run
+        uses <run_dir>/state/, the same run folder `rec` resolves, so a dry refusal cannot write the measured folder.
+        When the pins are not a dry run with a run folder, the measured path is used, as before."""
+        try:
+            if self.dry:
+                rd = self.pins.get("run_dir")
+                if isinstance(rd, str) and rd:
+                    p = (Path(rd).expanduser() if os.path.isabs(os.path.expanduser(rd)) else self.root / rd).resolve()
+                    return p / "state"
+        except Refusal:
+            pass
+        return self.root / "runs/m9/final"
+
+    @property
+    def waiting(self):
+        return self.state / "waiting.json"
+
+    @property
+    def prep(self):
+        return self.state / "prep"
 
     @property
     def pins(self):
@@ -2020,7 +2042,8 @@ def cmd_prep(lay, a):
 
 def prep_fixtures(lay, a):
     """1.2 (b) for G3's comparator: M9-1's open-fixture comparison (the 40 open development items and D7's 60; never a sealed
-    item), its per-item lines kept out of the log; totals only. The result goes to runs/m9/final/prep/ for the pins."""
+    item), its per-item lines kept out of the log; totals only. The result goes to the state folder's prep/:
+    runs/m9/final/prep/ for a measured run, <run_dir>/state/prep/ for a dry run."""
     out = Path(a.fixtures_out) if a.fixtures_out else lay.prep
     st = lay.check("fixtures")
     if st is not None:
