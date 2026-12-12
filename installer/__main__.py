@@ -1,8 +1,10 @@
 """Command line: `python3 -m installer [--dry-run] [--repair] [--mirror DIR] [--manifest PATH] [--with-re-model] [check | launch]`.
 
-The default manifest is v4.1.0. check and launch honor an explicit --manifest. When it is omitted they
-read the manifest work/INSTALLED.json names, and fall back to this default when that record names none
-(a v4.1.0 install from before the manifest field)."""
+The default manifest for a new install is installer/manifest_m9.json (configuration M9). check and launch
+honor an explicit --manifest. When it is omitted they read the manifest work/INSTALLED.json names, and fall
+back to installer/manifest_v4.1.0.json when that record names none (a v4.1.0 install from before the manifest
+field). --with-re-model, with a schema-2 manifest, also installs the v4.1.0 model (RE). Without it, an M9
+install does not."""
 import argparse
 import json
 import os
@@ -24,7 +26,7 @@ def build_parser():
     ap.add_argument("--root", default=str(core.ROOT), help="the checkout to install into (default: this one)")
     ap.add_argument("--model-dir", help="where the model folder is (default: models/gemma-4-31b-it-4bit, "
                     "or <mirror>/model)")
-    ap.add_argument("--manifest", help="a release manifest other than installer/manifest_v4.1.0.json")
+    ap.add_argument("--manifest", help="a release manifest other than installer/" + core.DEFAULT_MANIFEST_NAME)
     ap.add_argument("--with-re-model", action="store_true",
                     help="with a schema-2 manifest, also install the v4.1.0 model (RE). Without it, an M9 install does not")
     return ap
@@ -44,7 +46,7 @@ def main(argv=None, env=None, execve=os.execve, reexec=True):
     env = env or Env(a.root, a.mirror, a.model_dir)
     try:
         if a.dry_run:
-            m = json.loads(Path(a.manifest or core.HERE / core.MANIFEST_NAME).read_text(encoding="utf-8"))
+            m = json.loads(Path(a.manifest or core.default_manifest_path()).read_text(encoding="utf-8"))
             nulls = [p for p in core.find_nulls(m) if p not in core.OPTIONAL_NULL]
             for i, line in enumerate(Installer(env, m).plan(), 1):
                 print(f"[{i}/9] {line}")
@@ -55,7 +57,7 @@ def main(argv=None, env=None, execve=os.execve, reexec=True):
         if a.command in ("check", "launch"):
             m = core.manifest_for_installed(env.root, a.manifest)
         else:
-            m = core.load_manifest(a.manifest)
+            m = core.load_manifest(a.manifest or core.default_manifest_path())
         core.configure_env(env, m, explicit_model_dir=bool(a.model_dir))
         if a.command == "check":
             core.check_assets(env, m)
@@ -66,7 +68,7 @@ def main(argv=None, env=None, execve=os.execve, reexec=True):
         if a.command == "launch":
             core.launch(env, m, execve)
             return 0
-        recorded = a.manifest or str(core.HERE / core.MANIFEST_NAME)
+        recorded = a.manifest or str(core.default_manifest_path())
         inst = Installer(env, m, repair=a.repair, manifest_path=recorded, with_re_model=a.with_re_model)
         inst.after_venv = (lambda: reexec_in_venv(env, argv, force=inst.venv_rebuilt)) if reexec else None
         return inst.run()
