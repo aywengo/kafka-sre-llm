@@ -64,7 +64,9 @@ class InstallBase(unittest.TestCase):
         self.lock_text = ("demo-a==1.0 \\\n    --hash=sha256:%s\n" % sha(b"wheel-a"))
         write(self.root / "requirements.lock", self.lock_text)
         self.manifest = self._manifest()
-        self.mpath = write(self.tmp / "manifest.json", json.dumps(self.manifest))
+        # A releasable install is refused unless the file is <root>/installer/manifest_<release>.json.
+        self.mpath = write(self.root / "installer" / ("manifest_%s.json" % self.manifest["release"]),
+                           json.dumps(self.manifest))
         p = mock.patch.dict(os.environ, {"OMLX_URL": LOOP}, clear=False)
         p.start()
         self.addCleanup(p.stop)
@@ -218,6 +220,29 @@ class Shape(unittest.TestCase):
             "model-00004-of-00004.safetensors": "b5a46bf8c21bee64706bfd384c70c2176db8041d83da578e41045cbe5a67a058",
         })
         self.assertEqual(gen.M9_MODEL_ID, M9_ID)
+
+    def test_a_releasable_manifest_must_be_named_for_its_release(self):
+        """The committed default passes the name rule. A releasable fixture under another name fails it."""
+        path = core.default_manifest_path()
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(path.name, core.DEFAULT_MANIFEST_NAME)
+        self.assertTrue(core.release_file_name_ok(path.name, raw))
+        releasable = {"release": "v9.9.9", "runtime": {"commit": "a" * 40},
+                      "dependencies": {"lock": "requirements.lock"}}
+        self.assertEqual(gen.release_problems(releasable), [])
+        self.assertFalse(core.release_file_name_ok("manifest_m9.json", releasable))
+        self.assertFalse(core.release_file_name_ok("manifest.json", releasable))
+        self.assertTrue(core.release_file_name_ok("manifest_v9.9.9.json", releasable))
+        shipped = core.load_manifest(ROOT / "installer/manifest_v4.1.0.json")
+        self.assertEqual(gen.release_problems(shipped), [])
+        core.guard_releasable_install(ROOT, ROOT / "installer/manifest_v4.1.0.json", shipped)
+        with self.assertRaises(core.InstallError) as cm:
+            core.guard_releasable_install(ROOT, ROOT / "installer/manifest_m9.json", shipped)
+        self.assertIn("labels.release_block()", str(cm.exception))
+        self.assertIn("/healthz", str(cm.exception))
+        old = core.load_manifest(ROOT / "installer/manifest_v4.0.1.json")
+        self.assertTrue(gen.release_problems(old))
+        core.guard_releasable_install(ROOT, Path("not-the-release-name.json"), old)
 
 
 class Happy(InstallBase):
@@ -744,6 +769,46 @@ class DefaultManifest(InstallBase):
             rc = cli.main(["--root", str(self.root)], env=self.env(), reexec=False)
         self.assertEqual(rc, 2)
         self.assertIn("not filled in", err.getvalue())
+        self.assertFalse((self.root / core.INSTALLED_REL).exists())
+
+
+class ReleaseNamedInstall(InstallBase):
+    """verify and /healthz read installer/manifest_<release>.json. A real install of anything else is refused."""
+
+    def test_a_release_named_install_is_what_verify_and_healthz_read(self):
+        from kafka_sre_rag import assets
+        self.install()
+        self.assertEqual(self.mpath.name, "manifest_%s.json" % self.manifest["release"])
+        self.assertEqual(self.mpath.resolve(),
+                         (self.root / "installer" / self.mpath.name).resolve())
+        got = assets.installed_manifest(self.root)
+        self.assertEqual(got, json.loads(self.mpath.read_text(encoding="utf-8")))
+        self.assertEqual(got["release"], "v9.9.9")
+        self.assertEqual(labels.release_block(self.root), self.manifest["safety_gate"])
+
+    def test_a_misnamed_releasable_manifest_is_refused_before_anything_is_written(self):
+        path = write(self.tmp / "manifest_m9.json", json.dumps(self.manifest))
+        env = self.env()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["--manifest", str(path), "--root", str(self.root)], env=env, reexec=False)
+        self.assertEqual(rc, 2)
+        text = err.getvalue()
+        self.assertIn("installer/manifest_v9.9.9.json", text)
+        self.assertIn("verify", text)
+        self.assertIn("labels.release_block()", text)
+        self.assertIn("/healthz", text)
+        self.assertNotIn("[1/9]", out.getvalue())
+        self.assertFalse((self.root / core.INSTALLED_REL).exists())
+        self.assertFalse((self.root / ".venv").exists())
+        self.assertEqual(env.fetched, [])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["--dry-run", "--manifest", str(path), "--root", str(self.root)],
+                          env=env, reexec=False)
+        self.assertEqual(rc, 0, err.getvalue())
+        self.assertIn("[9/9]", out.getvalue())
+        self.assertIn("dry run: nothing was downloaded or written.", out.getvalue())
         self.assertFalse((self.root / core.INSTALLED_REL).exists())
 
 

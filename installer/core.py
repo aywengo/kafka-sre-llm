@@ -209,6 +209,46 @@ def record_manifest_name(root, path):
         return str(raw)
 
 
+def manifest_release_filename(release):
+    """The only name verify, labels.release_block() and /healthz load: installer/manifest_<release>.json."""
+    return "manifest_%s.json" % release
+
+
+def release_file_name_ok(name, m):
+    """A releasable manifest's file name is manifest_<its release>.json.
+
+    A manifest that is not releasable (the placeholder, and v4.0.1's form) may keep another name.
+    The committed default passes today because it is a placeholder, and it passes later only when
+    the regeneration commit names the file for the release it writes."""
+    from installer import manifest as gen
+    if gen.release_problems(m):
+        return True
+    return name == manifest_release_filename(m.get("release"))
+
+
+def msg_releasable_manifest_path(release):
+    return ("error: a releasable install must use installer/%s, because verify, "
+            "labels.release_block() and /healthz look up the installed manifest only by that name."
+            % manifest_release_filename(release))
+
+
+def guard_releasable_install(root, path, m):
+    """A real install of a releasable manifest must be <root>/installer/manifest_<release>.json.
+
+    Called before anything is downloaded or written. A dry run never reaches it. A manifest that
+    is not releasable is left to the checks that already refuse it (the placeholder's nulls) or
+    that already install it (v4.0.1's form, from whatever path the caller passed). v4.1.0 is
+    releasable and already lives at that name, so installing that file is unchanged."""
+    from installer import manifest as gen
+    if gen.release_problems(m):
+        return
+    release = m.get("release")
+    want = (Path(root) / "installer" / manifest_release_filename(release)).resolve()
+    got = Path(path).resolve() if path else None
+    if got != want:
+        raise InstallError(msg_releasable_manifest_path(release))
+
+
 def re_manifest_path():
     """The v4.1.0 manifest, used only when --with-re-model asks for RE's model beside an M9 install."""
     return legacy_manifest_path()
@@ -727,6 +767,7 @@ class Installer:
         self.out(f"[{n}/9] {name}: {text}")
 
     def run(self):
+        guard_releasable_install(self.env.root, self.manifest_path, self.m)
         self.preflight()
         self.venv()
         if self.after_venv:
