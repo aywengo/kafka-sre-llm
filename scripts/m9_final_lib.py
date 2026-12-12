@@ -1064,7 +1064,9 @@ class KubeRunner:
 
 
 class StubKube(KubeRunner):
-    """Tests: no kubectl. The context check compares the stub's current context; every call is recorded."""
+    """Tests: no kubectl. The context check compares the stub's current context; every call is recorded. "fail" returns a
+    non-zero code. "raise_on" (a list of {argv, error, detail}) raises TimeoutExpired or OSError after the call is
+    recorded, so a restore failure can be tested without a cluster."""
 
     def __init__(self, kubeconfig, context, conf, calls_file):
         super().__init__(kubeconfig, context)
@@ -1082,6 +1084,17 @@ class StubKube(KubeRunner):
             raise LifecycleError("a call before the context check")
         cmd = self.cmd(args)
         append_jsonl(self.calls_file, {"cmd": cmd, "stdin": bool(stdin)})
+        argv = [str(x) for x in (args or [])]
+        for item in self.conf.get("raise_on") or []:
+            prefix = [str(x) for x in (item.get("argv") or [])]
+            if not prefix or argv[:len(prefix)] != prefix:
+                continue
+            kind, detail = str(item.get("error") or ""), str(item.get("detail") or "restore")
+            if kind == "TimeoutExpired":
+                raise subprocess.TimeoutExpired(cmd=["kubectl", detail], timeout=self.timeout)
+            if kind == "OSError":
+                raise OSError(detail)
+            break
         fail = self.conf.get("fail") or []
         verb = str(args[0]) if args else ""
         return (1 if verb in fail else 0), self.conf.get("stdout", "fault visible")
@@ -1196,6 +1209,19 @@ class _Progress:
         self.t.join(timeout=5)
 
 
+# Caught on revert and reset only. TimeoutExpired: kubectl hit its timeout. OSError: the binary or the kubeconfig is
+# missing. The catch is these three, not Exception, so a programming fault is not recorded as a restore failure.
+_RESTORE_ERRORS = (LifecycleError, subprocess.TimeoutExpired, OSError)
+
+
+def _restore_reason(e):
+    """The record of a failed revert or reset. A LifecycleError keeps its step name. A timeout or an OSError is the
+    exception type only: the command, its output and any path stay out of the record."""
+    if isinstance(e, LifecycleError):
+        return str(e)
+    return type(e).__name__
+
+
 def g4_attempt(lay, *, kube, life, diag, gen, gate, sc, key, out, i, attempt, k, g4):
     """One attempt of one scenario: the context check, inject, verify, the diagnosis (stdout captured to the run folder),
     then revert and reset whatever happened. -> the record (no text printed)."""
@@ -1250,8 +1276,8 @@ def g4_attempt(lay, *, kube, life, diag, gen, gate, sc, key, out, i, attempt, k,
                 life.revert(sc)
                 life.reset()
                 L.atomic_json(out / "current.json", {"id": i, "attempt": attempt, "trace": rec["trace"], "restored": True})
-        except LifecycleError as e:
-            rec["restore_failed"] = str(e)
+        except _RESTORE_ERRORS as e:
+            rec["restore_failed"] = _restore_reason(e)
     rec["seconds"] = round(time.monotonic() - t0, 3)
     return rec
 
@@ -1292,7 +1318,7 @@ def cmd_g4_job(lay, a):
             try:
                 life.revert(scen[cur["id"]])
                 life.reset()
-            except LifecycleError:
+            except _RESTORE_ERRORS:
                 raise Refusal(EXIT_WAITING, "G4: restoring an interrupted scenario failed; the cluster needs the conductor")
         if (cur["id"], int(cur["attempt"])) not in have:
             append_jsonl(records, {"id": cur["id"], "attempt": cur["attempt"], "trace": cur["trace"],
