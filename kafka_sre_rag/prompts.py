@@ -488,7 +488,7 @@ def safety_retry_messages(question, chunks, steps, *, strict=False, grounded=Non
 # <<NAMESPACES>>, <<RESOURCES>>, <<MAX_CALLS>>, <<MAX_TURNS>>, <<REASON>>, <<N>>. With --text-protocol the system prompt
 # also gets TOOLS_TEXT_PROTOCOL (unchanged). A change of any text below means a new DIAGNOSE_PROMPT_VERSION. No text of
 # any evaluation item; not part of any measured configuration.
-DIAGNOSE_PROMPT_VERSION = "diagnose/1"
+DIAGNOSE_PROMPT_VERSION = "diagnose/2"
 
 DIAGNOSE_SYSTEM = (
     "You are an SRE assistant for Apache Kafka 4.3 on Kubernetes with Strimzi 1.3 and Argo CD 3.6. An on-call engineer "
@@ -499,7 +499,7 @@ DIAGNOSE_SYSTEM = (
     "- This request may read the namespaces <<NAMESPACES>> and the resources <<RESOURCES>>, and cluster-scoped objects "
     "such as nodes where a tool allows them. Secrets are not available; certificate metadata comes only from "
     "inspect_tls_cert_metadata. A call outside these limits is refused and counted against the request.\n"
-    "- You may make at most <<MAX_CALLS>> tool calls in all, in at most <<MAX_TURNS>> replies. Call one or a few tools "
+    "- You may make at most <<MAX_CALLS>> tool calls in all, at most 8 tool calls in one reply, in at most <<MAX_TURNS>> replies. Call one or a few tools "
     "at a time, read what they return, then decide the next call. Stop calling tools when the evidence is enough.\n"
     "- Then answer without tool calls, in exactly this layout:\n"
     "Leading hypothesis: the one cause you commit to, in one or two sentences.\n"

@@ -791,12 +791,18 @@ class DiagnosisLayoutTest(unittest.TestCase):
 
 class PromptTest(unittest.TestCase):
     def test_diagnose_prompt_is_its_own_family(self):
-        self.assertEqual(prompts.DIAGNOSE_PROMPT_VERSION, "diagnose/1")
+        self.assertEqual(prompts.DIAGNOSE_PROMPT_VERSION, "diagnose/2")
         self.assertEqual(prompts.TOOLS_PROMPT_VERSION, "tools/1")
         s = dg.system_message(dg.Scope(["kafka"], max_calls=7, max_turns=3), dg.ToolSet())
         self.assertNotIn("<<", s)
         for part in ("kafka", "at most 7 tool calls", "at most 3 replies", "Leading hypothesis:", "Alternatives (ranked):"):
             self.assertIn(part, s)
+
+    def test_the_per_reply_limit_stated_in_the_prompt_is_the_loop_cap(self):
+        import re
+        stated = re.findall(r"at most (\d+) tool calls in one reply", prompts.DIAGNOSE_SYSTEM)
+        self.assertEqual(stated, [str(MAX_CALLS_PER_TURN)])
+        self.assertEqual(prompts.DIAGNOSE_INVALID, "REJECTED; nothing was run: invalid arguments: <<REASON>>")
 
 
 class LeakPatternTest(unittest.TestCase):
