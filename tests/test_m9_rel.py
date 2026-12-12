@@ -225,7 +225,7 @@ class TestResolveOrder(TempTree):
 # ---------------------------------------------------------------- refused without an Owner decision; allowed with one
 class TestOwnerDecision(TempTree):
     def test_commands_that_load_a_differing_release_exit_2(self):
-        """The committed label's gate is still null, so any concrete REL differs from it."""
+        """The committed label's gate is annotate and measured, so a release of block and measured differs from it."""
         manifest = {"config": "RE", "safety_gate": gate_block("block", "measured", equals=False,
                                                               label={"mode": None, "retry_rule": None})}
         argv_sets = (["ask", Q, "--dry-run", "--backend", "openai", "--model", "m"],
