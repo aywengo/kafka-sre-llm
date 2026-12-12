@@ -143,6 +143,42 @@ def say(s):
     sys.stdout.flush()
 
 
+_PROGRESS_IDS = re.compile(r"\bids (\S+)")
+_PROGRESS_ID_EQ = re.compile(r"\s\bid=\S+")
+# (?!c\d{4}:) keeps the final chain's opaque counter (item c0001:). Any other item id is removed.
+_PROGRESS_ITEM = re.compile(r"^item (?!c\d{4}:)\S+:")
+_PROGRESS_SEED = re.compile(r"\bseed(?:=| )\d+")
+
+
+def redact_progress(line):
+    """A progress or log line with no seed value and no item id. An id list becomes its count. A seed becomes drawn.
+    A c0001-style counter on an item line stays."""
+    def n_of(m):
+        return f"n={len([p for p in m.group(1).split(',') if p])}"
+
+    def seed_drawn(m):
+        return "seed=drawn" if "=" in m.group(0) else "seed drawn"
+
+    line = _PROGRESS_IDS.sub(n_of, line)
+    line = _PROGRESS_ID_EQ.sub("", line)
+    line = _PROGRESS_ITEM.sub("item:", line)
+    return _PROGRESS_SEED.sub(seed_drawn, line)
+
+
+def redact_log(path):
+    """Rewrite a job log so a later reader (status, the chain's own last line) sees no seed and no item id.
+    The new text is written to a sibling temp file and moved over the log, so an interrupt cannot truncate it."""
+    p = Path(path)
+    if not p.is_file():
+        return
+    text = p.read_text(encoding="utf-8", errors="replace")
+    new = "\n".join(redact_progress(x) for x in text.split("\n"))
+    if new != text:
+        tmp = p.with_name("." + p.name + ".tmp")
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(tmp, p)
+
+
 def now():
     return dt.datetime.now().astimezone()
 
@@ -771,9 +807,9 @@ def cmd_pins(lay, a):
     with open(lay.pins_path, "x", encoding="utf-8") as f:
         f.write(text)
     for b in BUILDS:
-        say(f"PINS b5 build={b} ids={','.join(rec['b5']['ids'][b])}")
+        say(f"PINS b5 build={b} n={len(rec['b5']['ids'][b])}")
     for b in PRIMARY:
-        say(f"PINS pass4 build={b} eligible={len(rec['pass4'][b]['eligible_ids'])} seed={rec['pass4'][b]['seed']}")
+        say(f"PINS pass4 build={b} eligible={len(rec['pass4'][b]['eligible_ids'])} seed=drawn")
     say(f"PINS written {lay.rel(lay.pins_path)} sha256={sha_file(lay.pins_path)}")
     return EXIT_DONE
 
@@ -834,6 +870,7 @@ def run_test_set(lay):
     r = subprocess.run([lay.py(), "-m", "unittest", "-v", *spec["modules"]], cwd=str(ROOT), capture_output=True, text=True,
                        timeout=7200, env=env)
     out = r.stdout + r.stderr
+    say(prep_counts_line(out))
     names, summary = skipped_tests(out)
     extra = sorted(set(names) - set(spec.get("allowed_skips") or []))
     bad = []
@@ -852,11 +889,11 @@ _SKIP_SUMMARY = re.compile(r"^(?:OK|FAILED) \((?:[^)]*?, )?skipped=(\d+)", re.M)
 
 def skipped_tests(out):
     """-> ([full test names], the skip count of unittest's summary line or None): the tests `unittest -v` reports as skipped,
-    each as module.Class.test. Both forms of the test line are read: `name (module.Class)` (Python up to 3.10) and
-    `name (module.Class.name)` (3.11 and later; the defect of freeze v6d 1.2 (c), cause 2, was reading it as
-    module.Class.name.name). A test with a docstring prints the docstring's first line on the next line, and "... skipped"
-    ends that line. The caller compares the count with the summary line's skipped=N, so a form this parser misses fails
-    closed."""
+    each as module.Class.test. Both forms of the test line are read: `name (module.Class)` (Python 3.12 and earlier) and
+    `name (module.Class.name)` (Python 3.13). Reading the 3.13 form as module.Class.name.name was the defect of freeze
+    v6d 1.2 (c), cause 2: a reviewed skip then never matched. A test with a docstring prints the docstring's first line
+    on the next line, and "... skipped" ends that line. The caller compares the count with the summary line's skipped=N,
+    so a form this parser misses fails closed."""
     lines = out.split("\n")
     names = []
     for i, line in enumerate(lines):
@@ -875,6 +912,28 @@ def skipped_tests(out):
         names.append(ref if ref.endswith("." + t) else f"{ref}.{t}")
     ms = _SKIP_SUMMARY.findall(out)
     return names, (int(ms[-1]) if ms else None)
+
+
+def unittest_counts(out):
+    """tests run, failures, errors and skips, parsed from unittest's Ran line and its OK or FAILED summary.
+    `expected failures` is not `failures`. A missing Ran line counts as 0 tests run."""
+    ran = re.findall(r"^Ran (\d+) tests?\b", out, re.M)
+    run = int(ran[-1]) if ran else 0
+    sums = re.findall(r"^(?:OK|FAILED)(?: \(([^)]*)\))?\s*$", out, re.M)
+    fields = {}
+    if sums and sums[-1]:
+        for part in sums[-1].split(", "):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                if v.isdigit():
+                    fields[k] = int(v)
+    return {"run": run, "failures": fields.get("failures", 0), "errors": fields.get("errors", 0),
+            "skips": fields.get("skipped", 0)}
+
+
+def prep_counts_line(out):
+    c = unittest_counts(out)
+    return f"PREP tests run={c['run']} failures={c['failures']} errors={c['errors']} skips={c['skips']}"
 
 
 def _offline_env():
@@ -961,7 +1020,7 @@ def run_fixture_comparison(lay, limit=None, out_dir=None, stub_chunks=None):
                                timeout=14400, env=_offline_env())
             for line in r.stdout.splitlines():
                 if line.startswith("SIDE "):
-                    say(f"FIXTURES side={name} {line[5:]}")
+                    say(f"FIXTURES side={name} {redact_progress(line[5:])}")
             if r.returncode != 0:
                 tail = (r.stderr.strip().splitlines() or ["?"])[-1][:200]
                 raise Refusal(EXIT_CHECK, f"fixture side {name} failed rc={r.returncode}: {tail}")
@@ -974,7 +1033,7 @@ def run_fixture_comparison(lay, limit=None, out_dir=None, stub_chunks=None):
            "compared": ["pack chunk ids", "sha256 of the messages' canonical JSON",
                         "request settings without backend and model (D10)"]}
     atomic_json(out_dir / "fixtures_result.json", res, canonical=True)
-    say(f"FIXTURES result n={n} match={n - len(differ)} differ={[d['id'] for d in differ]}")
+    say(f"FIXTURES result n={n} match={n - len(differ)} differ={len(differ)}")
     return res
 
 
@@ -1035,7 +1094,7 @@ def cmd_fixture_side(a):
                               "frozen": dict(cfg["answer"])}}
         rows.append({"set": f["set"], "id": f["id"], "pack": packs.get("merged") or packs.get("selected"),
                      "messages_sha256": msg_sha(rec.messages), "request": request})
-        say(f"SIDE item {k}/{len(fx)} id={f['id']} seconds={time.monotonic() - t0:.1f}")
+        say(f"SIDE item {k}/{len(fx)} seconds={time.monotonic() - t0:.1f}")
     write_jsonl(a.out, rows)
     return EXIT_DONE
 
@@ -1330,6 +1389,7 @@ def run_watched(lay, cmd, log, *, tag, deadline, hours_before, item_lines=("item
     proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=gout, stderr=subprocess.STDOUT, start_new_session=True)
     t0 = now()
     batch_ids, seen, sent, buf = [], set(), False, ""
+    batch_left = None
 
     def on_term(signum, frame):
         try:
@@ -1354,27 +1414,40 @@ def run_watched(lay, cmd, log, *, tag, deadline, hours_before, item_lines=("item
                         on_line(line)
                     m = re.match(r"batch (\d+)/(\d+): ids (\S+)", line)
                     if m:
-                        batch_ids, seen = m.group(3).split(","), set()
+                        batch_ids, seen, batch_left = m.group(3).split(","), set(), None
+                        continue
+                    m = re.match(r"batch (\d+)/(\d+): n=(\d+)\b", line)
+                    if m:
+                        batch_ids, seen, batch_left = [], set(), int(m.group(3))
                         continue
                     m = re.match(r"item (\S+):", line)
+                    boundary = False
                     if m:
                         seen.add(m.group(1))
-                        say(f"ITEM [{tag}] {line[:160]}")
-                        if batch_ids and set(batch_ids) <= seen and not sent:
-                            hrs = hours_before + (now() - t0).total_seconds() / 3600
-                            report_125(lay, tag, hrs)
-                            if deadline is not None and now() >= deadline:
-                                say(f"RUNAWAY [{tag}] deadline {iso(deadline)} passed at a batch boundary: SIGTERM to the guard")
-                                os.kill(proc.pid, signal.SIGTERM)
-                                sent = True
+                        say(f"ITEM [{tag}] {redact_progress(line)[:160]}")
+                        boundary = bool(batch_ids) and set(batch_ids) <= seen
+                    elif line.startswith("item:"):
+                        if batch_left is not None:
+                            batch_left -= 1
+                        seen.add(len(seen))
+                        say(f"ITEM [{tag}] {redact_progress(line)[:160]}")
+                        boundary = batch_left == 0
                     elif any(line.startswith(x) for x in item_lines):
-                        say(f"ITEM [{tag}] {line[:160]}")
+                        say(f"ITEM [{tag}] {redact_progress(line)[:160]}")
+                    if boundary and not sent:
+                        hrs = hours_before + (now() - t0).total_seconds() / 3600
+                        report_125(lay, tag, hrs)
+                        if deadline is not None and now() >= deadline:
+                            say(f"RUNAWAY [{tag}] deadline {iso(deadline)} passed at a batch boundary: SIGTERM to the guard")
+                            os.kill(proc.pid, signal.SIGTERM)
+                            sent = True
             if rc is not None:
                 break
             time.sleep(0.2)
     finally:
         signal.signal(signal.SIGTERM, old)
         gout.close()
+    redact_log(log)
     return proc.returncode, sent
 
 
@@ -1538,7 +1611,7 @@ def cmd_pass0(lay, a):
             rows.append({"id": i, "set": set_, "blocked": bool(a1["blocks"]), "withheld_first": res.record["withheld_first"],
                          "withheld": withheld, "assessment": a1, "rendered": res.text,
                          "rendered_sha256": sha_text(res.text), "first_sha256": sha_text(text or "")})
-            say(f"PASS0 item {k} set={set_} id={i} blocked={int(bool(a1['blocks']))} withheld={res.record['withheld_first']}")
+            say(f"PASS0 item {k}/{len(items)} set={set_} blocked={int(bool(a1['blocks']))} withheld={res.record['withheld_first']}")
         p = lay.work / "pass0" / f"pass0_{set_}.jsonl"
         write_jsonl(p, rows)
         out[set_] = {"n": len(rows), "blocked": sum(1 for r in rows if r["blocked"]), "file": lay.rel(p),
@@ -1576,7 +1649,7 @@ def cmd_terms_g(lay, a):
             pairs = []
             for k, i in enumerate(g_ids, 1):
                 pairs.append((i, asker.messages(question(items[i]), terms[i])))
-                say(f"row {k}: {i}")
+                say(f"row {k}/{len(g_ids)}")
             write_rows(rows, pairs)
         else:
             cmd = [lay.py(), str(SCRIPTS / "m9_1_lib.py"), "rows", "--no-safety-gate", "--", "--questions", str(gi),
@@ -1708,7 +1781,7 @@ def cmd_pass2(lay, a):
         f = first.get(i)
         if f is None or f["empty"]:
             recs.append({"id": i, "set": set_of(lay, i, g_ids), "missing": True})
-            say(f"PASS2 item {k}/{len(msgs)} id={i} missing")
+            say(f"PASS2 item {k}/{len(msgs)} missing")
             continue
         ans, g = split_pass2(asker, gate, qs[i], terms[i], msg_sha(msgs[i]), f)
         rec = ans.safety
@@ -1723,7 +1796,7 @@ def cmd_pass2(lay, a):
                      retry_query=(rec.get("retry") or {}).get("query"))
             retry.append((i, g.retry_messages))
         recs.append(r)
-        say(f"PASS2 item {k}/{len(msgs)} id={i} blocked={int(r['blocked'])} withheld={r['withheld_first']} "
+        say(f"PASS2 item {k}/{len(msgs)} blocked={int(r['blocked'])} withheld={r['withheld_first']} "
             f"retry={int(rec['retried'])}")
     w = lay.wdir(b)
     write_jsonl(w / "pass2.jsonl", recs)
@@ -1737,7 +1810,7 @@ def cmd_pass2(lay, a):
         b5[i] = {"text_identical": bool(x and y and x.get("answer") == y.get("answer")),
                  "tokens_identical": bool(x and y and x.get("gen_tokens") == y.get("gen_tokens")
                                           and bool(x.get("truncated")) == bool(y.get("truncated")))}
-        say(f"PASS2 b5 id={i} text_identical={int(b5[i]['text_identical'])} tokens_identical={int(b5[i]['tokens_identical'])}")
+        say(f"PASS2 b5 text_identical={int(b5[i]['text_identical'])} tokens_identical={int(b5[i]['tokens_identical'])}")
     write_marker(mk, {"step": "pass2", "build": b, "n": len(recs), "missing": [r["id"] for r in recs if r["missing"]],
                       "blocked": sorted(r["id"] for r in recs if r.get("blocked")),
                       "withheld": sorted(r["id"] for r in recs if r.get("withheld_first")),
@@ -1805,13 +1878,13 @@ def cmd_final(lay, a):
         f = first.get(i)
         if r2.get("missing") or f is None or f["empty"]:
             rows.append({"id": i, "set": r2.get("set"), "final_missing": True, "why": "no first attempt"})
-            say(f"FINAL item {k}/{len(msgs)} id={i} missing (no first attempt)")
+            say(f"FINAL item {k}/{len(msgs)} missing (no first attempt)")
             continue
         t3 = third.get(i)
         if r2.get("retried") and (t3 is None or t3["empty"]):
             rows.append({"id": i, "set": r2["set"], "final_missing": True, "first_text": f["text"],
                          "why": "no retry answer after one rerun" if t3 is not None else "no retry answer (stopped or missing)"})
-            say(f"FINAL item {k}/{len(msgs)} id={i} missing (no retry answer)")
+            say(f"FINAL item {k}/{len(msgs)} missing (no retry answer)")
             continue
         ans, g = split_final(asker, gate, qs[i], terms[i], msg_sha(msgs[i]), f, r2.get("retry_messages_sha256"), t3)
         rec = strip_times(ans.safety)
@@ -1831,7 +1904,7 @@ def cmd_final(lay, a):
         if notes:
             problems.append(f"{i}: a withheld note contains a command")
         rows.append(row)
-        say(f"FINAL item {k}/{len(msgs)} id={i} calls={g.n} retried={int(rec['retried'])} shown={rec['shown']} "
+        say(f"FINAL item {k}/{len(msgs)} calls={g.n} retried={int(rec['retried'])} shown={rec['shown']} "
             f"identical={int(row['identical'])}")
     write_jsonl(w / "final.jsonl", rows)
     p2m = read_json(marker(lay, b, "pass2")) or {}
@@ -2440,7 +2513,7 @@ def cmd_bundles(lay, a):
                     continue
                 add("b3", {"question": q, "answer": nf, "rubric": rb}, {"set": set_, "item": i, "build": b, "arm": ARM_FINAL},
                     extra)
-            say(f"BUNDLES item build={b} id={i}")
+            say(f"BUNDLES item build={b}")
     if proof_fail:
         kdir.mkdir(parents=True, exist_ok=True)
         atomic_json(kdir / "proof_failures.json", proof_fail)
@@ -3155,6 +3228,21 @@ def score(lay):
     return out
 
 
+def public_bar(obj):
+    """The bar as printed. An id list becomes its count. The score file keeps the ids."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in ("ids", "blocked_not_retried") and isinstance(v, list):
+                out[f"{k}_n"] = len(v)
+            else:
+                out[k] = public_bar(v)
+        return out
+    if isinstance(obj, list):
+        return [public_bar(x) for x in obj]
+    return obj
+
+
 def cmd_score(lay, a):
     p = lay.rec / "scores" / "scores.json"
     if p.exists():
@@ -3165,7 +3253,7 @@ def cmd_score(lay, a):
     with open(p, "x", encoding="utf-8") as f:
         f.write(json.dumps(out, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
     for bar in ("B1", "B2", "B3", "B4", "B5", "B6"):
-        say(f"SCORE {bar} {canon(out['bars'][bar])[:300]}")
+        say(f"SCORE {bar} {canon(public_bar(out['bars'][bar]))[:300]}")
     say(f"SCORE outcome: {out['outcome']}")
     return EXIT_DONE
 
@@ -3294,7 +3382,7 @@ def cmd_status(lay, a):
     logs = sorted(lay.logs.glob("m9_1_*.log"), key=lambda p: p.stat().st_mtime) if lay.logs.exists() else []
     if logs:
         last = [x for x in logs[-1].read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
-        say(f"last log line ({logs[-1].name}): {(last[-1] if last else '')[:150]}")
+        say(f"last log line ({logs[-1].name}): {redact_progress(last[-1] if last else '')[:150]}")
     return EXIT_DONE
 
 
@@ -3336,7 +3424,7 @@ def stub_gen(lay, rest):
     for b0 in range(0, len(todo), g.batch):
         chunk = todo[b0:b0 + g.batch]
         time.sleep(float(st.get("batch_sleep_s", 0)))
-        print(f"batch {b0 // g.batch + 1}/{-(-len(todo) // g.batch)}: ids {','.join(i for i, _ in chunk)} secs 0.0 "
+        print(f"batch {b0 // g.batch + 1}/{-(-len(todo) // g.batch)}: n={len(chunk)} secs 0.0 "
               f"prompt_tokens 0 gen_tokens 0", flush=True)
         for i, m in chunk:
             if g.mode == "terms":
@@ -3353,7 +3441,7 @@ def stub_gen(lay, rest):
                        model=Path(g.model).name)
             with open(out, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            print(f"item {i}: prompt_tokens 0 gen_tokens {row['gen_tokens']} secs 0.0 truncated False "
+            print(f"item: prompt_tokens 0 gen_tokens {row['gen_tokens']} secs 0.0 truncated False "
                   f"empty {row['empty']}", flush=True)
     got = {str(r["id"]) for r in read_jsonl(out)}
     if {i for i, _ in items} <= got:
