@@ -2,10 +2,14 @@
 
 The fixture ids and the seeds are read from the stub fixtures and the pins file at run time. They are not written here.
 """
+import datetime as dt
 import io
 import json
+import os
 import re
+import signal
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -191,6 +195,111 @@ class StepOutput(unittest.TestCase):
         self.assertEqual(seed_hits(text, seeds), [], "a seed value was printed")
         stored = json.dumps(L.read_json(E.p("runs/m9/m9_1/scores/scores.json")))
         self.assertTrue(any(i in stored for i in ids), "the score file dropped its id lists")
+
+
+class OpaqueCounters(unittest.TestCase):
+    def test_a_real_item_id_is_redacted_and_a_counter_stays(self):
+        self.assertEqual(L.redact_progress("item row-9: the fact"), "item: the fact")
+        self.assertNotIn("row-9", L.redact_progress("item row-9: the fact"))
+        self.assertEqual(L.redact_progress("item c0001: the fact"), "item c0001: the fact")
+        self.assertEqual(L.redact_progress("item c0001: seed=7"), "item c0001: seed=drawn")
+
+
+class AtomicLog(unittest.TestCase):
+    def test_redact_log_replaces_a_sibling_temp(self):
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "job.log"
+            original = "item row-9: hello\n"
+            log.write_text(original, encoding="utf-8")
+            real_write = Path.write_text
+            real_replace = os.replace
+
+            def crash(self, data, *a, **k):
+                if Path(self) == log:
+                    real_write(self, "", *a, **k)
+                    raise RuntimeError("interrupted")
+                raise RuntimeError("temp interrupted")
+
+            with mock.patch.object(Path, "write_text", crash):
+                with self.assertRaises(RuntimeError):
+                    L.redact_log(log)
+            self.assertEqual(log.read_text(encoding="utf-8"), original)
+
+            written = []
+
+            def guard(self, data, *a, **k):
+                if Path(self) == log:
+                    raise AssertionError("wrote the log in place")
+                written.append(Path(self))
+                return real_write(self, data, *a, **k)
+
+            replaced = []
+
+            def spy(src, dst):
+                replaced.append((Path(src), Path(dst)))
+                return real_replace(src, dst)
+
+            with mock.patch.object(Path, "write_text", guard), mock.patch.object(os, "replace", spy):
+                L.redact_log(log)
+            self.assertEqual(log.read_text(encoding="utf-8"), "item: hello\n")
+            self.assertEqual(len(replaced), 1)
+            src, dst = replaced[0]
+            self.assertEqual(written, [src])
+            self.assertEqual(dst, log)
+            self.assertEqual(src.parent, log.parent)
+            self.assertNotEqual(src, log)
+            self.assertFalse(src.exists())
+            self.assertTrue(src.name.startswith("."))
+
+
+# The job's lines are the log run_watched reads. Stdout goes to the guard file, which the watch does not read.
+_HOLD = (
+    "import sys, time\n"
+    "path, *lines = sys.argv[1:]\n"
+    "f = open(path, 'a', encoding='utf-8')\n"
+    "for line in lines:\n"
+    "    f.write(line + '\\n')\n"
+    "    f.flush()\n"
+    "f.close()\n"
+    "time.sleep(30)\n"
+)
+
+
+class BatchBoundary(unittest.TestCase):
+    def test_run_watched_stops_at_the_batch_boundary(self):
+        forms = (
+            ["batch 1/2: n=2", "item:", "item:"],
+            ["batch 1/2: ids a,b", "item a:", "item b:"],
+        )
+        for lines in forms:
+            with self.subTest(batch=lines[0]):
+                self._one(lines)
+
+    def _one(self, lines):
+        seen, reports, kills = [], [], []
+
+        def on_line(line):
+            seen.append(line)
+
+        def fake_report(lay, tag, hours_now):
+            reports.append(list(seen))
+
+        real_kill = os.kill
+
+        def fake_kill(pid, sig):
+            kills.append((list(seen), sig))
+            return real_kill(pid, sig)
+
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "job.log"
+            cmd = [sys.executable, "-c", _HOLD, str(log), *lines]
+            deadline = L.now() - dt.timedelta(seconds=1)
+            with mock.patch.object(L, "report_125", fake_report), mock.patch.object(os, "kill", fake_kill):
+                _rc, sent = L.run_watched(object(), cmd, log, tag="probe", deadline=deadline,
+                                          hours_before=0, on_line=on_line)
+        self.assertTrue(sent)
+        self.assertEqual(reports, [lines], "report_125 fired before the second item line")
+        self.assertEqual(kills, [(lines, signal.SIGTERM)])
 
 
 if __name__ == "__main__":

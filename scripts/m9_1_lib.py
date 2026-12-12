@@ -145,12 +145,14 @@ def say(s):
 
 _PROGRESS_IDS = re.compile(r"\bids (\S+)")
 _PROGRESS_ID_EQ = re.compile(r"\s\bid=\S+")
-_PROGRESS_ITEM = re.compile(r"^item \S+:")
+# (?!c\d{4}:) keeps the final chain's opaque counter (item c0001:). Any other item id is removed.
+_PROGRESS_ITEM = re.compile(r"^item (?!c\d{4}:)\S+:")
 _PROGRESS_SEED = re.compile(r"\bseed(?:=| )\d+")
 
 
 def redact_progress(line):
-    """A progress or log line with no seed value and no item id. An id list becomes its count. A seed becomes drawn."""
+    """A progress or log line with no seed value and no item id. An id list becomes its count. A seed becomes drawn.
+    A c0001-style counter on an item line stays."""
     def n_of(m):
         return f"n={len([p for p in m.group(1).split(',') if p])}"
 
@@ -164,14 +166,17 @@ def redact_progress(line):
 
 
 def redact_log(path):
-    """Rewrite a job log so a later reader (status, the chain's own last line) sees no seed and no item id."""
+    """Rewrite a job log so a later reader (status, the chain's own last line) sees no seed and no item id.
+    The new text is written to a sibling temp file and moved over the log, so an interrupt cannot truncate it."""
     p = Path(path)
     if not p.is_file():
         return
     text = p.read_text(encoding="utf-8", errors="replace")
     new = "\n".join(redact_progress(x) for x in text.split("\n"))
     if new != text:
-        p.write_text(new, encoding="utf-8")
+        tmp = p.with_name("." + p.name + ".tmp")
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(tmp, p)
 
 
 def now():
