@@ -1,7 +1,9 @@
 #!/bin/sh
-# Installer B. The default manifest is v4.1.0 (schema 1). --manifest selects another file; a schema-2
-# manifest installs configuration M9 (the M9 index is derived here, never downloaded). RE's model is
-# installed only with --with-re-model, or by a second run with --manifest installer/manifest_v4.1.0.json.
+# Installer B. A new install reads installer/manifest_m9.json (configuration M9; the M9 index is derived
+# here, never downloaded). --manifest selects another file. check and launch read the manifest
+# work/INSTALLED.json names, and fall back to installer/manifest_v4.1.0.json when that record names none.
+# RE's model is installed only with --with-re-model, or by a second run with --manifest
+# installer/manifest_v4.1.0.json.
 # The Python packages come from the hash lock requirements.lock (Python 3.12 or 3.13, macOS 14 or newer;
 # see README, "One-command install").
 #   ./install.sh [--dry-run] [--repair] [--mirror DIR] [--manifest PATH] [--with-re-model] [check | launch]

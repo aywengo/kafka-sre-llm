@@ -14,7 +14,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-MANIFEST_NAME = "manifest_v4.1.0.json"
+# A new install reads this file. The name does not include a release version: that name is not
+# decided until freeze v7c. Until the Studio job regenerates it, the file is a placeholder.
+DEFAULT_MANIFEST_NAME = "manifest_m9.json"
+# An install whose work/INSTALLED.json names no manifest (v4.1.0, from before that field),
+# and the RE model installed beside M9 with --with-re-model.
+LEGACY_MANIFEST_NAME = "manifest_v4.1.0.json"
 INDEX_REL = "work/v3/chunks_s1.jsonl"
 ENTRIES_REL = "work/m7/kb/entries_index.jsonl"
 ENTRIES_RECORD_REL = "kafka_sre_rag/kb_entries.json"
@@ -101,9 +106,22 @@ def find_nulls(node, path=""):
     return found
 
 
+def default_manifest_path():
+    """The manifest a new install reads when --manifest is omitted."""
+    return HERE / DEFAULT_MANIFEST_NAME
+
+
+def legacy_manifest_path():
+    """manifest_v4.1.0.json: the fallback for an old record, and RE's model beside an M9 install."""
+    return HERE / LEGACY_MANIFEST_NAME
+
+
 def load_manifest(path=None):
-    """Fail closed: an unfilled value is a refusal, never a skipped check."""
-    m = json.loads(Path(path or HERE / MANIFEST_NAME).read_text(encoding="utf-8"))
+    """Fail closed: an unfilled value is a refusal, never a skipped check.
+
+    With no path, this is the manifest a new install reads (manifest_m9.json). An old v4.1.0
+    record that names no manifest is manifest_for_installed's fallback, not this default."""
+    m = json.loads(Path(path or default_manifest_path()).read_text(encoding="utf-8"))
     nulls = [p for p in find_nulls(m) if p not in OPTIONAL_NULL]
     if nulls:
         raise InstallError("error: the release manifest is not filled in (" + ", ".join(nulls[:5]) +
@@ -167,11 +185,15 @@ def named_manifest_path(root):
 
 
 def manifest_for_installed(root, explicit=None):
-    """check and launch: an explicit --manifest wins. Otherwise the manifest INSTALLED.json names, and when that
-    record names none (a v4.1.0 install that predates the field) the default manifest_v4.1.0.json."""
+    """check and launch: an explicit --manifest wins. Otherwise the manifest INSTALLED.json names.
+    When that record names none (a v4.1.0 install that predates the field), load manifest_v4.1.0.json.
+    That fallback is never the M9 manifest."""
     if explicit is not None:
         return load_manifest(explicit)
-    return load_manifest(named_manifest_path(root))
+    named = named_manifest_path(root)
+    if named is None:
+        return load_manifest(legacy_manifest_path())
+    return load_manifest(named)
 
 
 def record_manifest_name(root, path):
@@ -189,7 +211,7 @@ def record_manifest_name(root, path):
 
 def re_manifest_path():
     """The v4.1.0 manifest, used only when --with-re-model asks for RE's model beside an M9 install."""
-    return HERE / MANIFEST_NAME
+    return legacy_manifest_path()
 
 
 def check_release_setting(env, m):

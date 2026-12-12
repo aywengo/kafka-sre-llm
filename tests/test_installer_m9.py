@@ -175,7 +175,8 @@ class Shape(unittest.TestCase):
         self.assertEqual(json.loads(raw)["schema"], 1)
         self.assertNotIn(b"index_m9", raw)
         self.assertEqual(core.OPTIONAL_NULL, {"/omlx_build"})
-        self.assertEqual(core.MANIFEST_NAME, "manifest_v4.1.0.json")
+        self.assertEqual(core.LEGACY_MANIFEST_NAME, "manifest_v4.1.0.json")
+        self.assertEqual(core.DEFAULT_MANIFEST_NAME, "manifest_m9.json")
 
     def test_the_template_refuses_nulls_and_a_dry_run_still_has_nine_lines(self):
         path = ROOT / "installer/manifest_template_m9.json"
@@ -634,6 +635,118 @@ class FramesInstall(InstallBase):
         self.assertIn("frames", env.fetched)
 
 
+class DefaultManifest(InstallBase):
+    """The new-install default is the M9 manifest. An old v4.1.0 record still resolves to v4.1.0."""
+
+    def test_a_fresh_install_defaults_to_the_m9_manifest(self):
+        self.assertEqual(core.DEFAULT_MANIFEST_NAME, "manifest_m9.json")
+        self.assertEqual(core.default_manifest_path(), ROOT / "installer/manifest_m9.json")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["--dry-run", "--root", str(self.root)], env=self.env(), reexec=False)
+        self.assertEqual(rc, 0, err.getvalue())
+        text = out.getvalue()
+        self.assertIn("configuration M9", text)
+        self.assertIn("[9/9]", text)
+        self.assertIn("not filled in", text)
+        help_text = cli.build_parser().format_help()
+        self.assertIn("manifest_m9.json", help_text)
+        self.assertIn("--with-re-model", help_text)
+
+    def test_an_old_v410_record_still_loads_v410(self):
+        write(self.root / "work/INSTALLED.json", json.dumps({"release": "v4.1.0"}))
+        self.assertIsNone(core.named_manifest_path(self.root))
+        loaded = core.manifest_for_installed(self.root, None)
+        shipped = json.loads((ROOT / "installer/manifest_v4.1.0.json").read_text())
+        self.assertEqual(loaded, shipped)
+        self.assertEqual((loaded["schema"], loaded["release"]), (1, "v4.1.0"))
+
+    def test_a_record_naming_the_m9_manifest_loads_it(self):
+        write(self.root / "installer/manifest_m9.json", json.dumps(self.manifest))
+        write(self.root / "work/INSTALLED.json", json.dumps({
+            "release": "v9.9.9", "manifest": "installer/manifest_m9.json"}))
+        loaded = core.manifest_for_installed(self.root, None)
+        self.assertEqual(loaded["schema"], 2)
+        self.assertEqual(loaded["release"], "v9.9.9")
+        self.assertEqual(loaded["config"], "M9")
+
+    def test_an_explicit_manifest_wins(self):
+        self.install()
+        info = json.loads((self.root / "work/INSTALLED.json").read_text())
+        write(self.root / "installer/manifest_m9.json", self.mpath.read_text())
+        info["manifest"] = "installer/manifest_m9.json"
+        write(self.root / "work/INSTALLED.json", json.dumps(info))
+        other = json.loads(json.dumps(self.manifest))
+        other["index"]["sha256"] = "0" * 64
+        bad = write(self.tmp / "other.json", json.dumps(other))
+        rc, _, err = cli_only(["check", "--root", str(self.root), "--manifest", str(bad)], self.env())
+        self.assertEqual(rc, 2)
+        self.assertIn("does not match", err)
+        rc, _, err = cli_only(["check", "--root", str(self.root)], self.env())
+        self.assertEqual(rc, 0, err)
+
+    def test_re_manifest_path_is_still_v410(self):
+        path = core.re_manifest_path()
+        self.assertEqual(path.name, "manifest_v4.1.0.json")
+        self.assertEqual(path, ROOT / "installer" / core.LEGACY_MANIFEST_NAME)
+        loaded = core.load_manifest(path)
+        self.assertEqual((loaded["schema"], loaded["release"], loaded["config"]), (1, "v4.1.0", "RE"))
+
+    def test_check_and_launch_follow_the_record(self):
+        self.install()
+        info = json.loads((self.root / "work/INSTALLED.json").read_text())
+        write(self.root / "installer/manifest_m9.json", self.mpath.read_text())
+        info["manifest"] = "installer/manifest_m9.json"
+        write(self.root / "work/INSTALLED.json", json.dumps(info))
+        rc, _, err = cli_only(["check", "--root", str(self.root)], self.env())
+        self.assertEqual(rc, 0, err)
+        got = []
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["launch", "--root", str(self.root)], env=self.env(), reexec=False,
+                          execve=lambda *a: got.append(a))
+        self.assertEqual(rc, 0, err.getvalue())
+        self.assertEqual(len(got), 1)
+        info.pop("manifest")
+        write(self.root / "work/INSTALLED.json", json.dumps(info))
+        fallback = core.manifest_for_installed(self.root, None)
+        self.assertEqual(fallback["release"], "v4.1.0")
+        self.assertEqual(fallback["schema"], 1)
+        rc, _, err = cli_only(["check", "--root", str(self.root)], self.env())
+        self.assertEqual(rc, 2)
+        self.assertNotIn("not filled in", err)
+        got = []
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["launch", "--root", str(self.root)], env=self.env(), reexec=False,
+                          execve=lambda *a: got.append(a))
+        self.assertEqual(rc, 2)
+        self.assertEqual(got, [])
+
+    def test_the_placeholder_is_refused_by_a_real_install(self):
+        path = ROOT / "installer/manifest_m9.json"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("NOT RELEASABLE", text)
+        self.assertNotIn("/Users/", text)
+        self.assertNotIn("/home/", text)
+        raw = json.loads(text)
+        self.assertEqual(raw["schema"], 2)
+        self.assertEqual(raw["release"], "NOT-RELEASABLE")
+        self.assertTrue([p for p in core.find_nulls(raw) if p not in core.OPTIONAL_NULL])
+        problems = gen.release_problems(raw)
+        self.assertTrue(problems)
+        self.assertTrue(any("placeholder" in p for p in problems))
+        with self.assertRaises(core.InstallError) as cm:
+            core.load_manifest(path)
+        self.assertIn("not filled in", str(cm.exception))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["--root", str(self.root)], env=self.env(), reexec=False)
+        self.assertEqual(rc, 2)
+        self.assertIn("not filled in", err.getvalue())
+        self.assertFalse((self.root / core.INSTALLED_REL).exists())
+
+
 class Schema1Still(unittest.TestCase):
     def test_a_schema1_install_still_checks_and_an_old_record_names_no_manifest(self):
         tmp = Path(tempfile.mkdtemp())
@@ -965,6 +1078,49 @@ class Generator(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("DWQ-4", err.getvalue())
         self.assertFalse(out.exists())
+
+    def _m9_cli(self, release_name="v9.9.9", release_build=False):
+        argv = ["--label", str(self.label_path),
+                "--frozen", str(write(self.tmp / "frozen.json", json.dumps(self.frozen))),
+                "--index-dir", str(self.tmp / "index"), "--dataset-revision", DATASET_REV,
+                "--reranker-snapshot", str(self.rr), "--catalogues", str(self.tmp / "catalogues"),
+                "--entries-index", str(self.tmp / "entries_index.jsonl"),
+                "--entries-record", str(self.tmp / "kb_entries.json"),
+                "--entries-revision", ENTRIES_REV, "--m9-index", str(self.m9_path),
+                "--m9-pin", str(self.pin_path), "--frames-off", "--model-dir", str(self.model),
+                "--model-revision", "f" * 40, "--gate-mode", "block", "--gate-retry", "measured",
+                "--runtime-commit", self.runtime_commit, "--label-commit", self.label_commit,
+                "--runtime-tag", "v9.9.9", "--release-name", release_name, "--freeze", "v6-M9-test",
+                "--lock", str(self.lock), "--python-versions", "3.12,3.13", "--repo", str(self.repo)]
+        if release_build:
+            argv.append("--release-build")
+        return argv
+
+    def test_release_build_refuses_a_placeholder_name(self):
+        """--release-build refuses a placeholder name and writes nothing, including when --check matches."""
+        refused = self.tmp / "never.json"
+        err = io.StringIO()
+        with mock.patch.object(gen, "DWQ4_SHARDS", self.shards_table), contextlib.redirect_stderr(err):
+            rc = gen.main([*self._m9_cli("NOT-RELEASABLE", release_build=True), "--out", str(refused)])
+        self.assertEqual(rc, 2)
+        self.assertIn("not a release build", err.getvalue())
+        self.assertIn("placeholder", err.getvalue())
+        self.assertFalse(refused.exists())
+        plain = self.tmp / "plain.json"
+        with mock.patch.object(gen, "DWQ4_SHARDS", self.shards_table):
+            self.assertEqual(gen.main([*self._m9_cli("NOT-RELEASABLE"), "--out", str(plain)]), 0)
+        self.assertTrue(plain.is_file())
+        err = io.StringIO()
+        with mock.patch.object(gen, "DWQ4_SHARDS", self.shards_table), contextlib.redirect_stderr(err):
+            rc = gen.main([*self._m9_cli("NOT-RELEASABLE", release_build=True), "--check", str(plain)])
+        self.assertEqual(rc, 2)
+        self.assertIn("placeholder", err.getvalue())
+        good = self.tmp / "good.json"
+        err = io.StringIO()
+        with mock.patch.object(gen, "DWQ4_SHARDS", self.shards_table), contextlib.redirect_stderr(err):
+            rc = gen.main([*self._m9_cli(release_build=True), "--out", str(good)])
+        self.assertEqual((rc, err.getvalue()), (0, ""))
+        self.assertEqual(gen.release_problems(json.loads(good.read_text())), [])
 
     def test_owner_decision_allows_a_different_rel(self):
         m = self.make(gate_mode="annotate", gate_retry="contract", owner_decision="the Owner said so")

@@ -661,7 +661,7 @@ class Manifest(Base):
         self.assertEqual((env.fetched, env.commands, [q.name for q in self.root.iterdir()]), ([], [], ["kafka_sre_rag", "requirements.lock"]))   # only the tracked files of setUp
 
     def test_the_committed_manifest_is_filled_pins_the_entries_and_a_dataset_commit(self):
-        m = core.load_manifest()                                   # fails closed on any null
+        m = core.load_manifest(ROOT / "installer" / core.LEGACY_MANIFEST_NAME)  # fails closed on any null
         self.assertEqual((m["config"], m["entries"]["sha256"][:8], m["entries"]["entries"]), ("RE", "9722a8f3", 7028))
         self.assertRegex(m["index"]["revision"], r"^[0-9a-f]{40}$")
         self.assertNotEqual(m["index"]["revision"], "main")
@@ -1044,8 +1044,8 @@ class GeneratorB(Base):
 
     def test_the_shipped_manifest_of_v4_1_0(self):
         """B53 item 3: the committed manifest is named by D9 and D11, is releasable, and agrees with the files it describes."""
-        self.assertEqual(core.MANIFEST_NAME, "manifest_v4.1.0.json")
-        m = core.load_manifest()
+        self.assertEqual(core.LEGACY_MANIFEST_NAME, "manifest_v4.1.0.json")
+        m = core.load_manifest(ROOT / "installer" / core.LEGACY_MANIFEST_NAME)
         self.assertEqual((m["release"], m["runtime"]["tag"], m["config"]), ("v4.1.0", "v4.1.0", "RE"))
         self.assertEqual(gen.release_problems(m), [])
         lock = ROOT / "requirements.lock"
@@ -1075,8 +1075,9 @@ class GeneratorB(Base):
         from kafka_sre_rag import assets
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
-            m = core.load_manifest()
-            write(root / "installer" / core.MANIFEST_NAME, (ROOT / "installer" / core.MANIFEST_NAME).read_bytes())
+            m = core.load_manifest(ROOT / "installer" / core.LEGACY_MANIFEST_NAME)
+            write(root / "installer" / core.LEGACY_MANIFEST_NAME,
+                  (ROOT / "installer" / core.LEGACY_MANIFEST_NAME).read_bytes())
             write(root / core.INSTALLED_REL, json.dumps({"release": m["release"], "manifest_sha256":
                   hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()}))
             self.assertEqual(assets.installed_manifest(root), m)

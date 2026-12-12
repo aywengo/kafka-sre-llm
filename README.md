@@ -197,7 +197,9 @@ What it does, for each question:
 
 ### One-command install (v4.1.0, installer B)
 
-`./install.sh` runs the nine steps below in one go and verifies every asset against
+A new `./install.sh` reads `installer/manifest_m9.json` (configuration M9). Until freeze v7c that file is a placeholder and a real install refuses it; `installer/MANIFEST_M9.md` is the command that replaces it. An existing v4.1.0 install whose `work/INSTALLED.json` names no manifest still uses `installer/manifest_v4.1.0.json`.
+
+`./install.sh --manifest installer/manifest_v4.1.0.json` runs the nine steps below in one go and verifies every asset against
 `installer/manifest_v4.1.0.json` (the release manifest: model commit and file hashes, index dataset revision and
 hash, the fact entries index and its record, reranker revision and file hashes, catalogue hash, the dependency lock and
 the runtime's file hashes). It needs a Mac with Apple Silicon and macOS 14 or newer, 32 GB or more of

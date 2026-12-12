@@ -623,6 +623,8 @@ def main_m9(argv):
     ap.add_argument("--python-versions", required=True)
     ap.add_argument("--repo", default=str(ROOT))
     ap.add_argument("--bytecheck-record", default=None)
+    ap.add_argument("--release-build", action="store_true",
+                    help="refuse while the release is not releasable (a placeholder name, no runtime commit, lock: none)")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out")
     mode.add_argument("--check", metavar="FILE")
@@ -642,6 +644,10 @@ def main_m9(argv):
     except ManifestError as e:
         print("error: %s" % e, file=sys.stderr)
         return 2
+    problems = release_problems(m)
+    if a.release_build and problems:
+        print("error: not a release build: " + "; ".join(problems), file=sys.stderr)
+        return 2
     text = render(m)
     if a.check:
         path = Path(a.check)
@@ -653,11 +659,14 @@ def main_m9(argv):
             print("error: %s differs from the regenerated manifest (first difference at byte %s, line %s)"
                   % (path.name, diff[0], diff[1]), file=sys.stderr)
             return 2
-        print("%s equals the regenerated manifest, byte for byte" % path.name)
+        print("%s equals the regenerated manifest, byte for byte" % path.name
+              + ("" if not problems else "; not releasable: " + "; ".join(problems)))
         return 0
     Path(a.out).write_text(text, encoding="utf-8")
     frames = "off" if m["frames"].get("enabled") is False else "on"
     print("wrote %s: schema 2, config M9, frames %s" % (Path(a.out).name, frames))
+    if problems:
+        print("note: not releasable: " + "; ".join(problems))
     return 0
 
 
