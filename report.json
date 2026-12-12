@@ -17,18 +17,18 @@
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
     "files": 801,
-    "seconds": 83.0,
-    "scanned_at": "2026-12-12T03:48:11Z",
+    "seconds": 105.1,
+    "scanned_at": "2026-12-12T08:53:40Z",
     "tools": {
       "gitleaks": {
         "findings": 6,
-        "seconds": 1.8,
+        "seconds": 2.1,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 5.1,
+        "seconds": 5.3,
         "ok": true,
         "version": "1.187.0"
       },
@@ -40,19 +40,19 @@
       },
       "bandit": {
         "findings": 1299,
-        "seconds": 23.2,
+        "seconds": 27.4,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
         "findings": 54,
-        "seconds": 45.1,
+        "seconds": 63.3,
         "ok": true,
         "files": 801
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 5.3,
+        "seconds": 3.6,
         "ok": true,
         "version": "2.7.0"
       }
@@ -1229,8 +1229,8 @@
     "coverage": {
       "files_total": 801,
       "files_scanned": 694,
-      "bytes_total": 23194706,
-      "bytes_scanned": 15472762,
+      "bytes_total": 23200614,
+      "bytes_scanned": 15478670,
       "bytes_scanned_pct": 66.7,
       "skipped": {
         "archive": 0,
@@ -1471,9 +1471,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48927002639",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48954515049",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "46b0d3665f2870135220b1e6651641837728e934"
+    "scanned_sha": "66088c84a3ee55eb98adda656cc7259210fabe63"
   },
   "privacy_summary": {
     "trackers": {
@@ -1921,6 +1921,19 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
+      "file": "tests/test_m9_collectors.py",
+      "line": 554,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "token: bearer...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
       "file": "tests/test_m9_diagnose.py",
       "line": 417,
       "title": "Hardcoded secret: generic-api-key",
@@ -1964,19 +1977,6 @@
       "line": 40,
       "title": "Hardcoded secret: generic-api-key",
       "snippet": "SECRET_VALUE = \"zqx-plant...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
-      "file": "tests/test_m9_collectors.py",
-      "line": 554,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "token: bearer...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -5964,9 +5964,9 @@
       "severity": "low",
       "rule": "Bandit B603",
       "file": "tests/test_installer_m9.py",
-      "line": 667,
+      "line": 696,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
-      "snippet": "666 write(self.repo / \"scripts/build_m9_index.py\", b\"# build\\n\") 667 subprocess.run([\"git\", \"init\", \"-b\", \"main\", str(self.repo)], check=True, capture_output=Tr",
+      "snippet": "695 write(self.repo / \"scripts/build_m9_index.py\", b\"# build\\n\") 696 subprocess.run([\"git\", \"init\", \"-b\", \"main\", str(self.repo)], check=True, capture_output=Tr",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -9279,9 +9279,9 @@
       "severity": "low",
       "rule": "Bandit B603",
       "file": "tests/test_m9_load_checks.py",
-      "line": 404,
+      "line": 466,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
-      "snippet": "403 if exe: 404 r = subprocess.run([exe, \"-c\", \"import ast,sys;compile(open(sys.argv[1]).read(),'assets.py','exec')\", str(ASSETS)], 405 capture_output=True, tex",
+      "snippet": "465 if exe: 466 r = subprocess.run([exe, \"-c\", \"import ast,sys;compile(open(sys.argv[1]).read(),'assets.py','exec')\", str(ASSETS)], 467 capture_output=True, tex",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -10254,9 +10254,9 @@
       "severity": "low",
       "rule": "Bandit B607",
       "file": "tests/test_installer_m9.py",
-      "line": 667,
+      "line": 696,
       "title": "Bandit B607: start_process_with_partial_path",
-      "snippet": "666 write(self.repo / \"scripts/build_m9_index.py\", b\"# build\\n\") 667 subprocess.run([\"git\", \"init\", \"-b\", \"main\", str(self.repo)], check=True, capture_output=Tr",
+      "snippet": "695 write(self.repo / \"scripts/build_m9_index.py\", b\"# build\\n\") 696 subprocess.run([\"git\", \"init\", \"-b\", \"main\", str(self.repo)], check=True, capture_output=Tr",
       "meaning": "Starting a process with a partial executable path",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
