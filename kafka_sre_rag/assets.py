@@ -285,8 +285,10 @@ def check_runtime(a, cfg, root=None, environ=None, list_models_fn=None):
 
 
 # ---- M9 load checks (runs/m9/reports/m9_rc_design.md, section 3). Each takes `root` (the repository, as above) and the
-# matching block of kafka_sre_rag/label_m9.json, raises AssetError with the same messages as the checks above, and returns a
-# small dict with the values `verify`'s lines need. They read files and hash them; they print nothing, and no message holds a row.
+# matching block of kafka_sre_rag/label_m9.json, raises AssetError, and returns a small dict with the values `verify`'s
+# lines need. A downloaded asset (the M9 index, its pin file, the frames record and file) keeps the download advice.
+# A tracked file (the frames schema, PROVENANCE.json and every ontology file it lists) is named and restored from git:
+# the installer does not overwrite it. They read files and hash them; they print nothing, and no message holds a row.
 M9_PIN_KEYS = ("input_name", "input_sha256", "output_sha256", "rows", "versions", "round_trip", "header_format")
 FRAMES_SCHEMA_REL = "kafka_sre_rag/fact_frame.schema.json"
 ONTOLOGY_REL = "kafka_sre_rag/ontology"
@@ -296,13 +298,36 @@ def msg_not_filled(what):
     return f"error: {what} of the release manifest is not filled in (the release manifest is not filled in)."
 
 
+def _tracked_repo_file(name):
+    """A path the git tree ships. The installer never fetches it and --repair does not overwrite it.
+
+    That is the frames schema, and every relative file under the vendored ontology (PROVENANCE.json and each file
+    it lists). The M9 index, its pin file, and the frames record and file are downloaded assets and are not these.
+    """
+    if name == FRAMES_SCHEMA_REL:
+        return True
+    prefix = ONTOLOGY_REL + "/"
+    if not isinstance(name, str) or not name.startswith(prefix):
+        return False
+    return _plain_rel(name[len(prefix):])
+
+
+def _tracked_repo_advice(name):
+    return (f"{name} is part of the repository and the installer does not overwrite it. "
+            f"Restore it with git checkout -- {name}, or use a fresh clone of the release.")
+
+
 def _m9_missing(name):
+    if _tracked_repo_file(name):
+        return AssetError(f"error: {name} is missing. {_tracked_repo_advice(name)}", "missing")
     return AssetError(f"error: {name} is missing. Run the installer again while online.", "missing")
 
 
 def _m9_differs(name, what):
-    return AssetError(f"error: {name} does not match this release ({what}). Run the installer with --repair while online.",
-                      "differs")
+    lead = f"error: {name} does not match this release ({what})."
+    if _tracked_repo_file(name):
+        return AssetError(f"{lead} {_tracked_repo_advice(name)}", "differs")
+    return AssetError(lead + " Run the installer with --repair while online.", "differs")
 
 
 def _hex64(v):
