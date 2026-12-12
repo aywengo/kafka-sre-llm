@@ -1091,6 +1091,43 @@ class TestDryRun(unittest.TestCase):
         self.assertEqual(r.returncode, 6)
         self.assertEqual(E.p("runs/m9/m9_final_dry_pins.json").read_text(), "{}")
 
+    def test_dry_pins_refusal_without_measured_pins_writes_the_dry_run_state(self):
+        """The measured pins file is absent until step 7c. dry-pins then writes <run-dir>/state/waiting.json and
+        nothing under runs/m9/final/, both from the library and from the chain's --dry-run."""
+        run_dir = "runs/m9/final_dry"
+
+        def absent_root():
+            td = tempfile.TemporaryDirectory(prefix="m9_final_dry_absent_")
+            self.addCleanup(td.cleanup)
+            E = Env(Path(td.name) / "b")
+            write_jsonl(E.p(F.OPEN_DATA + "items.jsonl"), ITEMS[:1])
+            write_jsonl(E.p(F.OPEN_DATA + "rubrics.jsonl"), RUBRICS[:1])
+            E.stub.parent.mkdir(parents=True, exist_ok=True)
+            E.stub.write_text("{}\n")
+            self.assertFalse(E.pins.exists())
+            return E
+
+        def files_under(p):
+            return sorted(x.relative_to(p).as_posix() for x in p.rglob("*") if x.is_file()) if p.exists() else []
+
+        def check(E, r):
+            self.assertEqual(r.returncode, 8, r.stdout + r.stderr)
+            self.assertIn("WAITING step=dry-pins exit=8", r.stdout)
+            self.assertIn("the measured pins file (--from) is not there", r.stdout)
+            w = L.read_json(E.p(run_dir) / "state" / "waiting.json")
+            self.assertEqual(w["step"], "dry-pins")
+            self.assertEqual(w["exit"], 8)
+            self.assertIn("measured pins file", w["reason"])
+            self.assertEqual(files_under(E.p("runs/m9/final")), [])
+            self.assertFalse(E.p("runs/m9/m9_final_dry_pins.json").exists())
+            self.assertEqual(files_under(E.p(run_dir)), ["state/waiting.json"])
+
+        E = absent_root()
+        check(E, E.lib("dry-pins", "--from", "runs/m9/m9_final_pins.json", "--out", "runs/m9/m9_final_dry_pins.json",
+                       "--run-dir", run_dir))
+        E = absent_root()
+        check(E, E.chain("--dry-run"))
+
 
 # ---------------------------------------------------------------- G4's deterministic scoring (drafted by Grok, W193; reviewed)
 from m9_final_lib import (  # noqa: E402

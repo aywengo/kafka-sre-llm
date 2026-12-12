@@ -39,7 +39,8 @@ repository. Printed lines carry an opaque counter and the build, never an item i
 totals only. Exit codes (M9-1's): 0 done, 1 failed, 3 a check failed, 5 --until or a deadline, 6 refused, 8 waiting for the
 Owner or the conductor, 143 SIGTERM. A measured run's refusal writes runs/m9/final/waiting.json. A dry run's refusal
 writes <run_dir>/state/waiting.json, and its open-fixture result goes to <run_dir>/state/prep/, so the measured run's
-folder stays runs/m9/final/.
+folder stays runs/m9/final/. A dry-pins refusal uses that step's --run-dir for the same state folder, including while
+the measured pins file is still absent (step 7c writes it).
 """
 import argparse
 import contextlib
@@ -175,17 +176,25 @@ class Layout(L.Layout):
         self.logs = r / "runs/m9/logs"
         self._pins = None
 
+    def _state_for(self, rd):
+        p = (Path(rd).expanduser() if os.path.isabs(os.path.expanduser(rd)) else self.root / rd).resolve()
+        return p / "state"
+
     @property
     def state(self):
         """waiting.json and the open-fixture result (no sealed content). A measured run keeps runs/m9/final/. A dry run
         uses <run_dir>/state/, the same run folder `rec` resolves, so a dry refusal cannot write the measured folder.
-        When the pins are not a dry run with a run folder, the measured path is used, as before."""
+        A dry-pins refusal uses that step's --run-dir (dry_pins_run_dir), which the chain already passes, so the waiting
+        file lands under the dry run while the measured pins file is still absent. When the pins are not a dry run with
+        a run folder, the measured path is used, as before."""
+        rd = getattr(self, "dry_pins_run_dir", None)
+        if isinstance(rd, str) and rd:
+            return self._state_for(rd)
         try:
             if self.dry:
                 rd = self.pins.get("run_dir")
                 if isinstance(rd, str) and rd:
-                    p = (Path(rd).expanduser() if os.path.isabs(os.path.expanduser(rd)) else self.root / rd).resolve()
-                    return p / "state"
+                    return self._state_for(rd)
         except Refusal:
             pass
         return self.root / "runs/m9/final"
@@ -2264,6 +2273,10 @@ def main(argv=None):
         return CMDS[a.cmd](lay, a)
     except Refusal as e:
         if lay is not None and a.cmd not in ("status", "is-done", "builds") + JOBS:
+            if a.cmd == "dry-pins":
+                # --run-dir is the dry run's folder. The pins file is absent until step 7c, so the waiting file
+                # is written from this argument.
+                lay.dry_pins_run_dir = a.run_dir
             return L.waiting(lay, a.cmd, e.code, e.why, e.decides, getattr(a, "build", None))
         say(f"M9 final REFUSED (exit {e.code}): {e.why}")
         return e.code
