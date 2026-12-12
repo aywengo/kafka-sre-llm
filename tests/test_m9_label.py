@@ -237,6 +237,11 @@ from kafka_sre_rag import assets, labels  # noqa: E402
 
 COMMITTED = ROOT / "kafka_sre_rag" / "label_m9.json"
 DWQ4 = "kafka-sre-gemma4-31b-mlx-4bit"
+PTQ8 = "kafka-sre-gemma4-31b-mlx-8bit"
+BF16 = "kafka-sre-gemma4-31b-bf16"
+BUILDS = {DWQ4: "DWQ-4 build of dpo_e2", PTQ8: "PTQ-8 build of dpo_e2", BF16: "BF16 build of dpo_e2"}
+BUILD_NAMES = {DWQ4: "DWQ-4", PTQ8: "PTQ-8", BF16: "BF16"}
+BUILDS_ON_THE_LINE = "builds BF16, DWQ-4, PTQ-8"
 XB = {"chat_template_kwargs": {"enable_thinking": False}}
 LINE1 = ("MEASURED CONFIGURATION M9 (DWQ-4): the M9 release test; its results are in the model card, section M9; the safety gate "
          "(block, one retry) is part of this configuration")
@@ -248,6 +253,13 @@ def streamed(line):
     --mark-destructive: RE's rule, unchanged)."""
     return line.replace("section M9;", "section M9; measured as single-turn, non-streamed answers; this run streams;")
 FRAMES_REASON = "W191 (4) P4; W195 (2)"
+COMMITTED_FRAMES_REASON = ("G5 FAIL (169/200) accepted by Owner ruling under W195 (2) (W204); frame rebuild and "
+                           "Random(1) re-audit after the release")
+# The frames-on keys the skeleton carried before FILL v6-M9. Synthetic frames-on records still use them; the committed
+# label's off form does not (labels.FRAMES_OFF_KEYS).
+FRAMES_ON_SKELETON = {"record": "work/m9/frames/RECORD.json", "file": "work/m9/frames/frames.jsonl",
+                      "rules_version": "kbf-rules/3",
+                      "schema_sha256": "5de3e1e9edb41555f8b6511fca9cbfb685d6a2bd851a9cd1d67f2b0a31f40ba4"}
 
 
 def h(s):
@@ -263,8 +275,11 @@ def filled(frames=True, mode="block", rule="measured", lookup=True):
         d["retrieval"][s] = False
     d["kb"]["lookup_cards"] = lookup
     if frames:
-        d["kb"]["frames"].update(enabled=True, record_sha256=h("synthetic RECORD.json"), file_sha256=h("synthetic frames"),
-                                 count=3)
+        d["kb"]["frames"] = {"enabled": True, "record": FRAMES_ON_SKELETON["record"],
+                             "record_sha256": h("synthetic RECORD.json"), "file": FRAMES_ON_SKELETON["file"],
+                             "file_sha256": h("synthetic frames"), "count": 3,
+                             "rules_version": FRAMES_ON_SKELETON["rules_version"],
+                             "schema_sha256": FRAMES_ON_SKELETON["schema_sha256"]}
         d["kb"]["entries"] = {"enabled": False}
     else:
         d["kb"]["frames"] = {"enabled": False, "reason": FRAMES_REASON}
@@ -395,18 +410,29 @@ class TestREUnchanged(unittest.TestCase):
 
 # ---------------------------------------------------------------- the record (A1, A9)
 class TestRecord(unittest.TestCase):
-    def test_committed_record_is_valid_and_waits_for_fill_v6_m9(self):
+    def test_committed_record_passes_the_labels_validation(self):
+        """FILL v6-M9: the committed record is filled in, and labels' own checks report no problem."""
         defn = labels.load(COMMITTED)
         self.assertEqual(labels.problems(defn), [])
-        open_ = labels.pending(defn)
-        for name in ("index.sha256", "gate.mode", "gate.retry_rule", "kb.frames.enabled", "kb.entries.enabled",
-                     "kb.lookup_cards", "retrieval.header_prompt", "retrieval.causal_planner",
-                     "golden.tests/golden/prompts_m9.json"):
-            self.assertIn(name, open_)
-        with self.assertRaises(labels.LabelError) as cm:
-            labels.definition(COMMITTED)
-        self.assertEqual(cm.exception.kind, "pending")
-        self.assertIn("FILL v6-M9", str(cm.exception))
+        self.assertEqual(labels.pending(defn), [])
+        self.assertEqual(labels.definition(COMMITTED), defn)
+        self.assertEqual(defn["index"]["sha256"],
+                         "ae0bcad9985dab91cb8ba99ee58ca47a7d6bc587a757d239e97fe70829441ba7")
+        self.assertEqual(defn["index"]["chunks"], 6444)
+        self.assertEqual(defn["index"]["pin_file"]["sha256"],
+                         "3b9c1817779f4df971a8054892af8322f1be93cbe5e12d4abf6a9a3d4098f722")
+        self.assertEqual({s: defn["retrieval"][s] for s in ("header_prompt", "header_bm25", "header_rerank",
+                                                            "causal_planner", "hybrid")},
+                         {"header_prompt": True, "header_bm25": True, "header_rerank": True,
+                          "causal_planner": False, "hybrid": False})
+        self.assertIs(defn["kb"]["lookup_cards"], True)
+        self.assertEqual(defn["kb"]["frames"], {"enabled": False, "reason": COMMITTED_FRAMES_REASON})
+        self.assertEqual(set(defn["kb"]["frames"]), set(labels.FRAMES_OFF_KEYS))
+        self.assertIs(defn["kb"]["entries"]["enabled"], True)
+        self.assertEqual(defn["gate"], {"mode": "annotate", "retry_rule": "measured"})
+        self.assertEqual(defn["golden"]["tests/golden/prompts_m9.json"],
+                         sha_file(ROOT / "tests/golden/prompts_m9.json"))
+        self.assertEqual(defn["builds"], BUILDS)
 
     def test_committed_known_values_are_the_files(self):
         defn = labels.load(COMMITTED)
@@ -421,11 +447,13 @@ class TestRecord(unittest.TestCase):
         self.assertEqual(defn["index"]["chunks"], cfg["index"]["chunks"])
         self.assertEqual(defn["ontology"]["provenance_sha256"],
                          sha_file(ROOT / "kafka_sre_rag" / "ontology" / "PROVENANCE.json"))
-        self.assertEqual(defn["kb"]["frames"]["schema_sha256"], sha_file(ROOT / "kafka_sre_rag" / "fact_frame.schema.json"))
+        self.assertEqual(defn["kb"]["frames"], {"enabled": False, "reason": COMMITTED_FRAMES_REASON})
+        self.assertEqual(FRAMES_ON_SKELETON["schema_sha256"],
+                         sha_file(ROOT / "kafka_sre_rag" / "fact_frame.schema.json"))
         self.assertEqual(defn["kb"]["entries"]["record_sha256"], sha_file(ROOT / "kafka_sre_rag" / "kb_entries.json"))
         self.assertEqual(defn["catalogue_hash"], re_settings()[2])
         self.assertEqual(defn["extra_body"], XB)
-        self.assertEqual(defn["builds"][DWQ4], "DWQ-4 build of dpo_e2")
+        self.assertEqual(defn["builds"], BUILDS)
 
     def test_build_names_cover_every_listed_build_a9(self):
         defn = labels.load(COMMITTED)
@@ -460,6 +488,7 @@ class TestRecord(unittest.TestCase):
         del d["kb"]["frames"]
         bad.append(("frames absent", d))
         d = labels.load(COMMITTED)
+        d["kb"]["frames"] = dict(FRAMES_ON_SKELETON, enabled=None, record_sha256=None, file_sha256=None, count=None)
         d["kb"]["entries"]["enabled"] = True
         bad.append(("frames open, entries on", d))
         for what, d in bad:
@@ -530,7 +559,8 @@ class TestLine(unittest.TestCase):
 
     def test_build_name_from_the_served_id(self):
         d = filled()
-        self.assertEqual(labels.build_name(d, DWQ4), "DWQ-4")
+        for model_id, name in BUILD_NAMES.items():
+            self.assertEqual(labels.build_name(d, model_id), name)
 
 
 # ---------------------------------------------------------------- is a run M9? (matches, deviations)
@@ -538,8 +568,15 @@ class TestMatches(unittest.TestCase):
     def test_the_label_settings_match_with_frames_and_with_entries(self):
         for frames in (True, False):
             d = filled(frames=frames)
-            self.assertEqual(labels.deviations(d, {"backend": "openai", "model": DWQ4}, XB, eff(d)), [])
-            self.assertTrue(labels.matches({"backend": "openai", "model": DWQ4}, XB, eff(d), defn=d))
+            for model_id, name in BUILD_NAMES.items():
+                ident = {"backend": "openai", "model": model_id}
+                self.assertEqual(labels.deviations(d, ident, XB, eff(d)), [], model_id)
+                self.assertTrue(labels.matches(ident, XB, eff(d), defn=d))
+                self.assertEqual(labels.build_name(d, model_id), name)
+            outsider = {"backend": "openai", "model": "not-a-measured-build"}
+            why = labels.deviations(d, outsider, XB, eff(d))
+            self.assertIn("the served model is not one of M9's measured builds", why)
+            self.assertFalse(labels.matches(outsider, XB, eff(d), defn=d))
 
     def test_each_differing_setting_is_not_m9(self):
         d = filled()
@@ -689,10 +726,13 @@ class TestRefusals(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("not available with --service-url", err)
 
-    def test_the_committed_record_is_not_filled_in(self):
+    def test_the_committed_record_is_filled_in(self):
+        """The fill is accepted. This checkout has no M9 index, so --dry-run then stops on the missing pin file."""
+        self.assertEqual(labels.pending(labels.load(COMMITTED)), [])
         rc, _, err = main_rc(m9_argv(["--dry-run"]))
         self.assertEqual(rc, 2)
-        self.assertIn("not filled in yet (FILL v6-M9)", err)
+        self.assertNotIn("not filled in yet (FILL v6-M9)", err)
+        self.assertIn("work/m9/index/INDEX_M9.json is missing", err)
 
     def test_ksre_ontology_path_is_refused(self):
         d = filled()
@@ -766,15 +806,24 @@ class TestRefusals(unittest.TestCase):
 
 # ---------------------------------------------------------------- verify's M9 lines (design 3.4)
 class TestVerify(unittest.TestCase):
-    def test_committed_record_is_reported_open_and_passes(self):
+    def test_committed_record_is_filled_in_and_passes(self):
+        """A checkout with no M9 index reports the pin file as not installed and does not fail. Installed as M9, that
+        missing file is a mismatch."""
         lines, failed = labels.verify_report(ROOT)
         self.assertFalse(failed)
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith("label        M9 definition " + sha_file(COMMITTED) + "  not filled in (FILL v6-M9)"))
+        text = "\n".join(lines)
+        self.assertNotIn("not filled in", text)
+        self.assertIn("m9 index     not installed (error: work/m9/index/INDEX_M9.json is missing", text)
+        self.assertIn("m9 frames    off (pinned off: " + COMMITTED_FRAMES_REASON + ")", lines)
+        self.assertIn("m9 golden    match  tests/golden/prompts_m9.json  "
+                      + sha_file(ROOT / "tests/golden/prompts_m9.json"), lines)
+        self.assertIn("safety gate  code default annotate; label M9 annotate (applied under --config M9)", lines)
+        self.assertTrue(lines[-1].startswith("label        M9 definition " + sha_file(COMMITTED)
+                                            + "  filled in; lookup cards on; " + BUILDS_ON_THE_LINE))
         with mock.patch.object(labels, "_installed_config", return_value="M9"):
             lines, failed = labels.verify_report(ROOT)
         self.assertTrue(failed)
-        self.assertIn("installed as M9", lines[-1])
+        self.assertTrue(any(l.startswith("m9 index     MISMATCH") for l in lines))
 
     def test_filled_record_lines(self):
         d = filled()
@@ -960,9 +1009,14 @@ class TestEntryAndPins(unittest.TestCase):
                                        objects={"lookup_kb": None, "kb_entries": None})
 
     def test_pins_block(self):
-        with self.assertRaises(labels.LabelError) as cm:
-            labels.pins_block(ROOT)
-        self.assertEqual(cm.exception.kind, "pending")
+        committed = labels.pins_block(ROOT)
+        self.assertEqual(committed["fact_frames"], {"enabled": False, "reason": COMMITTED_FRAMES_REASON})
+        self.assertEqual(committed["gate"], {"mode": "annotate", "retry_rule": "measured"})
+        self.assertIs(committed["retrieval"]["lookup_cards"], True)
+        self.assertIs(committed["retrieval"]["kb_entries"]["enabled"], True)
+        self.assertEqual(committed["definition_sha256"], sha_file(COMMITTED))
+        self.assertEqual(committed["golden"]["tests/golden/prompts_m9.json"],
+                         sha_file(ROOT / "tests/golden/prompts_m9.json"))
         with self.assertRaises(labels.LabelError) as cm:
             labels.pins_block(ROOT, record=ROOT / "kafka_sre_rag" / "no_such_label.json")
         self.assertEqual(cm.exception.kind, "missing")
