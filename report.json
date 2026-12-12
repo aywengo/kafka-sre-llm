@@ -1,12 +1,12 @@
 {
   "version": "1.204.0",
   "verdict": "YELLOW",
-  "why": "No critical issues; 29 high, 73 medium, 1217 low findings worth a look",
+  "why": "No critical issues; 29 high, 73 medium, 1218 low findings worth a look",
   "counts": {
     "critical": 0,
     "high": 29,
     "medium": 73,
-    "low": 1217,
+    "low": 1218,
     "info": 26
   },
   "meta": {
@@ -16,19 +16,19 @@
     "fetched_via": "local path (copied)",
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
-    "files": 801,
-    "seconds": 109.7,
-    "scanned_at": "2026-12-12T09:01:40Z",
+    "files": 803,
+    "seconds": 139.5,
+    "scanned_at": "2026-12-12T10:54:39Z",
     "tools": {
       "gitleaks": {
         "findings": 6,
-        "seconds": 2.1,
+        "seconds": 2.7,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 5.8,
+        "seconds": 6.3,
         "ok": true,
         "version": "1.187.0"
       },
@@ -39,20 +39,20 @@
         "version": "3.2.0"
       },
       "bandit": {
-        "findings": 1299,
-        "seconds": 29.2,
+        "findings": 1300,
+        "seconds": 38.4,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
         "findings": 54,
-        "seconds": 64.4,
+        "seconds": 83.4,
         "ok": true,
-        "files": 801
+        "files": 803
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 3.1,
+        "seconds": 7.2,
         "ok": true,
         "version": "2.7.0"
       }
@@ -92,7 +92,7 @@
         "critical": 0,
         "high": 29,
         "medium": 73,
-        "low": 1215,
+        "low": 1216,
         "info": 25
       },
       "unowned": {
@@ -104,7 +104,7 @@
       }
     },
     "capabilities": {
-      "files": 801,
+      "files": 803,
       "network": [
         {
           "value": "strimzi.io",
@@ -1227,11 +1227,11 @@
       ]
     },
     "coverage": {
-      "files_total": 801,
-      "files_scanned": 694,
-      "bytes_total": 23206715,
-      "bytes_scanned": 15484771,
-      "bytes_scanned_pct": 66.7,
+      "files_total": 803,
+      "files_scanned": 696,
+      "bytes_total": 23242687,
+      "bytes_scanned": 15520743,
+      "bytes_scanned_pct": 66.8,
       "skipped": {
         "archive": 0,
         "binary": 0,
@@ -1283,7 +1283,7 @@
       ],
       "languages": {
         "inspected": {
-          "Python": 421,
+          "Python": 423,
           "Shell": 83,
           "Java": 1
         },
@@ -1292,7 +1292,7 @@
     },
     "evidence": {
       "counts": {
-        "static": 1345,
+        "static": 1346,
         "manifest": 0,
         "dependency": 0,
         "api": 0,
@@ -1370,7 +1370,7 @@
     "checks": {
       "gha-curl-pipe-shell": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no workflow pipes a downloaded script into a shell",
@@ -1379,7 +1379,7 @@
       },
       "gha-unpinned-action": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no action is referenced by a moving tag/branch instead of a commit SHA",
@@ -1388,7 +1388,7 @@
       },
       "gha-pwn-request": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no pull_request_target/workflow_run workflow checks out the PR head with secrets",
@@ -1397,7 +1397,7 @@
       },
       "npm lifecycle script 'postinstall' runs automatically on install": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no npm lifecycle hook runs automatically on install",
@@ -1406,7 +1406,7 @@
       },
       "Download-and-execute": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no installer/script is downloaded and executed",
@@ -1415,7 +1415,7 @@
       },
       "gguf-chat-template-command": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no GGUF chat template makes the model print a shell command",
@@ -1424,7 +1424,7 @@
       },
       "Code reads secrets/credentials near a network call": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 1,
         "negative": "no credential file is read next to a network sink",
@@ -1433,7 +1433,7 @@
       },
       "import-time-network": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no network call runs at module scope",
@@ -1442,7 +1442,7 @@
       },
       "third-party-script": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no script is loaded from a third-party host",
@@ -1451,7 +1451,7 @@
       },
       "cookie-flags": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 1,
         "suppressed": 0,
         "negative": "no cookie is written without Secure/SameSite where it matters",
@@ -1460,7 +1460,7 @@
       },
       "pii-in-url": {
         "evaluated": true,
-        "files": 801,
+        "files": 803,
         "hits": 0,
         "suppressed": 0,
         "negative": "no PII is placed in URL query parameters",
@@ -1471,9 +1471,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48955200528",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48965441647",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "5e1fd8e19d4e267301194b641c9ac901c278bee4"
+    "scanned_sha": "d2b8c023034787ed27f6e7643efc4e54f3ff0fbb"
   },
   "privacy_summary": {
     "trackers": {
@@ -1921,19 +1921,6 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_collectors.py",
-      "line": 554,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "token: bearer...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
       "file": "tests/test_m9_final_chain.py",
       "line": 40,
       "title": "Hardcoded secret: generic-api-key",
@@ -1977,6 +1964,19 @@
       "line": 809,
       "title": "Hardcoded secret: generic-api-key",
       "snippet": "password=hunter...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
+      "file": "tests/test_m9_collectors.py",
+      "line": 554,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "token: bearer...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -12229,6 +12229,19 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B105",
+      "file": "scripts/m9_bytecheck_serve.py",
+      "line": 65,
+      "title": "Bandit B105: hardcoded_password_string",
+      "snippet": "64 ) 65 PASS = (\"M9 serve bytecheck: {ok} of {n} rows equal (plain and streamed); \" 66 \"with cards {cards} of {n}; golden {golden} of {n}; tools key: none\") 67",
+      "meaning": "Possible hardcoded password: 'M9 serve bytecheck: {ok} of {n} rows equal (plain and streamed); with cards {cards} of {n}; golden {golden} of {n}; tools key: none'",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B105",
       "file": "scripts/m9_final_lib.py",
       "line": 801,
       "title": "Bandit B105: hardcoded_password_string",
@@ -19083,12 +19096,12 @@
       }
     }
   ],
-  "raw_findings_count": 1361,
+  "raw_findings_count": 1362,
   "notes": [
     "guarddog: no python/npm package manifest at repo root (skipped)",
     "suppressed 3 finding(s) via .repobeagleignore: Code reads secrets/credentials near a network call, Vulnerable dependency",
     "AI review skipped (set BEAGLE_LLM_URL to enable; REPO_GUARD_LLM_URL also accepted)",
-    "owners: 1342 finding(s) routed via CODEOWNERS, 3 unowned"
+    "owners: 1343 finding(s) routed via CODEOWNERS, 3 unowned"
   ],
   "recommended_actions": [
     "Read the listed findings before trusting it; most may be benign, but confirm each.",
