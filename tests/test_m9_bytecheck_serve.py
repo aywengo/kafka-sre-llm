@@ -101,18 +101,36 @@ class Compare(unittest.TestCase):
             code, out = _run(tmp)
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
-        self.assertEqual(lines[-1], M.pass_line(40, 40, 40))
+        self.assertEqual(lines[-1], M.pass_line(40, 40, 40, 40))
+        self.assertEqual(
+            lines[-1],
+            "M9 serve bytecheck: 40 of 40 rows equal (plain and streamed); "
+            "with cards 40 of 40; golden 40 of 40; tools key: none")
         self.assertEqual(lines[:-1], ["%d ok" % i for i in range(1, 41)])
         self.assertNotIn("synthetic question 1", out)
         self.assertEqual(M.heavy_loaded(before), [])
         self.assertFalse(any(line.startswith("heavy ") for line in lines))
         from kafka_sre_rag import config
+        cfg = config.load()
+        opts = M.require_options(M.load_definition(None))
         chunk = _chunk("only", "synthetic excerpt", 1)
+        recorded = M.render_recorded("1")
+        lookup = M.RecordedLookup([M.recorded_card("1")])
         for stream in (False, True):
             for kind in ("ask", "serve"):
-                bodies, mode = M.capture(kind, "synthetic question", [chunk], config.load(), stream)
+                bodies, mode, info = M.capture(kind, "synthetic question", [chunk], cfg, stream, opts=opts)
                 self.assertEqual(mode, "annotate")
+                self.assertIsNone(info)
                 self.assertEqual(len(bodies), 2, (kind, stream))
+                self.assertEqual(M.tools_fields({("stream" if stream else "plain"): bodies}, ""), [])
+                with_cards, mode_c, info_c = M.capture(
+                    kind, "synthetic question", [chunk], cfg, stream, lookup=lookup, opts=opts)
+                self.assertEqual(mode_c, "annotate")
+                self.assertEqual(len(with_cards), 2, (kind, stream))
+                self.assertNotEqual(with_cards[1], bodies[1])
+                self.assertEqual(info_c["cards_found"], recorded["cards_found"])
+                self.assertEqual(info_c["cards"], recorded["cards"])
+                self.assertEqual(info_c["chars"], recorded["chars"])
 
     def test_a_one_byte_change_in_the_recorded_pack_fails_the_golden_anchor(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,6 +148,141 @@ class Compare(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("40 golden.skipped", out.splitlines())
         self.assertNotIn("synthetic question", out)
+
+
+class Cards(unittest.TestCase):
+    def _opts(self):
+        return M.require_options(M.load_definition(None))
+
+    def test_a_one_byte_difference_in_the_with_cards_path_is_caught(self):
+        from kafka_sre_rag import config
+        cfg = config.load()
+        opts = self._opts()
+        chunk = _chunk("only", "synthetic excerpt", 1)
+        recorded = M.render_recorded("7")
+        ask_l = M.RecordedLookup([M.recorded_card("7")])
+        serve_l = M.RecordedLookup([M.recorded_card("7", fact="aaab")])
+        ask_b, _, ask_info = M.capture("ask", "synthetic question", [chunk], cfg, False, lookup=ask_l, opts=opts)
+        serve_b, _, _info = M.capture("serve", "synthetic question", [chunk], cfg, False, lookup=serve_l, opts=opts)
+        self.assertEqual(len(ask_b[1]), len(serve_b[1]))
+        self.assertEqual(sum(left != right for left, right in zip(ask_b[1], serve_b[1])), 1)
+        fields = M.cards_fields(
+            {"plain": ask_b, "stream": ask_b},
+            {"plain": serve_b, "stream": ask_b},
+            recorded,
+            {"plain": ask_info, "stream": ask_info},
+            {"plain": ask_info, "stream": ask_info})
+        self.assertIn("cards.plain.answer", fields)
+        self.assertNotIn("cards.stream.answer", fields)
+        line = "7 %s" % fields[0]
+        self.assertEqual(line, "7 cards.plain.answer")
+        self.assertNotIn("synthetic question", line)
+        self.assertNotIn(recorded["text"], line)
+
+    def test_two_wrong_card_blocks_that_agree_still_fail(self):
+        from kafka_sre_rag import config
+        cfg = config.load()
+        opts = self._opts()
+        chunk = _chunk("only", "synthetic excerpt", 1)
+        recorded = M.render_recorded("7")
+        wrong = M.RecordedLookup([M.recorded_card("7", fact="bbbb")])
+        ask_b, _, ask_info = M.capture("ask", "synthetic question", [chunk], cfg, False, lookup=wrong, opts=opts)
+        serve_b, _, serve_info = M.capture("serve", "synthetic question", [chunk], cfg, False, lookup=wrong, opts=opts)
+        self.assertEqual(ask_b, serve_b)
+        fields = M.cards_fields(
+            {"plain": ask_b, "stream": ask_b},
+            {"plain": serve_b, "stream": serve_b},
+            recorded,
+            {"plain": ask_info, "stream": ask_info},
+            {"plain": serve_info, "stream": serve_info})
+        self.assertEqual(fields, ["cards.plain.anchor", "cards.stream.anchor"])
+        self.assertNotIn(recorded["text"], " ".join(fields))
+
+    def test_a_planted_tools_key_is_caught(self):
+        from kafka_sre_rag import config
+        cfg = config.load()
+        opts = self._opts()
+        chunk = _chunk("only", "synthetic excerpt", 1)
+        bodies, _mode, _info = M.capture("ask", "synthetic question", [chunk], cfg, False, opts=opts)
+        planted = json.loads(bodies[1])
+        planted["tools"] = []
+        raw = json.dumps(planted).encode("utf-8")
+        self.assertIn("tools", json.loads(raw))
+        fields = M.tools_fields({"plain": [bodies[0], raw], "stream": [bodies[0], bodies[1]]}, "")
+        self.assertEqual(fields, ["plain.answer.tools"])
+        cards = M.tools_fields({"plain": [bodies[0], raw], "stream": [bodies[0], bodies[1]]}, "cards.")
+        self.assertEqual(cards, ["cards.plain.answer.tools"])
+        line = "3 %s" % fields[0]
+        self.assertEqual(line, "3 plain.answer.tools")
+        self.assertNotIn("synthetic", line)
+        real = M.capture
+
+        def planted(kind, question, chunks, cfg, stream, lookup=None, opts=None):
+            bodies, mode, info = real(kind, question, chunks, cfg, stream, lookup=lookup, opts=opts)
+            parsed = json.loads(bodies[1])
+            parsed["tools"] = []
+            bodies[1] = json.dumps(parsed).encode("utf-8")
+            return bodies, mode, info
+
+        M.capture = planted
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                golden, packs, index, questions = _write_fixture(tmp)
+                rows, system = M.load_rows(golden, packs, index, questions)
+                lines, _equal, _cards, _golden, tools_clear = M.report(rows[:1], cfg, system, opts)
+        finally:
+            M.capture = real
+        self.assertFalse(tools_clear)
+        self.assertIn("1 plain.answer.tools", lines)
+        self.assertIn("1 cards.plain.answer.tools", lines)
+        self.assertNotIn("synthetic", "\n".join(lines))
+
+
+class LabelOptions(unittest.TestCase):
+    def _label(self, mutate):
+        src = json.loads((ROOT / "kafka_sre_rag" / "label_m9.json").read_text(encoding="utf-8"))
+        mutate(src)
+        return src
+
+    def _run(self, defn):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "label.json"
+        path.write_text(json.dumps(defn), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = M.main(["--label", str(path), "--index", str(Path(tmp.name) / "missing.jsonl")])
+        return code, buf.getvalue()
+
+    def test_a_label_fixture_with_a_differing_option_fails_closed(self):
+        def gate(src):
+            src["gate"]["mode"] = "block"
+
+        code, out = self._run(self._label(gate))
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip(), "M9 serve bytecheck: gate.mode differs from what this check can exercise")
+        self.assertNotIn("/Users/", out)
+
+        def frames(src):
+            src["kb"]["frames"] = {
+                "enabled": True,
+                "record": "work/m9/frames/record.json",
+                "record_sha256": "a" * 64,
+                "file": "work/m9/frames/frames.jsonl",
+                "file_sha256": "b" * 64,
+                "count": 1,
+                "rules_version": "v1",
+                "schema_sha256": "c" * 64,
+            }
+            src["kb"]["entries"] = {"enabled": False}
+
+        code, out = self._run(self._label(frames))
+        self.assertEqual(code, 1)
+        self.assertIn("kb.frames.enabled", out)
+        self.assertIn("kb.entries.enabled", out)
+        self.assertIn("what this check can exercise", out)
+        self.assertNotIn("REFERENCE CARDS", out)
+        self.assertNotIn("/Users/", out)
 
 
 class Absent(unittest.TestCase):
