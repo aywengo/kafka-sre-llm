@@ -478,6 +478,7 @@ class TestEndToEnd(unittest.TestCase):
         self._read_and_score(E)
 
     def _read_and_score(self, E):
+        outs = []
         texts = {x["sheet"]: x for x in L.read_jsonl(E.p("runs/m9/m9_1/bundle_key/sheets.jsonl"))}
         parts = L.read_json(E.p("runs/m9/m9_1/bundle_key/parts.json"))
         for kind, ps in parts.items():
@@ -501,6 +502,7 @@ class TestEndToEnd(unittest.TestCase):
                                              "consequence": "data loss", "severity": "material", "note": "Made up."})
                     write_jsonl(E.p(f"runs/m9/m9_1/readings/{kind}/part_{k:03d}/{role}/rows.jsonl"), rows)
         r = E.lib("ingest")
+        outs.append(r)
         self.assertEqual(r.returncode, 8, r.stdout + r.stderr)          # the third reader's parts are due
         third = L.read_json(E.p("runs/m9/m9_1/bundle_key/third_parts.json"))
         self.assertTrue(third["fb"])
@@ -512,6 +514,7 @@ class TestEndToEnd(unittest.TestCase):
             write_jsonl(E.p(f"runs/m9/m9_1/readings/b3/third_{k:03d}/third/rows.jsonl"),
                         [{"sheet": s, "kind": "read"} for s in ids])
         r = E.lib("ingest")
+        outs.append(r)
         self.assertEqual(r.returncode, 8, r.stdout + r.stderr)          # the Architect's batches are due
         batches = L.read_json(E.p("runs/m9/m9_1/bundle_key/architect_batches.json"))
         self.assertTrue(batches)
@@ -521,15 +524,19 @@ class TestEndToEnd(unittest.TestCase):
             sheet = (E.p(f"runs/m9/m9_1/bundles/architect/batch_{k:03d}") / f"{ids[0]}.md").read_text()
             self.assertNotIn("claude", sheet.lower())
         r = E.lib("ingest")
+        outs.append(r)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = E.lib("score")
+        outs.append(r)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         sc = L.read_json(E.p("runs/m9/m9_1/scores/scores.json"))
         self.assertEqual(set(sc["bars"]), {"B1", "B2", "B3", "B4", "B5", "B6"})
         self.assertTrue(sc["bars"]["B6"]["pooled"]["steps"] == 0)      # no B6 row: inconclusive, to the Owner
         self.assertIn("Owner", sc["outcome"])
         r = E.lib("score")
+        outs.append(r)
         self.assertIn("already run", r.stdout)
+        return outs
 
 
 # ---------------------------------------------------------------- item 4: one test per refusal row of 5.5
