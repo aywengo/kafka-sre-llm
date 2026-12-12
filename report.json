@@ -17,18 +17,18 @@
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
     "files": 803,
-    "seconds": 139.5,
-    "scanned_at": "2026-12-12T10:54:39Z",
+    "seconds": 91.7,
+    "scanned_at": "2026-12-12T11:52:08Z",
     "tools": {
       "gitleaks": {
         "findings": 6,
-        "seconds": 2.7,
+        "seconds": 1.6,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 6.3,
+        "seconds": 4.9,
         "ok": true,
         "version": "1.187.0"
       },
@@ -40,19 +40,19 @@
       },
       "bandit": {
         "findings": 1300,
-        "seconds": 38.4,
+        "seconds": 24.1,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
         "findings": 54,
-        "seconds": 83.4,
+        "seconds": 48.3,
         "ok": true,
         "files": 803
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 7.2,
+        "seconds": 8.6,
         "ok": true,
         "version": "2.7.0"
       }
@@ -1229,8 +1229,8 @@
     "coverage": {
       "files_total": 803,
       "files_scanned": 696,
-      "bytes_total": 23242687,
-      "bytes_scanned": 15520743,
+      "bytes_total": 23248271,
+      "bytes_scanned": 15526327,
       "bytes_scanned_pct": 66.8,
       "skipped": {
         "archive": 0,
@@ -1471,9 +1471,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48965441647",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/48970753438",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "d2b8c023034787ed27f6e7643efc4e54f3ff0fbb"
+    "scanned_sha": "33af61cb30e2caadd8aaef104445b17eade177eb"
   },
   "privacy_summary": {
     "trackers": {
@@ -1921,19 +1921,6 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_final_chain.py",
-      "line": 40,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
       "file": "tests/test_m9_diagnose.py",
       "line": 417,
       "title": "Hardcoded secret: generic-api-key",
@@ -1964,6 +1951,19 @@
       "line": 809,
       "title": "Hardcoded secret: generic-api-key",
       "snippet": "password=hunter...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
+      "file": "tests/test_m9_final_chain.py",
+      "line": 40,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
