@@ -34,20 +34,61 @@ _TEXT_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
 _OPEN = "<tool_call>"
 
 
+class _CallPairs(dict):
+    """One JSON object with every pair kept, including a repeated key.
+
+    object_pairs_hook builds nested objects first. Those are stored here as plain dicts, so only the
+    object json.loads returns still has .pairs. A repeated key at the top of a tool call stays visible:
+    json.loads on its own would keep only the last one, and a resource name would become the tool.
+    """
+
+    def __init__(self, pairs):
+        plain = [(key, _plain_json(value)) for key, value in pairs]
+        super().__init__(plain)
+        self.pairs = plain
+
+
+def _plain_json(value):
+    if isinstance(value, _CallPairs):
+        return {key: _plain_json(item) for key, item in value.pairs}
+    if isinstance(value, list):
+        return [_plain_json(item) for item in value]
+    return value
+
+
+def _tool_name(value):
+    """A tool name is a string. Anything else, including a missing name, is "" so the guard rejects it."""
+    return value if isinstance(value, str) else ""
+
+
 def parse_text_calls(content):
-    """<tool_call>{"name": ..., "arguments": {...}}</tool_call> blocks -> [(name, raw_arguments, parsed_or_None)].
-    A block that is not a JSON object gives ("", block, None); an opening tag without a closing one gives
-    ("", rest of the text, None). The allow-list rejects both as invalid."""
+    """<tool_call> blocks -> [(name, raw_arguments, parsed_or_None)].
+
+    A wrapped call has an "arguments" or "parameters" key, present even when the value is null, and is
+    read as before. A flat call has neither: the tool is the first "name" pair when that value is a
+    string, and every other pair is an argument, including a later "name". Its raw_arguments is
+    json.dumps of that argument object. A block that is not a JSON object gives ("", block, None); an
+    opening tag without a closing one gives ("", rest of the text, None). The allow-list rejects both
+    as invalid."""
     calls = []
     text = content or ""
     for block in _TEXT_CALL.findall(text):
         try:
-            obj = json.loads(block)
+            obj = json.loads(block, object_pairs_hook=_CallPairs)
         except ValueError:
             calls.append(("", block, None))
             continue
         if not isinstance(obj, dict):
             calls.append(("", block, None))
+            continue
+        if "arguments" not in obj and "parameters" not in obj:
+            name, args, seen_name = "", {}, False
+            for key, value in obj.pairs:
+                if key == "name" and not seen_name:
+                    seen_name, name = True, _tool_name(value)
+                    continue
+                args[key] = value
+            calls.append((name, json.dumps(args), args))
             continue
         args = obj.get("arguments", obj.get("parameters", {}))
         if isinstance(args, str):
@@ -55,7 +96,7 @@ def parse_text_calls(content):
                 args = json.loads(args)
             except ValueError:
                 args = None
-        calls.append((str(obj.get("name") or ""), json.dumps(obj.get("arguments")), args))
+        calls.append((_tool_name(obj.get("name")), json.dumps(obj.get("arguments")), args))
     rest = _TEXT_CALL.sub("", text)
     if _OPEN in rest:
         calls.append(("", rest[rest.index(_OPEN):], None))
