@@ -96,6 +96,7 @@ class Compare(unittest.TestCase):
         self.assertNotIn(b"u".decode(), line)
 
     def test_forty_rows_ask_equals_serve_and_the_golden_prompt(self):
+        before = M.heavy_loaded()
         with tempfile.TemporaryDirectory() as tmp:
             code, out = _run(tmp)
         self.assertEqual(code, 0, out)
@@ -103,7 +104,8 @@ class Compare(unittest.TestCase):
         self.assertEqual(lines[-1], M.pass_line(40, 40, 40))
         self.assertEqual(lines[:-1], ["%d ok" % i for i in range(1, 41)])
         self.assertNotIn("synthetic question 1", out)
-        self.assertEqual(M.heavy_loaded(), [])
+        self.assertEqual(M.heavy_loaded(before), [])
+        self.assertFalse(any(line.startswith("heavy ") for line in lines))
         from kafka_sre_rag import config
         chunk = _chunk("only", "synthetic excerpt", 1)
         for stream in (False, True):

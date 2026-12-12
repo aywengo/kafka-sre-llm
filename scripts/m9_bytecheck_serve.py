@@ -235,8 +235,10 @@ def load_rows(golden_path, packs_path, index_path, questions_path):
     return rows, system
 
 
-def heavy_loaded():
-    return sorted(m for m in HEAVY if m in sys.modules)
+def heavy_loaded(already=()):
+    """Heavy modules loaded now, ignoring names in ``already`` (a suite may have imported them earlier)."""
+    skip = set(already)
+    return sorted(m for m in HEAVY if m in sys.modules and m not in skip)
 
 
 def report(rows, cfg, system_sha):
@@ -262,6 +264,7 @@ def main(argv=None):
     ap.add_argument("--index", default=str(G.DEFAULT_INDEX))
     ap.add_argument("--questions", default=str(G.DEFAULT_QUESTIONS))
     args = ap.parse_args(argv)
+    already = heavy_loaded()
     try:
         rows, system_sha = load_rows(args.golden, args.packs, args.index, args.questions)
     except CheckError as exc:
@@ -270,7 +273,7 @@ def main(argv=None):
     from kafka_sre_rag import config
     lines, ok, golden = report(rows, config.load(), system_sha)
     print("\n".join(lines))
-    heavy = heavy_loaded()
+    heavy = heavy_loaded(already)
     if heavy:
         print("heavy %s" % ",".join(heavy))
         return 1
