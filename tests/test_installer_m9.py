@@ -299,6 +299,35 @@ class Happy(InstallBase):
         self.assertEqual(rc, 2)
         self.assertEqual(got, [])
 
+    def test_repair_of_a_changed_tracked_ontology_file_exits_2_and_fetches_nothing(self):
+        self.install()
+        name = "kafka_sre_rag/ontology/operational/ownership.yaml"
+        target = self.root / name
+        target.write_bytes(b"a: 2\n")
+        want, got = sha(b"a: 1\n"), sha(b"a: 2\n")
+        expected = ("error: %s does not match this release (sha256 %s instead of %s). "
+                    "%s is part of the repository and the installer does not overwrite it. "
+                    "Restore it with git checkout -- %s, or use a fresh clone of the release."
+                    % (name, got[:12], want[:12], name, name))
+
+        def refuse_network(*args, **kwargs):
+            raise AssertionError("network")
+
+        env = self.env()
+        for attr in ("fetch_index", "fetch_entries", "fetch_reranker", "fetch_model", "fetch_catalogues", "fetch_frames"):
+            setattr(env, attr, refuse_network)
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("network")):
+            with mock.patch("installer.core.derive_m9_index", side_effect=AssertionError("rebuilt")):
+                rc, out, err, env = self.go(["--repair"], env)
+        self.assertEqual(rc, 2)
+        self.assertEqual(err.strip(), expected)
+        self.assertNotIn("--repair while online", err)
+        self.assertNotIn("again while online", err)
+        self.assertEqual(env.fetched, [])
+        self.assertEqual(target.read_bytes(), b"a: 2\n")
+        self.assertNotIn("downloaded", out)
+        self.assertNotIn("derived by", out)
+
     def test_floors_and_the_server_model_come_from_the_manifest(self):
         self.manifest["model"]["min_memory_gb"] = 40
         self.manifest["model"]["min_disk_gb"] = 100

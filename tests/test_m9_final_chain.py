@@ -187,8 +187,13 @@ def label_record(E, frames=True, gate=("block", "measured"), change=None):
         d["retrieval"][s] = False
     d["kb"]["lookup_cards"] = False
     if frames:
-        d["kb"]["frames"].update(enabled=True, file="stub/fact_frames.json", file_sha256=sha(ff), count=2,
-                                 record="stub/RECORD.json", record_sha256=hashlib.sha256(b"synthetic record").hexdigest())
+        # The committed label's frames are the off form. A frames-on synthetic record is the old on-form keys, with the
+        # stub files in place of the release paths.
+        d["kb"]["frames"] = {"enabled": True, "record": "stub/RECORD.json",
+                             "record_sha256": hashlib.sha256(b"synthetic record").hexdigest(),
+                             "file": "stub/fact_frames.json", "file_sha256": sha(ff), "count": 2,
+                             "rules_version": "kbf-rules/3",
+                             "schema_sha256": "5de3e1e9edb41555f8b6511fca9cbfb685d6a2bd851a9cd1d67f2b0a31f40ba4"}
         d["kb"]["entries"] = {"enabled": False}
     else:
         d["kb"]["frames"] = {"enabled": False, "reason": "W191 (4) P4; W195 (2)"}
@@ -600,15 +605,18 @@ class TestLabelExport(unittest.TestCase):
         self.assertIn('the runtime refuses its definition of the label "M9"', E.waiting()["reason"])
         self.assertIn("breaks A1", E.waiting()["reason"])
 
-    def test_the_committed_record_waits_for_fill_v6_m9(self):
-        """Without the stub's record the chain reads kafka_sre_rag/label_m9.json, which is not filled in yet: exit 8."""
+    def test_the_committed_record_is_filled_so_prep_compares_it(self):
+        """Without the stub's record the chain reads kafka_sre_rag/label_m9.json. FILL v6-M9 filled that file, so prep
+        no longer waits: the pins were written from the stub and differ from the committed definition (exit 6)."""
         E = fresh(self)
         stub = json.loads(E.stub.read_text())
         stub.pop("label_record")
         E.stub.write_text(json.dumps(stub))
         r = E.lib("prep")
-        self.assertEqual(r.returncode, 8, r.stdout + r.stderr)
-        self.assertIn("not filled in yet (FILL v6-M9)", E.waiting()["reason"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        reason = E.waiting()["reason"]
+        self.assertNotIn("not filled in yet (FILL v6-M9)", reason)
+        self.assertIn("the runtime's definition (kafka_sre_rag/label_m9.json) differs in", reason)
 
     def test_the_entry_runs_on_the_stub(self):
         from kafka_sre_rag import labels, retrieval
@@ -672,7 +680,7 @@ class TestLabelExport(unittest.TestCase):
 def verify_output(record=None, p2=None, golden_gone=False):
     """`python -m kafka_sre_rag verify`'s stdout and exit code, made in process by the real code: RE's lines printed by
     __main__ from a synthetic report (a test tree has no frozen index and no catalogues), then the real
-    labels.verify_report() on `record` (None: the committed skeleton), with P2's three load checks as `p2` (name -> function;
+    labels.verify_report() on `record` (None: the committed label), with P2's three load checks as `p2` (name -> function;
     default: a pass), prompts.M9_HEADER_FORMAT (M9-2b's) set, and no KSRE_ONTOLOGY_PATH."""
     import contextlib
     import io
@@ -731,13 +739,23 @@ class TestVerifyForPrep(unittest.TestCase):
         self.assertEqual(run.call_args[0][0][1:], ["-m", "kafka_sre_rag", "verify"])
         return got
 
-    def test_the_open_skeleton_passes_a_dry_run_and_fails_a_measured_one(self):
+    def test_the_filled_label_passes_a_dry_run_and_a_measured_one(self):
+        """FILL v6-M9 closed the skeleton. verify's stubs pass the load checks, so both modes accept the filled lines."""
         out, rc = verify_output()
         self.assertEqual(rc, 0, out)
-        self.assertIn("not filled in (FILL v6-M9)", out)
+        self.assertNotIn("not filled in", out)
+        self.assertIn("m9 index     match  ae0bcad9985dab91cb8ba99ee58ca47a7d6bc587a757d239e97fe70829441ba7  6444 rows",
+                      out)
+        self.assertIn("pin file INDEX_M9.json match 3b9c1817779f4df971a8054892af8322f1be93cbe5e12d4abf6a9a3d4098f722", out)
+        self.assertIn("m9 frames    off (pinned off: G5 FAIL (169/200) accepted by Owner ruling under W195 (2) (W204); "
+                      "frame rebuild and Random(1) re-audit after the release)", out)
+        self.assertIn("m9 golden    match  tests/golden/prompts_m9.json  "
+                      "905f5ee858f35b89511a827d137597f781c6f9068ddc6601078603e2cd0d72a4", out)
+        self.assertIn("safety gate  code default annotate; label M9 annotate (applied under --config M9)", out)
+        self.assertIn("filled in; lookup cards on; builds BF16, DWQ-4, PTQ-8", out)
         dry, measured = self.judged(out, rc)
         self.assertEqual(dry, [])
-        self.assertEqual(measured, ["verify rc=0", "label: not filled in"])
+        self.assertEqual(measured, [])
 
     def test_m9_filled_with_frames_on_and_off_passes(self):
         for frames in (True, False):
