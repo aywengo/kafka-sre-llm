@@ -34,6 +34,9 @@ EXPANSIONS = [
     {"question_id": "q-a", "expansion": "term"},
     {"question_id": "q-b", "expansion": ""},
 ]
+# Arm none on ROWS, QUESTIONS and EXPANSIONS with the position scorer.
+# Pinned so an earlier arm stays byte-identical when an arm is added.
+NONE_FIXTURE_SHA256 = "3e824e7ca0c7892c0b89bb29c8a85e4dca41c9f850dd496b0c8fbf957ec8e6a0"
 
 
 class Recorder:
@@ -82,6 +85,7 @@ class ArmSwitchTests(unittest.TestCase):
             "b": {"header_bm25": True, "header_rerank": False},
             "c": {"header_bm25": False, "header_rerank": True},
             "bc": {"header_bm25": True, "header_rerank": True},
+            "bc+causal": {"header_bm25": True, "header_rerank": True, "causal": True},
         }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -173,6 +177,9 @@ class PlainSelectTests(unittest.TestCase):
             self.assertEqual(err_a, err_b)
             digest = hashlib.sha256(first.read_bytes()).hexdigest()
             self.assertIn(digest, out_a)
+            self.assertEqual(digest, NONE_FIXTURE_SHA256)
+            self.assertEqual(out_a, f"arm none count 2 sha256 {NONE_FIXTURE_SHA256}\n")
+            self.assertEqual(err_a, "1/2 ok\n2/2 ok\n")
 
 
 class PairingTests(unittest.TestCase):

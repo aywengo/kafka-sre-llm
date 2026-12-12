@@ -6,7 +6,8 @@ The question text is passed through as written. An expansion row carries either
 expansion or search_terms, one string. For each question, in input order, calls
 the frozen k6 select. --arm none leaves both header switches off (the plain
 frozen select). b sets header_bm25, c sets
-header_rerank, and bc sets both. Other select arguments stay at their defaults.
+header_rerank, and bc sets both. bc+causal is bc and passes causal=True.
+The earlier arms do not pass causal. Other select arguments stay at their defaults.
 
 Writes one JSON object per question, question_id and chunk_ids in pack order.
 --out is created exclusively; an existing file is refused. Stderr is one line per
@@ -37,12 +38,15 @@ class PackInputError(ValueError):
     """A questions or expansions record failed validation, or --out already exists."""
 
 
-# (header_bm25, header_rerank). none is both off: the plain frozen select.
+# (header_bm25, header_rerank, causal). none is both header switches off: the
+# plain frozen select. causal is passed to select only when it is true, and
+# only bc+causal sets it. The earlier arms omit the argument.
 _ARMS = {
-    "none": (False, False),
-    "b": (True, False),
-    "c": (False, True),
-    "bc": (True, True),
+    "none": (False, False, False),
+    "b": (True, False, False),
+    "c": (False, True, False),
+    "bc": (True, True, False),
+    "bc+causal": (True, True, True),
 }
 
 
@@ -138,7 +142,7 @@ def pair(questions: list[dict], expansions: list[dict]) -> list[tuple[str, str, 
 
 def build(rows: list[tuple[str, str, str]], index_path: str, arm: str) -> str:
     """One packs line per question. Stderr grows by one flushed line per question."""
-    header_bm25, header_rerank = _ARMS[arm]
+    header_bm25, header_rerank, causal = _ARMS[arm]
     total = len(rows)
     lines = []
     # retrieve.index does not close its file. The resulting ResourceWarning
@@ -147,15 +151,27 @@ def build(rows: list[tuple[str, str, str]], index_path: str, arm: str) -> str:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ResourceWarning)
         for n, (qid, question, expansion) in enumerate(rows, start=1):
-            pack = select(
-                question,
-                expansion,
-                k="k6",
-                index_path=index_path,
-                rerank=True,
-                header_bm25=header_bm25,
-                header_rerank=header_rerank,
-            )
+            if causal:
+                pack = select(
+                    question,
+                    expansion,
+                    k="k6",
+                    index_path=index_path,
+                    rerank=True,
+                    header_bm25=header_bm25,
+                    header_rerank=header_rerank,
+                    causal=True,
+                )
+            else:
+                pack = select(
+                    question,
+                    expansion,
+                    k="k6",
+                    index_path=index_path,
+                    rerank=True,
+                    header_bm25=header_bm25,
+                    header_rerank=header_rerank,
+                )
             chunk_ids = [chunk["id"] for chunk in pack]
             lines.append(json.dumps({"question_id": qid, "chunk_ids": chunk_ids}, sort_keys=True))
             print(f"{n}/{total} ok", file=sys.stderr, flush=True)
@@ -197,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="JSONL with question_id and either expansion or search_terms")
     parser.add_argument("--index", required=True, help="index file passed to retrieval.select")
     parser.add_argument("--arm", required=True, choices=tuple(_ARMS),
-                        help="none (both switches off), b (header_bm25), c (header_rerank), or bc (both)")
+                        help="none (both switches off), b (header_bm25), c (header_rerank), bc (both), or bc+causal (both and causal)")
     parser.add_argument("--out", required=True, help="packs JSONL, created exclusively")
     args = parser.parse_args(argv)
     try:
