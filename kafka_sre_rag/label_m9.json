@@ -49,6 +49,10 @@
  "backend": "openai",
  "extra_body": {"chat_template_kwargs": {"enable_thinking": false}},
  "answer": {"max_tokens": 2048, "expansion_max_tokens": 300, "temperature": 0, "thinking": false},
- "builds": {"kafka-sre-gemma4-31b-mlx-4bit": "DWQ-4 build of dpo_e2"},
+ "builds": {
+  "kafka-sre-gemma4-31b-mlx-4bit": "DWQ-4 build of dpo_e2",
+  "kafka-sre-gemma4-31b-mlx-8bit": "PTQ-8 build of dpo_e2",
+  "kafka-sre-gemma4-31b-bf16": "BF16 build of dpo_e2"
+ },
  "line": {"build_names": {"DWQ-4 build of dpo_e2": "DWQ-4", "PTQ-8 build of dpo_e2": "PTQ-8", "BF16 build of dpo_e2": "BF16"}}
 }

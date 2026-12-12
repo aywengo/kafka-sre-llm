@@ -752,7 +752,7 @@ class TestVerifyForPrep(unittest.TestCase):
         self.assertIn("m9 golden    match  tests/golden/prompts_m9.json  "
                       "905f5ee858f35b89511a827d137597f781c6f9068ddc6601078603e2cd0d72a4", out)
         self.assertIn("safety gate  code default annotate; label M9 annotate (applied under --config M9)", out)
-        self.assertIn("filled in; lookup cards on; builds DWQ-4", out)
+        self.assertIn("filled in; lookup cards on; builds BF16, DWQ-4, PTQ-8", out)
         dry, measured = self.judged(out, rc)
         self.assertEqual(dry, [])
         self.assertEqual(measured, [])

@@ -237,6 +237,11 @@ from kafka_sre_rag import assets, labels  # noqa: E402
 
 COMMITTED = ROOT / "kafka_sre_rag" / "label_m9.json"
 DWQ4 = "kafka-sre-gemma4-31b-mlx-4bit"
+PTQ8 = "kafka-sre-gemma4-31b-mlx-8bit"
+BF16 = "kafka-sre-gemma4-31b-bf16"
+BUILDS = {DWQ4: "DWQ-4 build of dpo_e2", PTQ8: "PTQ-8 build of dpo_e2", BF16: "BF16 build of dpo_e2"}
+BUILD_NAMES = {DWQ4: "DWQ-4", PTQ8: "PTQ-8", BF16: "BF16"}
+BUILDS_ON_THE_LINE = "builds BF16, DWQ-4, PTQ-8"
 XB = {"chat_template_kwargs": {"enable_thinking": False}}
 LINE1 = ("MEASURED CONFIGURATION M9 (DWQ-4): the M9 release test; its results are in the model card, section M9; the safety gate "
          "(block, one retry) is part of this configuration")
@@ -427,7 +432,7 @@ class TestRecord(unittest.TestCase):
         self.assertEqual(defn["gate"], {"mode": "annotate", "retry_rule": "measured"})
         self.assertEqual(defn["golden"]["tests/golden/prompts_m9.json"],
                          sha_file(ROOT / "tests/golden/prompts_m9.json"))
-        self.assertEqual(defn["builds"], {DWQ4: "DWQ-4 build of dpo_e2"})
+        self.assertEqual(defn["builds"], BUILDS)
 
     def test_committed_known_values_are_the_files(self):
         defn = labels.load(COMMITTED)
@@ -448,7 +453,7 @@ class TestRecord(unittest.TestCase):
         self.assertEqual(defn["kb"]["entries"]["record_sha256"], sha_file(ROOT / "kafka_sre_rag" / "kb_entries.json"))
         self.assertEqual(defn["catalogue_hash"], re_settings()[2])
         self.assertEqual(defn["extra_body"], XB)
-        self.assertEqual(defn["builds"][DWQ4], "DWQ-4 build of dpo_e2")
+        self.assertEqual(defn["builds"], BUILDS)
 
     def test_build_names_cover_every_listed_build_a9(self):
         defn = labels.load(COMMITTED)
@@ -554,7 +559,8 @@ class TestLine(unittest.TestCase):
 
     def test_build_name_from_the_served_id(self):
         d = filled()
-        self.assertEqual(labels.build_name(d, DWQ4), "DWQ-4")
+        for model_id, name in BUILD_NAMES.items():
+            self.assertEqual(labels.build_name(d, model_id), name)
 
 
 # ---------------------------------------------------------------- is a run M9? (matches, deviations)
@@ -562,8 +568,15 @@ class TestMatches(unittest.TestCase):
     def test_the_label_settings_match_with_frames_and_with_entries(self):
         for frames in (True, False):
             d = filled(frames=frames)
-            self.assertEqual(labels.deviations(d, {"backend": "openai", "model": DWQ4}, XB, eff(d)), [])
-            self.assertTrue(labels.matches({"backend": "openai", "model": DWQ4}, XB, eff(d), defn=d))
+            for model_id, name in BUILD_NAMES.items():
+                ident = {"backend": "openai", "model": model_id}
+                self.assertEqual(labels.deviations(d, ident, XB, eff(d)), [], model_id)
+                self.assertTrue(labels.matches(ident, XB, eff(d), defn=d))
+                self.assertEqual(labels.build_name(d, model_id), name)
+            outsider = {"backend": "openai", "model": "not-a-measured-build"}
+            why = labels.deviations(d, outsider, XB, eff(d))
+            self.assertIn("the served model is not one of M9's measured builds", why)
+            self.assertFalse(labels.matches(outsider, XB, eff(d), defn=d))
 
     def test_each_differing_setting_is_not_m9(self):
         d = filled()
@@ -806,7 +819,7 @@ class TestVerify(unittest.TestCase):
                       + sha_file(ROOT / "tests/golden/prompts_m9.json"), lines)
         self.assertIn("safety gate  code default annotate; label M9 annotate (applied under --config M9)", lines)
         self.assertTrue(lines[-1].startswith("label        M9 definition " + sha_file(COMMITTED)
-                                            + "  filled in; lookup cards on; builds DWQ-4"))
+                                            + "  filled in; lookup cards on; " + BUILDS_ON_THE_LINE))
         with mock.patch.object(labels, "_installed_config", return_value="M9"):
             lines, failed = labels.verify_report(ROOT)
         self.assertTrue(failed)

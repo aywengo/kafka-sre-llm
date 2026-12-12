@@ -44,7 +44,7 @@ BASE_VERIFY = (
     'm9 prompt    match  SYSTEM_PROMPT  766ff0b0e2c61316acc1239425c33f299c2f1136814e2ed6c7135f7dda20da15',
     'm9 golden    match  tests/golden/make_golden.py  a7aa210a3a1fce3fa851fe296533eb1052885497a760b65f86c751fd4b286b49',
     'safety gate  code default annotate; label M9 block, one retry (applied under --config M9)',
-    'label        M9 definition 6482cef4427a707ceee8d16b9b0c7e85c36f82fd35d8c7fa1a268979461d5661  filled in; lookup cards on; builds DWQ-4',
+    'label        M9 definition 75c58dacdd79bcb5dcb51efa1ed38d15043fa0b380a5748f38aa779c3d824abe  filled in; lookup cards on; builds BF16, DWQ-4, PTQ-8',
 )
 
 
