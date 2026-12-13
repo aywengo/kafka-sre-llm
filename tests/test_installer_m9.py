@@ -178,7 +178,7 @@ class Shape(unittest.TestCase):
         self.assertNotIn(b"index_m9", raw)
         self.assertEqual(core.OPTIONAL_NULL, {"/omlx_build"})
         self.assertEqual(core.LEGACY_MANIFEST_NAME, "manifest_v4.1.0.json")
-        self.assertEqual(core.DEFAULT_MANIFEST_NAME, "manifest_m9.json")
+        self.assertEqual(core.DEFAULT_MANIFEST_NAME, "manifest_v5.0.0-preview.3.json")
 
     def test_the_template_refuses_nulls_and_a_dry_run_still_has_nine_lines(self):
         path = ROOT / "installer/manifest_template_m9.json"
@@ -664,8 +664,8 @@ class DefaultManifest(InstallBase):
     """The new-install default is the M9 manifest. An old v4.1.0 record still resolves to v4.1.0."""
 
     def test_a_fresh_install_defaults_to_the_m9_manifest(self):
-        self.assertEqual(core.DEFAULT_MANIFEST_NAME, "manifest_m9.json")
-        self.assertEqual(core.default_manifest_path(), ROOT / "installer/manifest_m9.json")
+        self.assertEqual(core.DEFAULT_MANIFEST_NAME, "manifest_v5.0.0-preview.3.json")
+        self.assertEqual(core.default_manifest_path(), ROOT / "installer/manifest_v5.0.0-preview.3.json")
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(["--dry-run", "--root", str(self.root)], env=self.env(), reexec=False)
@@ -673,9 +673,9 @@ class DefaultManifest(InstallBase):
         text = out.getvalue()
         self.assertIn("configuration M9", text)
         self.assertIn("[9/9]", text)
-        self.assertIn("not filled in", text)
+        self.assertNotIn("not filled in", text)
         help_text = cli.build_parser().format_help()
-        self.assertIn("manifest_m9.json", help_text)
+        self.assertIn("manifest_v5.0.0-preview.3.json", help_text)
         self.assertIn("--with-re-model", help_text)
 
     def test_an_old_v410_record_still_loads_v410(self):
@@ -748,28 +748,21 @@ class DefaultManifest(InstallBase):
         self.assertEqual(rc, 2)
         self.assertEqual(got, [])
 
-    def test_the_placeholder_is_refused_by_a_real_install(self):
-        path = ROOT / "installer/manifest_m9.json"
+    def test_the_committed_default_is_the_filled_release_manifest(self):
+        """The regeneration commit replaced the placeholder: the default is filled, releasable and named for its release."""
+        self.assertFalse((ROOT / "installer/manifest_m9.json").exists())
+        path = core.default_manifest_path()
         text = path.read_text(encoding="utf-8")
-        self.assertIn("NOT RELEASABLE", text)
         self.assertNotIn("/Users/", text)
         self.assertNotIn("/home/", text)
         raw = json.loads(text)
-        self.assertEqual(raw["schema"], 2)
-        self.assertEqual(raw["release"], "NOT-RELEASABLE")
-        self.assertTrue([p for p in core.find_nulls(raw) if p not in core.OPTIONAL_NULL])
-        problems = gen.release_problems(raw)
-        self.assertTrue(problems)
-        self.assertTrue(any("placeholder" in p for p in problems))
-        with self.assertRaises(core.InstallError) as cm:
-            core.load_manifest(path)
-        self.assertIn("not filled in", str(cm.exception))
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = cli.main(["--root", str(self.root)], env=self.env(), reexec=False)
-        self.assertEqual(rc, 2)
-        self.assertIn("not filled in", err.getvalue())
-        self.assertFalse((self.root / core.INSTALLED_REL).exists())
+        self.assertEqual((raw["schema"], raw["config"]), (2, "M9"))
+        self.assertEqual(path.name, "manifest_%s.json" % raw["release"])
+        self.assertEqual([p for p in core.find_nulls(raw) if p not in core.OPTIONAL_NULL], [])
+        self.assertEqual(gen.release_problems(raw), [])
+        self.assertTrue(core.release_file_name_ok(path.name, raw))
+        self.assertEqual(core.load_manifest(path), raw)
+        core.guard_releasable_install(ROOT, path, raw)
 
 
 class ReleaseNamedInstall(InstallBase):

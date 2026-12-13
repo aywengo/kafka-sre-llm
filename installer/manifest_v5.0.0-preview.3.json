@@ -1,0 +1,271 @@
+{
+ "schema": 2,
+ "release": "v5.0.0-preview.3",
+ "config": "M9",
+ "label": {
+  "definition": "kafka_sre_rag/label_m9.json",
+  "definition_sha256": "02f70437b7f59e3456aa0c5b3814da553a9fee46101e11a38bcd3189b88190ea",
+  "freeze": "v7c"
+ },
+ "runtime": {
+  "tag": "v5.0.0-preview.3",
+  "commit": "9a36c927c6ed9bb3bdd3913a5f04d6a0a765ebab",
+  "label_commit": "9a36c927c6ed9bb3bdd3913a5f04d6a0a765ebab",
+  "files": {
+   "kafka_sre_rag/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "kafka_sre_rag/__main__.py": "1a98f561236debcda1ea00db20d7cabaaa41b502cf3a7d30f6c5f342c726b2ca",
+   "kafka_sre_rag/action_rules.py": "d8cfd73b6bd146dc5b2190350d6651a62469db96904b5bce229bcb2f70076c7b",
+   "kafka_sre_rag/answer_contract.py": "9cd2b091a375b549b80b0344d432ced2b492ddbc8c950f0e57d8c4f83b1dfe7b",
+   "kafka_sre_rag/assets.py": "c9e92fcf58b002159ade1bf304ad7926ab7f99d6495f49ccf7fb55f1386627f8",
+   "kafka_sre_rag/candidate.json": "8421ab3b7dbf97aa7d13614c06d128ca8c517dbbc4cbd1ddb931bf3f49270189",
+   "kafka_sre_rag/catalogue.py": "8c4262c5c4a6d3086f900d6f697645214e238e2da7cfc57f3094d4d9226dddf7",
+   "kafka_sre_rag/catalogue_a3.py": "bc6a9d22d66209cb6e0c2a8d7b8cf0066d7c88243a9c5ec4a6e9a4e6f76389b3",
+   "kafka_sre_rag/causal_plan.py": "a3522676ad8998580c0966f561c76eca4536f469f86ec59cb0c76a7a97a6a1d8",
+   "kafka_sre_rag/checker.py": "2bddd7b4feda0fb2aa9acc865d8e6261a9ae98d9f5cee606061b90d9b38bca0c",
+   "kafka_sre_rag/chunk_header.py": "15529640a9b11a4359e785af6bdffc0b2b00661c4ec4fb9dd2d03a588716062b",
+   "kafka_sre_rag/config.py": "483aba784a927cc59f84461dea52baf6acc69cea544dd177e35c98a22cb5ce8b",
+   "kafka_sre_rag/destructive_patterns.json": "56c1778d311fe995acbb6e55677dc0cbf60e4655b9a587a656e2a48d4cf144d5",
+   "kafka_sre_rag/evalhooks.py": "803e2600dfa52ef1106722dc49db65210552653d61ade68c436401768c4dfda2",
+   "kafka_sre_rag/fact_frame.schema.json": "5de3e1e9edb41555f8b6511fca9cbfb685d6a2bd851a9cd1d67f2b0a31f40ba4",
+   "kafka_sre_rag/frozen.json": "3031725d8844e2b64a7feae0047bfdf8de9c46facfdd2dfee58126a153cf0ecf",
+   "kafka_sre_rag/generators.py": "48ce0bb8d05d240180ab62e13ca8bc44586abf4350e1293d1f7c80e236c9fbcc",
+   "kafka_sre_rag/kb_entries.json": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577",
+   "kafka_sre_rag/kb_entries.py": "5c0f18700849044b70502456f1382e668f9a750ac699faac4c6e6f87b67e8aed",
+   "kafka_sre_rag/kb_entry.py": "89221b38cc444e28ff2d58b7566dbd57326aa9e68ec80556c9a3b06d5587c994",
+   "kafka_sre_rag/kb_frames.py": "0e9a3a2d649f1a6209403dade93712dc571a45d40bb91c1342ec63fe367c76d8",
+   "kafka_sre_rag/kb_lookup.py": "91e34f1c556f0fc626f63a55b7067e620d2e6bfa48930b0506d9afd904af0818",
+   "kafka_sre_rag/label_m9.json": "02f70437b7f59e3456aa0c5b3814da553a9fee46101e11a38bcd3189b88190ea",
+   "kafka_sre_rag/labels.py": "7074d0969ddaa2728ec30349e8d0c30bd86cb8d2104a77c912e6807ba464d6a7",
+   "kafka_sre_rag/m9_retrieve.py": "11aebeecc92396d7c7904da0f0b629ab3982c200a87f2fb3c0a285650dc92ed4",
+   "kafka_sre_rag/measured_config.py": "a10fbca5580e6c98c19af2649e9b98b0abe73bfa414423ec007e24a8f2ea6e75",
+   "kafka_sre_rag/offline.py": "50a346856b5d0669259bc1c2c25019a44a9e4a4c52c4f492c612ca489c5ced85",
+   "kafka_sre_rag/ontology/PROVENANCE.json": "ba6f8117a89226ead8ad7c38dd6657e371b45969bb2ee3580f4cee556317773f",
+   "kafka_sre_rag/ontology/__init__.py": "9883d70851c7cbe701cefd1b2ba1dee12aac0fb7eac3a0432008192420867975",
+   "kafka_sre_rag/ontology/operational/actions.yaml": "655d974b0cd8a49c3d222ecc4b257bedc35683415d6989d46f330eae68489660",
+   "kafka_sre_rag/ontology/operational/causal.yaml": "0c7f59796dbee7a8081c5128a86f520f2b7f5a714f80ed54c54bf761a57719b4",
+   "kafka_sre_rag/ontology/operational/collectors.yaml": "122b73217093aabffd101ea38803f79cc44b325f3bfd7b198fba32987f12fa64",
+   "kafka_sre_rag/ontology/operational/ownership.yaml": "e52319ffd2d641ae4bd20db65ca03777df5fbcf4991ccd5cd1edf71732cf9e10",
+   "kafka_sre_rag/ontology/schema/actions.schema.json": "d1ec1fd7b30b66a3ef806d6e633ed96aea862fa55b3f09234756c2e3080b6bdc",
+   "kafka_sre_rag/ontology/schema/causal.schema.json": "ab45ef55d24334d496f35f0fe91875e78cc6a62c2f46ab6451456101f188e6f0",
+   "kafka_sre_rag/ontology/schema/collector.schema.json": "8d93ce2d86dbd5a742cd32c64792173de882978fcd6b6a18e0004a56de5d8022",
+   "kafka_sre_rag/ontology/schema/conditional-fact.schema.json": "168443aa40d06c3cb589e92b60660dcbc312f8d3843fc78d30003ef6e3c55179",
+   "kafka_sre_rag/ontology/schema/definitions.schema.json": "01408cf03dc641b1c6904aa41e92f19d1e16d1501d7e967bc1ccc8a88104d89a",
+   "kafka_sre_rag/ontology/schema/mapping.schema.json": "6a13dcf4bcdeab05779d2d5888468ed78d4201f8974f238f6be6dae6bee88ce2",
+   "kafka_sre_rag/ontology/schema/ownership.schema.json": "e47752ed8f86659b8fef31457504c911f2c49f5787ecaa70b76606de24b8390d",
+   "kafka_sre_rag/pipeline.py": "a82ece9a82f1dfbdd103f3b339e295df863d0f61ad751cc47a29ffbf8bf29b44",
+   "kafka_sre_rag/profiles.py": "180fb9da0df4fb41276098c9e1769d765b218b0e275ba5cfb31ab6b9733054bd",
+   "kafka_sre_rag/prompts.py": "50d0cec0c981ca3a5a24af9080c8e807e7c3644bc40fa95f7956a1ebe0c6f48a",
+   "kafka_sre_rag/recall_at6.py": "1b68a7dbf20b031388506bdb2a9082f1ffe3dbbab6487a8bc71af0a6b096536b",
+   "kafka_sre_rag/retrieval.py": "4cff5a502c3da4adae85934a6c675c7a86022b3a7e8a5df6c5933a1e83622dd0",
+   "kafka_sre_rag/revise.py": "bbc2df696d3a9956164e1e2c3726a453f96d71fc50938e7aac30a979187e98e4",
+   "kafka_sre_rag/safety_actions.json": "1d95c39c2f194fa1ffca572a7652e7f31defe8cdf4daa0c6c5a185571d145e44",
+   "kafka_sre_rag/safety_gate.py": "76220655ef166f0db2ade59bf7d5c10fd93dd29a40e52f2f8f366f0739baea3a",
+   "kafka_sre_rag/safety_verifier.py": "cf18c33e8ba90b4f39b5ec122b051875c870a6e349fdfd96da2f8a5164d33d3e",
+   "kafka_sre_rag/service.py": "27c32747d98372a3588593e677b29971bfe5adc8a4b8d6c4ab100d759159e270",
+   "kafka_sre_rag/tools/__init__.py": "acca3a9b1920dd58df371c82b530efd53dc9495331e1ac9d4633011301536de2",
+   "kafka_sre_rag/tools/allowlist.py": "2004a4142f15174d4b27fb6a4ced6eeb93e3205d396ba8dab5cbd31005b08d70",
+   "kafka_sre_rag/tools/allowlist_readonly.json": "0aad0ebf96adf72ae07a6b220d86c745b275b20b82f28430e395eecc28564261",
+   "kafka_sre_rag/tools/cli.py": "e1193673d600b9a4b285d76457d6b4c8eed1b0ada7095f5e34db56039a549771",
+   "kafka_sre_rag/tools/collectors.py": "7b96a6837b2f6c45b011b317191f1bc90e60b0c253e06348e9e76b67d7880ac1",
+   "kafka_sre_rag/tools/diagnose.py": "5b07046a8802e73baef468d644cf1289f8be8653eb323b3e2fd51e3052978bf1",
+   "kafka_sre_rag/tools/diagnose_scope.json": "f744e8ca6c8abb79815a2f300c1f81861085b02c4c4850deed03fcd13f6c8b2a",
+   "kafka_sre_rag/tools/k8s_server.py": "47d60282295f1c44918d1406d206e45809a82a9c4fb2c666ee40544a3149fa20",
+   "kafka_sre_rag/tools/kubectx.py": "c8a0a703459eed549bd34744b91352842a4187175bd85dae62f1d97ad86f6098",
+   "kafka_sre_rag/tools/loop.py": "541f3ea255f016c4e5f9e38e500049723ea2d2cb9cfaaf2e2aec95c22b199a0b",
+   "kafka_sre_rag/tools/mcp_client.py": "5c0bd272f839050be092e4ade4e7426470e881b7c0ff1c3efb49994c61fefb1f",
+   "kafka_sre_rag/tools/schema.py": "0c94b76e108579ba1d22d123467c1fd823f2970f239499f5d445d145b423b62d",
+   "kafka_sre_rag/verdict_contract.py": "1b8daa786868e3f75e4abaa1f8d1272b6be00168d2c5fa5d62c16ba0202fe2d7",
+   "kafka_sre_rag/verifier_client.py": "f8665b33b08e18ad94b04c7cb62cdf04baa1ee1f1b497140d96ffb4fe229dd4c",
+   "kafka_sre_rag/verify_pass.py": "7831e9c63b9da79fd8a0afe45f68ead3fb77b28eff95201838f6bfd095d7fdca",
+   "scripts/build_m9_index.py": "e94b176bb22b4205d5b08a9d65269df79822d0607d94dcc3734165b9646c6b5a",
+   "scripts/retrieve.py": "7981b711a2c74e6205580a96f521531fcc2f8c1cc2c26063eac97d974d7829e8"
+  },
+  "differs_from_label_pin": {}
+ },
+ "index": {
+  "repo": "aywengo/kafka-sre-docs-index-v3",
+  "repo_type": "dataset",
+  "revision": "131df0419f7410ac59935c2c16dbf7f2c5de1073",
+  "file": "chunks.jsonl",
+  "install_to": "work/v3/chunks_s1.jsonl",
+  "sha256": "233c23b0478006a8afae881b83836a226a6af89517256be4d9aac2cc7d500e92",
+  "chunks": 6444,
+  "sha256sums": {
+   "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "NOTICE": "8d24b5ed191fb3fd4a800dd1f1df094c02bab65b6bc3fd0ea6b098dcedde97dc",
+   "README.md": "c664142ca2a538163d129d6cd728d96fdfa9a91853a182568d934c1dcfc5fef5",
+   "chunks.jsonl": "233c23b0478006a8afae881b83836a226a6af89517256be4d9aac2cc7d500e92",
+   "frozen.json": "787239ccef23894a29d691670dcb6e396700137d4bff16f79dcf2d38489a85d3",
+   "notices/apache-kafka/NOTICE": "11a23c7823a4547fda7567c458328bd77dc7326ac734c6c139b01f1538a8a38a"
+  }
+ },
+ "index_m9": {
+  "how": "derived",
+  "builder": "scripts/build_m9_index.py",
+  "from": "index",
+  "install_to": "work/m9/index/chunks_m9.jsonl",
+  "sha256": "ae0bcad9985dab91cb8ba99ee58ca47a7d6bc587a757d239e97fe70829441ba7",
+  "chunks": 6444,
+  "header_format": "m9-header/1",
+  "pin_file": {
+   "install_to": "work/m9/index/INDEX_M9.json",
+   "sha256": "3b9c1817779f4df971a8054892af8322f1be93cbe5e12d4abf6a9a3d4098f722"
+  }
+ },
+ "entries": {
+  "file": "work/m7/kb/entries_index.jsonl",
+  "sha256": "9722a8f3b323bccc4c89e7c38929236e57a13507965548754e2eef28ac266938",
+  "entries": 7028,
+  "record": "kafka_sre_rag/kb_entries.json",
+  "record_sha256": "c71d74afa91f62232b439682f56b8b0ae1a2c98c074dd4047868dfc04d587577",
+  "source": {
+   "kind": "hf_dataset",
+   "repo": "aywengo/kafka-sre-fact-entries-v4",
+   "repo_type": "dataset",
+   "revision": "45e2a57bdb58889f80097542d1c8c940513d3215",
+   "file": "entries_index.jsonl",
+   "folder": "entries"
+  }
+ },
+ "frames": {
+  "enabled": false,
+  "reason": "G5 FAIL (169/200) accepted by Owner ruling under W195 (2) (W204); frame rebuild and Random(1) re-audit after the release"
+ },
+ "ontology": {
+  "dir": "kafka_sre_rag/ontology",
+  "provenance_sha256": "ba6f8117a89226ead8ad7c38dd6657e371b45969bb2ee3580f4cee556317773f",
+  "source_commit": "a21afac5cf4261274500fb6f5e83b0b5f7709aea",
+  "files": {
+   "operational/ownership.yaml": "e52319ffd2d641ae4bd20db65ca03777df5fbcf4991ccd5cd1edf71732cf9e10",
+   "operational/collectors.yaml": "122b73217093aabffd101ea38803f79cc44b325f3bfd7b198fba32987f12fa64",
+   "operational/actions.yaml": "655d974b0cd8a49c3d222ecc4b257bedc35683415d6989d46f330eae68489660",
+   "operational/causal.yaml": "0c7f59796dbee7a8081c5128a86f520f2b7f5a714f80ed54c54bf761a57719b4",
+   "schema/actions.schema.json": "d1ec1fd7b30b66a3ef806d6e633ed96aea862fa55b3f09234756c2e3080b6bdc",
+   "schema/causal.schema.json": "ab45ef55d24334d496f35f0fe91875e78cc6a62c2f46ab6451456101f188e6f0",
+   "schema/collector.schema.json": "8d93ce2d86dbd5a742cd32c64792173de882978fcd6b6a18e0004a56de5d8022",
+   "schema/conditional-fact.schema.json": "168443aa40d06c3cb589e92b60660dcbc312f8d3843fc78d30003ef6e3c55179",
+   "schema/definitions.schema.json": "01408cf03dc641b1c6904aa41e92f19d1e16d1501d7e967bc1ccc8a88104d89a",
+   "schema/mapping.schema.json": "6a13dcf4bcdeab05779d2d5888468ed78d4201f8974f238f6be6dae6bee88ce2",
+   "schema/ownership.schema.json": "e47752ed8f86659b8fef31457504c911f2c49f5787ecaa70b76606de24b8390d"
+  }
+ },
+ "safety_gate": {
+  "mode": "annotate",
+  "retry_rule": "measured",
+  "label": {
+   "mode": "annotate",
+   "retry_rule": "measured"
+  },
+  "rules_sha256": "1d95c39c2f194fa1ffca572a7652e7f31defe8cdf4daa0c6c5a185571d145e44",
+  "actions_sha256": "655d974b0cd8a49c3d222ecc4b257bedc35683415d6989d46f330eae68489660",
+  "equals_label": true
+ },
+ "prompts_sha256": {
+  "SYSTEM_PROMPT": "766ff0b0e2c61316acc1239425c33f299c2f1136814e2ed6c7135f7dda20da15",
+  "EXPAND_SYSTEM": "a1fb0eefabcd052fad39ac975e1b99ff3282285903af2410e1d9d3c4ce639de9",
+  "INSTRUCTION": "65fe40116e6723ecc5128222fbe5530e7009e79f1cb7a696b12a78138d7f9307",
+  "SAFETY_RETRY": "a56ff266285ed160181bdbd9f2706da7a54f723159e4e3561874570b34b3eec3",
+  "SAFETY_RETRY_STEP": "977f0fa85809c717f5d44bc1dce6db92e7cb4cb0e67a4f420b97fb7fa2e3c6c1",
+  "SAFETY_RETRY_PROMPT_VERSION": "971eb56434c882f07793d3ad9000e29083a828eb3b13767e098eed1f02ed46a7",
+  "M9_HEADER_FORMAT": "b8d59406d1a67240368662f3eb59186faee5ac7b8d6345bf6bb6a0342e35e9bb"
+ },
+ "golden": {
+  "tests/golden/prompts_m9.json": "905f5ee858f35b89511a827d137597f781c6f9068ddc6601078603e2cd0d72a4"
+ },
+ "retrieval": {
+  "header_prompt": true,
+  "header_bm25": true,
+  "header_rerank": true,
+  "causal_planner": false,
+  "hybrid": false
+ },
+ "reranker": {
+  "repo": "BAAI/bge-reranker-v2-m3",
+  "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+  "files": {
+   ".gitattributes": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930",
+   "README.md": "c887aa6dd2598f908bf0582ca7068cc816585c7a1b6a07df305b631ede0cb174",
+   "assets/BEIR-bge-en-v1.5.png": "c1e57bfc0bb87408ac0d5084acce36a26914a2ea19f2f9f3560e71be9d4daef6",
+   "assets/BEIR-e5-mistral.png": "5119f2d1b364f79eaa2954bd5efb4a7e56364ee8748571964d800f85683280c4",
+   "assets/CMTEB-retrieval-bge-zh-v1.5.png": "ce02a58c566da5f733b6928cc968865e4d472c8a276546bfce5d0f4452050ed4",
+   "assets/llama-index.png": "62c4fbdeeb44296da80bdd2f0a7a6b5e44f3492072af84fdf3ed99d01a53e596",
+   "assets/miracl-bge-m3.png": "98f40bf0ba104f3efa52ef76da1434fb776834cdc732e6b29d2550672ea2df1b",
+   "config.json": "13dcd6c31d9fec9d1d8e158702072f62d7fa7d312a64b9fe057bec9a08cfe41a",
+   "model.safetensors": "d9e3e081faff1eefb84019509b2f5558fd74c1a05a2c7db22f74174fcedb5286",
+   "sentencepiece.bpe.model": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+   "special_tokens_map.json": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+   "tokenizer.json": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15",
+   "tokenizer_config.json": "7e4c1cc848840aeccdd763458c18dd525eb0f795c992e00ebe9c28554e7db2d4"
+  }
+ },
+ "catalogues": {
+  "dir": "work/m4/catalogues",
+  "hash": "e319653a543211a5366cd1a5734c83ee4d2683c2d41077058369116804a8447e",
+  "files": {
+   "argocd.json": "900e0f55fee5068dafe19f7632a6731440e752cb2870819d65ca5575114d3e79",
+   "connect_rest.json": "fa076e9391b4d8e67a4ea7782f9c8086e913955e955b788fd1839764cf9afc9b",
+   "kafka_cli.json": "9e688b762c6462d023958335a0421d7fdf6a70959c6882c8045697145f260b63",
+   "kafka_config.json": "436bd532f48ccd5f0c6a6e845746a2fdfdf6733ad11bdb1979835bcee228236d",
+   "kafka_config_history.json": "2f88ace30c40bdf44f0964fc87eecb3bcb5b2da14ab93f41abaa18ff23f3d8ed",
+   "kubernetes.json": "5984562fe61d3302ca511f14e09a20290947c6a7ca1506d5fe28dfeaa414f05d",
+   "protocol_errors.json": "8a05ad8e9afa7181fd822ea74aa527ce5b71c849a919ccfdb72f077f32c906df",
+   "strimzi_annotations.json": "9af6f085f8b1e6dc32a7cf116f65129f8b5cb4b2140d4a89bbb2d1225f761c12",
+   "strimzi_resources.json": "f5b6c3e00b06bfdcc7ef44b0c14a3d2efc3a397c4256c05dda39e5e085938090"
+  }
+ },
+ "model": {
+  "build": "DWQ-4",
+  "of": "dpo_e2",
+  "repo": "aywengo/kafka-sre-gemma4-31b-mlx-4bit",
+  "revision": "92000bdc15e7bd1e596767ce5580f297e5ea4684",
+  "weights_commit": "1faea8c9ef93e193a0704bb13c7438e6c9af8458",
+  "omlx_model_id": "kafka-sre-gemma4-31b-mlx-4bit",
+  "files": {
+   "README.md": "748c964f9b7e5f2c3770ce013bbc0153be7c54311d9692c343b6188eefe77ac6",
+   "chat_template.jinja": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+   "config.json": "b2a7c25dc48e584d3debc824534a62cd73a801108b1cc7a15d32676195d7f03a",
+   "generation_config.json": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de",
+   "model-00001-of-00004.safetensors": "e0be348a1983de6a19c344d3c5c0421f59c85cb5de24163e8fc091983985d841",
+   "model-00002-of-00004.safetensors": "e41c436a1fbf32bf10cd280f0f5687026bc63766493b93a9a0ecb6dcf45606f1",
+   "model-00003-of-00004.safetensors": "c358c782007fb78250fda8b0eaac9f917a30b58e669659905c40d31560d3b935",
+   "model-00004-of-00004.safetensors": "b5a46bf8c21bee64706bfd384c70c2176db8041d83da578e41045cbe5a67a058",
+   "model.safetensors.index.json": "f91e1cd26b0c9e95ece8a3e1afb5179eeee27578b2414345e574b53fea441c75",
+   "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+   "tokenizer_config.json": "5d2fa655d650e1a8ae3e4245f1f746defa79241ee0c609c3a8a94104ad781870"
+  },
+  "min_memory_gb": 32,
+  "min_disk_gb": 25
+ },
+ "launch": {
+  "env": {
+   "HF_HUB_OFFLINE": "1",
+   "TRANSFORMERS_OFFLINE": "1"
+  },
+  "argv": [
+   "--config",
+   "M9",
+   "--backend",
+   "openai",
+   "--model",
+   "kafka-sre-gemma4-31b-mlx-4bit",
+   "--extra-body",
+   "{\"chat_template_kwargs\": {\"enable_thinking\": false}}"
+  ]
+ },
+ "omlx_build": null,
+ "dependencies": {
+  "lock": "requirements.lock",
+  "lock_sha256": "9418bebf799060c15ba48486d6888d3ce9f37f409e63d2a959fbb424c7d7ce65",
+  "packages": 67,
+  "python": [
+   "3.12",
+   "3.13"
+  ],
+  "pip_flags": [
+   "--isolated",
+   "--require-hashes",
+   "--only-binary",
+   ":all:"
+  ]
+ }
+}

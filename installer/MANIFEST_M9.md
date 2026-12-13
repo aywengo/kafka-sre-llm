@@ -1,8 +1,8 @@
 # The M9 release manifest
 
-`installer/manifest_m9.json` is the manifest a new install reads. The copy in this tree is a placeholder. It is not a release. A real install refuses it, because values are still null, and `installer/manifest.py --release-build` refuses it, because the release name is not a SemVer version with an optional prerelease suffix, e.g. `v5.0.0-preview.3`, written to `installer/manifest_v5.0.0-preview.3.json`.
+`installer/manifest_v5.0.0-preview.3.json` is the manifest a new install reads (release `v5.0.0-preview.3`). It replaced the placeholder `installer/manifest_m9.json`.
 
-Do not fill that file by hand. After freeze v7c is signed, and before G6's VM run, regenerate the manifest on the Studio from the final records and commit the result onto this same branch. The release name, the runtime tag, the runtime commit and `label.freeze` are arguments of that run. They are not known until v7c.
+Do not edit that file by hand. It was regenerated on the Studio by the command below from the final records, after freeze v7e was signed and before G6's VM run, and committed onto this same branch. The release name, the runtime tag, the runtime commit and `label.freeze` are arguments of that run; the manifest records each of them.
 
 The index folder, the reranker snapshot, the model folder, `work/m9/index/` and the entries index exist only on the Studio. The label file, `frozen.json`, the entries record and `requirements.lock` are in the checkout. Frames stay off: the label pins them off.
 
@@ -42,6 +42,6 @@ python installer/manifest.py \
 
 ## After v7c
 
-The regeneration commit writes `installer/manifest_<release>.json`. It deletes the placeholder `installer/manifest_m9.json`. It sets `DEFAULT_MANIFEST_NAME` to the new file. It removes the placeholder wording in `README.md`, `install.sh` and this file. Commit that onto this same branch. Do not open a second pull request for it.
+The regeneration commit wrote `installer/manifest_v5.0.0-preview.3.json`. It deleted the placeholder `installer/manifest_m9.json`, set `DEFAULT_MANIFEST_NAME` to the new file and removed the placeholder wording in `README.md`, `install.sh` and this file. It is on this same branch; there is no second pull request for it.
 
-Until the post-tag runtime pull request, the installer requires a release-named manifest under `installer/`. verify, `labels.release_block()` and serve `/healthz` load only `installer/manifest_<release>.json`. A real install of a releasable manifest is refused unless its resolved path is that file under the checkout. A dry run is not refused. `installer/manifest_v4.0.1.json` and `installer/manifest_v4.1.0.json` are already release-named, so those installs are unchanged. The placeholder is still refused because it is not filled in.
+Until the post-tag runtime pull request, the installer requires a release-named manifest under `installer/`. verify, `labels.release_block()` and serve `/healthz` load only `installer/manifest_<release>.json`. A real install of a releasable manifest is refused unless its resolved path is that file under the checkout. A dry run is not refused. `installer/manifest_v4.0.1.json` and `installer/manifest_v4.1.0.json` are already release-named, so those installs are unchanged.

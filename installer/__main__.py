@@ -1,6 +1,6 @@
 """Command line: `python3 -m installer [--dry-run] [--repair] [--mirror DIR] [--manifest PATH] [--with-re-model] [check | launch]`.
 
-The default manifest for a new install is installer/manifest_m9.json (configuration M9). check and launch
+The default manifest for a new install is installer/manifest_v5.0.0-preview.3.json (configuration M9). check and launch
 honor an explicit --manifest. When it is omitted they read the manifest work/INSTALLED.json names, and fall
 back to installer/manifest_v4.1.0.json when that record names none (a v4.1.0 install from before the manifest
 field). --with-re-model, with a schema-2 manifest, also installs the v4.1.0 model (RE). Without it, an M9

@@ -197,7 +197,7 @@ What it does, for each question:
 
 ### One-command install (v4.1.0, installer B)
 
-A new `./install.sh` reads `installer/manifest_m9.json` (configuration M9). Until freeze v7c that file is a placeholder and a real install refuses it; `installer/MANIFEST_M9.md` is the command that replaces it. An existing v4.1.0 install whose `work/INSTALLED.json` names no manifest still uses `installer/manifest_v4.1.0.json`.
+A new `./install.sh` reads `installer/manifest_v5.0.0-preview.3.json` (configuration M9, release v5.0.0-preview.3); `installer/MANIFEST_M9.md` is the command that generated it. An existing v4.1.0 install whose `work/INSTALLED.json` names no manifest still uses `installer/manifest_v4.1.0.json`.
 
 `./install.sh --manifest installer/manifest_v4.1.0.json` runs the nine steps below in one go and verifies every asset against
 `installer/manifest_v4.1.0.json` (the release manifest: model commit and file hashes, index dataset revision and
