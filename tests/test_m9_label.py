@@ -1016,8 +1016,10 @@ class TestVerify(unittest.TestCase):
         rep = {"index": {"match": True, "sha256": "a" * 64},
                "prompts": {n: {"match": True, "sha256": "b" * 64} for n in config.PROMPT_NAMES},
                "reranker": {"revision": "c" * 40, "cached": None, "match": None}}
-        with mock.patch.object(config, "verify", return_value=rep):
+        # the exit code must not depend on this checkout's work/m9/index: an index that is not the release's fails verify
+        with mock.patch.object(config, "verify", return_value=rep), IndexState("absent") as st:
             rc, out, _ = main_rc(["verify"])
+        self.assertEqual(st.calls, 1)
         lines = out.strip().split("\n")
         self.assertEqual(rc, 0)
         self.assertEqual([l.split()[0] for l in lines[:8]], ["index"] + ["prompt"] * 7)
