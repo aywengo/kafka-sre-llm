@@ -49,7 +49,12 @@ from installer.core import (HERE, OPTIONAL_NULL, ROOT, catalogue_hash, find_null
                             parse_sha256sums, sha256_file)
 
 RELEASE_PLACEHOLDER = "UNNAMED-awaiting-D9"      # the release name is the Owner's decision D9; --release-build refuses it
-RELEASE_NAME_RE = re.compile(r"v\d+\.\d+\.\d+")
+# A SemVer 2.0 version after "v", with an optional prerelease suffix (v5.0.0, v5.0.0-preview.3, v5.0.0-rc.1).
+# No build metadata: the name becomes the file name installer/manifest_<release>.json, and a "+" must not reach it.
+# ASCII digits only. Always used with fullmatch.
+_SEMVER_NUM = r"(?:0|[1-9][0-9]*)"
+_SEMVER_PRE = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+RELEASE_NAME_RE = re.compile(r"v%s\.%s\.%s(?:-%s(?:\.%s)*)?" % (_SEMVER_NUM, _SEMVER_NUM, _SEMVER_NUM, _SEMVER_PRE, _SEMVER_PRE))
 PIP_FLAGS = ["--isolated", "--require-hashes", "--only-binary", ":all:"]   # the plan's pip command line (item 4), not a pin
 HEX40 = re.compile(r"[0-9a-f]{40}")
 OFFLINE_ENV = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
@@ -623,6 +628,8 @@ def main_m9(argv):
     ap.add_argument("--python-versions", required=True)
     ap.add_argument("--repo", default=str(ROOT))
     ap.add_argument("--bytecheck-record", default=None)
+    ap.add_argument("--release-build", action="store_true",
+                    help="refuse while the release is not releasable (a placeholder name, no runtime commit, lock: none)")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out")
     mode.add_argument("--check", metavar="FILE")
@@ -642,6 +649,10 @@ def main_m9(argv):
     except ManifestError as e:
         print("error: %s" % e, file=sys.stderr)
         return 2
+    problems = release_problems(m)
+    if a.release_build and problems:
+        print("error: not a release build: " + "; ".join(problems), file=sys.stderr)
+        return 2
     text = render(m)
     if a.check:
         path = Path(a.check)
@@ -653,11 +664,14 @@ def main_m9(argv):
             print("error: %s differs from the regenerated manifest (first difference at byte %s, line %s)"
                   % (path.name, diff[0], diff[1]), file=sys.stderr)
             return 2
-        print("%s equals the regenerated manifest, byte for byte" % path.name)
+        print("%s equals the regenerated manifest, byte for byte" % path.name
+              + ("" if not problems else "; not releasable: " + "; ".join(problems)))
         return 0
     Path(a.out).write_text(text, encoding="utf-8")
     frames = "off" if m["frames"].get("enabled") is False else "on"
     print("wrote %s: schema 2, config M9, frames %s" % (Path(a.out).name, frames))
+    if problems:
+        print("note: not releasable: " + "; ".join(problems))
     return 0
 
 

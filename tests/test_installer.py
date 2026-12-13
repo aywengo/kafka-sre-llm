@@ -661,7 +661,7 @@ class Manifest(Base):
         self.assertEqual((env.fetched, env.commands, [q.name for q in self.root.iterdir()]), ([], [], ["kafka_sre_rag", "requirements.lock"]))   # only the tracked files of setUp
 
     def test_the_committed_manifest_is_filled_pins_the_entries_and_a_dataset_commit(self):
-        m = core.load_manifest()                                   # fails closed on any null
+        m = core.load_manifest(ROOT / "installer" / core.LEGACY_MANIFEST_NAME)  # fails closed on any null
         self.assertEqual((m["config"], m["entries"]["sha256"][:8], m["entries"]["entries"]), ("RE", "9722a8f3", 7028))
         self.assertRegex(m["index"]["revision"], r"^[0-9a-f]{40}$")
         self.assertNotEqual(m["index"]["revision"], "main")
@@ -948,9 +948,34 @@ class GeneratorB(Base):
         only_lock = gen.release_problems(self.b(release_name="v9.9.9"))
         self.assertEqual(len(only_lock), 1)
         self.assertIn("lock: none", only_lock[0])
-        for bad in ("v9.9", "9.9.9", "v9.9.9-rc1", "x"):
+        for bad in ("v9.9", "9.9.9", "v9.9.9+rc1", "x"):
             self.assertTrue(gen.release_problems(self.b(release_name=bad, **lock)), bad)
         self.assertEqual(gen.release_problems(self.b(release_name="v9.9.9", **lock)), [])
+
+    def test_a_release_name_is_semver_with_an_optional_prerelease_and_no_build_metadata(self):
+        lock = dict(lock=self.lock(), python_versions=["3.13"])
+        for good in ("v5.0.0", "v5.0.0-preview.3", "v5.0.0-rc.1", "v10.2.3-rc.1.2", "v5.0.0-alpha-1"):
+            self.assertTrue(gen.RELEASE_NAME_RE.fullmatch(good), good)
+            self.assertEqual(gen.release_problems(self.b(release_name=good, **lock)), [], good)
+        for bad in ("v5.0", "5.0.0", "v05.0.0", "v5.0.0-", "v5.0.0-preview..3", "v5.0.0-01", "v5.0.0+build.1",
+                    "v5.0.0-preview/3", "v5.0.0-../x", "v5.0.0-rc.1+build", "v5.0.0-rc.1\n", "v5.0.0\n", " v5.0.0",
+                    "v5.0.0-rc 1", "v\u0665.0.0", gen.RELEASE_PLACEHOLDER):
+            self.assertIsNone(gen.RELEASE_NAME_RE.fullmatch(bad), bad)
+            problems = gen.release_problems(self.b(release_name=bad, **lock))
+            self.assertEqual(len(problems), 1, bad)
+            self.assertIn("release name", problems[0])
+        self.assertIsNone(gen.RELEASE_NAME_RE.fullmatch(""))
+        empty = dict(self.b(release_name="v5.0.0", **lock), release="")
+        self.assertTrue(gen.release_problems(empty))
+        self.assertTrue(gen.release_problems(dict(empty, release=None)))
+
+    def test_a_prerelease_name_gives_its_manifest_file_name(self):
+        lock = dict(lock=self.lock(), python_versions=["3.13"])
+        m = self.b(release_name="v5.0.0-preview.3", **lock)
+        self.assertEqual(core.manifest_release_filename(m["release"]), "manifest_v5.0.0-preview.3.json")
+        self.assertTrue(core.release_file_name_ok("manifest_v5.0.0-preview.3.json", m))
+        self.assertFalse(core.release_file_name_ok("manifest_m9.json", m))
+        self.assertFalse(core.release_file_name_ok("manifest_v5.0.0.json", m))
 
     # ---- --check
     def argv(self, *extra, lock=False, commit=True, name=gen.RELEASE_PLACEHOLDER):
@@ -1044,8 +1069,8 @@ class GeneratorB(Base):
 
     def test_the_shipped_manifest_of_v4_1_0(self):
         """B53 item 3: the committed manifest is named by D9 and D11, is releasable, and agrees with the files it describes."""
-        self.assertEqual(core.MANIFEST_NAME, "manifest_v4.1.0.json")
-        m = core.load_manifest()
+        self.assertEqual(core.LEGACY_MANIFEST_NAME, "manifest_v4.1.0.json")
+        m = core.load_manifest(ROOT / "installer" / core.LEGACY_MANIFEST_NAME)
         self.assertEqual((m["release"], m["runtime"]["tag"], m["config"]), ("v4.1.0", "v4.1.0", "RE"))
         self.assertEqual(gen.release_problems(m), [])
         lock = ROOT / "requirements.lock"
@@ -1075,8 +1100,9 @@ class GeneratorB(Base):
         from kafka_sre_rag import assets
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
-            m = core.load_manifest()
-            write(root / "installer" / core.MANIFEST_NAME, (ROOT / "installer" / core.MANIFEST_NAME).read_bytes())
+            m = core.load_manifest(ROOT / "installer" / core.LEGACY_MANIFEST_NAME)
+            write(root / "installer" / core.LEGACY_MANIFEST_NAME,
+                  (ROOT / "installer" / core.LEGACY_MANIFEST_NAME).read_bytes())
             write(root / core.INSTALLED_REL, json.dumps({"release": m["release"], "manifest_sha256":
                   hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()}))
             self.assertEqual(assets.installed_manifest(root), m)
