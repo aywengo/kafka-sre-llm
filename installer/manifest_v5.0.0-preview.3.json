@@ -221,7 +221,10 @@
   "weights_commit": "1faea8c9ef93e193a0704bb13c7438e6c9af8458",
   "omlx_model_id": "kafka-sre-gemma4-31b-mlx-4bit",
   "files": {
-   "README.md": "748c964f9b7e5f2c3770ce013bbc0153be7c54311d9692c343b6188eefe77ac6",
+   ".gitattributes": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930",
+   "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "NOTICE": "3c37e7a28fc40de12044ddfa74c434f660d27e336088d79f0480a1bb7c735b0f",
+   "README.md": "366f50814712606d44bd2813d6c28a93e60dccb5d25eac3b38d7f81ba19e7c93",
    "chat_template.jinja": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
    "config.json": "b2a7c25dc48e584d3debc824534a62cd73a801108b1cc7a15d32676195d7f03a",
    "generation_config.json": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de",
@@ -231,7 +234,7 @@
    "model-00004-of-00004.safetensors": "b5a46bf8c21bee64706bfd384c70c2176db8041d83da578e41045cbe5a67a058",
    "model.safetensors.index.json": "f91e1cd26b0c9e95ece8a3e1afb5179eeee27578b2414345e574b53fea441c75",
    "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
-   "tokenizer_config.json": "5d2fa655d650e1a8ae3e4245f1f746defa79241ee0c609c3a8a94104ad781870"
+   "tokenizer_config.json": "5a744a278e92cb79caa60bda00be2ad8b4ec8317e92234a76e5eb0aa5a3db048"
   },
   "min_memory_gb": 32,
   "min_disk_gb": 25
