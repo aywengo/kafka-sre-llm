@@ -389,6 +389,39 @@ class BuildTest(Base):
                              "example:cause/cert": "A certificate has expired.",
                              "example:cause/plain": "No authoring mark here."})
 
+    def test_vocab_wrapped_descriptions(self):
+        md = ("## Causes (synthetic)\n\n"
+              "- **`example:cause/two-lines`**: A broker cannot reach\n"
+              "  its disk. *slow.*\n"
+              "  - (a) a bullet that is not part of the entry\n"
+              "- **`example:cause/three-lines`**: A client\n"
+              "  is throttled\n"
+              "  by a quota.\n"
+              "  *check, slow.*\n"
+              "\n"
+              "A paragraph after a blank line is not part of the entry.\n"
+              "**`example:cause/next-entry`**: A certificate\n"
+              "has expired. *slow,  check.*\n"
+              "**`example:cause/heading`**: A listener is\n"
+              "misconfigured.\n"
+              "### A heading ends the entry\n"
+              "1. **`example:cause/numbered`**: A topic has no leader.\n"
+              "2. a numbered item that is not part of the entry\n"
+              "**`example:cause/last`**: The file ends\n"
+              "inside this entry. *check.*")
+        self.assertEqual(G.parse_vocab(md.encode()), {
+            "example:cause/two-lines": "A broker cannot reach its disk.",
+            "example:cause/three-lines": "A client is throttled by a quota.",
+            "example:cause/next-entry": "A certificate has expired.",
+            "example:cause/heading": "A listener is misconfigured.",
+            "example:cause/numbered": "A topic has no leader.",
+            "example:cause/last": "The file ends inside this entry."})
+
+    def test_wrapped_description_reaches_the_sheet(self):
+        self.fx.vocab.write_text(VOCAB_MD.replace(DISK, "A broker cannot\n  reach its disk."))
+        self.built()
+        self.assertEqual(self.fx.sheet_of(A, "dwq4")["reference_cause"], DISK)
+
     def test_to_read_and_scores_disagree(self):
         self.fx.scores("dwq4", [score_row(A, to_read=True, attempts=2), score_row(B_, to_read=True), score_row(C, found=True)],
                        marked=[A])
@@ -544,7 +577,7 @@ class ScoreTest(Base):
         self.assertEqual((res["builds"]["bf16"]["disputes"], res["builds"]["bf16"]["found_by_reading"]), (0, 1))
         self.assertIn("DISPUTES n=2 open=2 third=0 final=0", out)
 
-    def test_third_reader_majority_and_no_majority(self):
+    def test_third_reader_majority_of_valid_verdicts(self):
         a = [self.row(self.a1), self.row(self.a2), self.row(self.b1)]
         b = [self.row(self.a1, "not_found"), self.row(self.a2, "not_found")]       # b1: one valid verdict only
         self.score(a, b)                                                           # open first; then the third reader
@@ -557,9 +590,10 @@ class ScoreTest(Base):
         out, res = self.score(a, b, third=third, extra=["--accept-gaps"])
         self.assertEqual((res["disputes"], res["disputes_open"], res["final"]), (3, 0, True))
         d, f = res["builds"]["dwq4"], res["builds"]["bf16"]
-        self.assertEqual((d["found_by_reading"], d["disputes"], d["found"]), (1, 2, 2))    # a1: 2 of 3; b1: no majority
-        self.assertEqual((f["found_by_reading"], f["disputes"]), (0, 1))                   # a2: majority not_found
-        self.assertAlmostEqual(d["recall"], 2 / 3)
+        self.assertEqual((d["found_by_reading"], d["disputes"], d["found"]), (2, 2, 3))    # a1: 2 of 3; b1: 1 of 1
+        self.assertEqual((f["found_by_reading"], f["disputes"]), (0, 1))                   # a2: 1 of 3 found
+        self.assertAlmostEqual(d["recall"], 1.0)
+        self.assertIn("READER third rows=2 valid=2 invalid=0 unattributed=0 disputes_without_valid_verdict=1", out)
         self.assertIn("DISPUTES n=3 open=0 third=1 final=1", out)
         out, _ = self.score(a, b, third=[], rc=G.EXIT_REFUSED)                     # a final result is never overwritten
         self.assertIn("nothing is overwritten", out)
@@ -570,10 +604,15 @@ class ScoreTest(Base):
         self.assertEqual(G.resolve(n, n, f, True), (n, False))
         self.assertEqual(G.resolve(f, n, None, False), (n, True))
         self.assertEqual(G.resolve(f, n, f, True), (f, True))
-        self.assertEqual(G.resolve(f, n, None, True), (n, True))                   # no third verdict: no majority
-        self.assertEqual(G.resolve(f, None, None, True), (n, True))
-        self.assertEqual(G.resolve(f, None, f, True), (f, True))
-        self.assertEqual(G.resolve(None, None, f, True), (n, True))
+        self.assertEqual(G.resolve(f, n, n, True), (n, True))                      # 3 valid: found needs 2
+        self.assertEqual(G.resolve(f, n, None, True), (n, True))                   # 2 valid: a tie
+        self.assertEqual(G.resolve(f, None, f, True), (f, True))                   # 2 valid: found needs 2
+        self.assertEqual(G.resolve(None, n, f, True), (n, True))
+        self.assertEqual(G.resolve(f, None, None, True), (f, True))                # 1 valid found: found
+        self.assertEqual(G.resolve(None, None, f, True), (f, True))
+        self.assertEqual(G.resolve(None, n, None, True), (n, True))
+        self.assertEqual(G.resolve(None, None, None, True), (n, True))             # 0 valid
+        self.assertEqual(G.resolve(f, None, None, False), (n, True))               # no third reader: open, not found
 
     def test_key_must_match_the_current_to_read(self):
         self.fx.scores("bf16", [score_row(A, attempts=2), score_row(B_), score_row(C, found=True)])

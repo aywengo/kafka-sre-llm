@@ -39,10 +39,11 @@ score: a verdict row is valid when it is a JSON object with exactly the keys she
 key and is given once by that reader (a sheet given twice has no valid row), the verdict is found or not_found and the
 reason is a non-empty string. A sheet is a dispute unless both readers gave a valid verdict and they agree. Without --third
 a dispute counts as not found and the result is marked open (final: false; a later run may replace it, a final result is
-never overwritten). With --third a verdict needs two valid verdicts for it: anything else is not_found. A dispute on which
-the third reader gave no valid verdict stays open, its part listed for one re-read, until --accept-gaps closes it as it
-stands. A third reader's rows on sheets that are not disputes change nothing. Recall per build = (found by the key + found by reading) / n, n and found by the key from
-scores.jsonl.
+never overwritten). With --third the majority of the valid verdicts decides a dispute: found when more valid verdicts say
+found than not_found, else not_found (no valid verdict and a tie are not_found). A dispute on which the third reader gave
+no valid verdict stays open, its part listed for one re-read, until --accept-gaps closes it as it stands. A third reader's
+rows on sheets that are not disputes change nothing. Recall per build = (found by the key + found by reading) / n, n and
+found by the key from scores.jsonl.
 
 Printed lines carry counts and sha256 values only: no sheet or scenario id, no text, no path of a sealed file, no seed, no
 description. A refusal names the failed check, never a row's content. Exit codes: 0 done, 1 failed, 6 refused.
@@ -81,7 +82,8 @@ _HOMES = "(?:/" + "Users|/" + "home)/"                 # split: no home path lit
 HOME_PATH = re.compile(_HOMES + r"[^\s\"'`,;:()\[\]{}<>]+")            # a path under a home folder, to its end
 HOME_ANY = re.compile(_HOMES, re.I)
 ENTRY = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*\*`([^`]+)`\*\*\s*:\s*(.*)$")
-AUTHOR_MARK = re.compile(r"\s*\*(?:slow|check|slow, check)\.\*\s*$")
+AUTHOR_MARK = re.compile(r"\s*\*(?:slow|check|slow,\s*check|check,\s*slow)\.\*\s*$")
+ENTRY_END = re.compile(r"^\s*(?:#|[-*+]\s+|\d+[.)]\s+)")       # a heading or a list item ends an entry's description
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 LOADER = None                                          # tests: a function path -> rows, in place of sealed_io.load
 
@@ -156,8 +158,10 @@ def load_rows(path, what):
 
 
 def parse_vocab(data):
-    """{cause_id: description} from the vocabulary's bytes: a JSON object, or markdown entry lines
-    **`<cause_id>`**: <one sentence>, with an optional list marker and an optional trailing authoring mark."""
+    """{cause_id: description} from the vocabulary's bytes: a JSON object, or markdown entries
+    **`<cause_id>`**: <one sentence>, with an optional list marker. The sentence may be wrapped over the next lines: it
+    runs to the first blank line, heading, list item or next entry, and its lines are joined with one space. A trailing
+    authoring mark is then stripped."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -170,14 +174,24 @@ def parse_vocab(data):
         need(isinstance(obj, dict) and all(isinstance(v, str) for v in obj.values()),
              "cause vocabulary: the JSON is not an object of strings")
         return {k: v.strip() for k, v in obj.items()}
-    out = {}
+    out, cid, parts = {}, None, []
+
+    def close():
+        if cid is not None:
+            out[cid] = AUTHOR_MARK.sub("", " ".join(x for x in parts if x)).strip()
     for ln in text.splitlines():
         m = ENTRY.match(ln)
-        if not m:
-            continue
-        cid = m.group(1).strip()
-        need(cid and cid not in out, "cause vocabulary: an entry's id is empty or given twice")
-        out[cid] = AUTHOR_MARK.sub("", m.group(2)).strip()
+        if m:
+            close()
+            cid, parts = m.group(1).strip(), [m.group(2).strip()]
+            need(cid and cid not in out, "cause vocabulary: an entry's id is empty or given twice")
+        elif cid is not None:
+            if not ln.strip() or ENTRY_END.match(ln):
+                close()
+                cid = None
+            else:
+                parts.append(ln.strip())
+    close()
     return out
 
 
@@ -594,14 +608,15 @@ def read_verdicts(path, key, part_of):
 
 
 def resolve(a_v, b_v, c_v, third):
-    """(verdict, dispute) of one sheet from the readers' valid verdicts (None: no valid verdict)."""
+    """(verdict, dispute) of one sheet from the readers' valid verdicts (None: no valid verdict). A dispute with a third
+    reader: the majority of the valid verdicts decides; no valid verdict or a tie is not_found."""
     dispute = a_v is None or b_v is None or a_v != b_v
     if not dispute:
         return a_v, False
     if not third:
         return "not_found", True
     votes = [v for v in (a_v, b_v, c_v) if v is not None]
-    return ("found" if votes.count("found") >= 2 else "not_found"), True
+    return ("found" if votes.count("found") > votes.count("not_found") else "not_found"), True
 
 
 def cmd_score(a):
@@ -653,13 +668,14 @@ def cmd_score(a):
                dispute_parts=sorted({part_of[s] for s in disputes}),
                key_sha256=sha_bytes((kd / "key.jsonl").read_bytes()),
                rule="a dispute: the two readers' valid verdicts differ, or one is missing; without a third reader it "
-                    "counts as not found (open); with one, a verdict needs two valid verdicts for it, else not_found; a "
-                    "dispute without a valid third verdict stays open unless --accept-gaps")
+                    "counts as not found (open); with one, the majority of the valid verdicts decides (no valid verdict "
+                    "or a tie: not_found); a dispute without a valid third verdict stays open unless --accept-gaps")
     L.atomic_json(out_path, out)
     for name, _ in files:
         r = readers[name]
+        gap = "disputes_without_valid_verdict" if name == "third" else "sheets_without_valid_verdict"
         say(f"READER {name} rows={r['rows']} valid={r['valid']} invalid={r['invalid']} "
-            f"unattributed={r['invalid_unattributed']} sheets_without_valid_verdict={r['sheets_without_valid_verdict']}")
+            f"unattributed={r['invalid_unattributed']} {gap}={r[gap]}")
         say(f"INVALID reader={name} by_part=" + (",".join(f"{p}:{n}" for p, n in r["invalid_by_part"].items()) or "none"))
         say(f"REREAD reader={name} parts=" + (",".join(r["parts_to_reread"]) or "none"))
     for b in builds:
