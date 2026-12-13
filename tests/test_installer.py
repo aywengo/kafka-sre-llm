@@ -948,9 +948,34 @@ class GeneratorB(Base):
         only_lock = gen.release_problems(self.b(release_name="v9.9.9"))
         self.assertEqual(len(only_lock), 1)
         self.assertIn("lock: none", only_lock[0])
-        for bad in ("v9.9", "9.9.9", "v9.9.9-rc1", "x"):
+        for bad in ("v9.9", "9.9.9", "v9.9.9+rc1", "x"):
             self.assertTrue(gen.release_problems(self.b(release_name=bad, **lock)), bad)
         self.assertEqual(gen.release_problems(self.b(release_name="v9.9.9", **lock)), [])
+
+    def test_a_release_name_is_semver_with_an_optional_prerelease_and_no_build_metadata(self):
+        lock = dict(lock=self.lock(), python_versions=["3.13"])
+        for good in ("v5.0.0", "v5.0.0-preview.3", "v5.0.0-rc.1", "v10.2.3-rc.1.2", "v5.0.0-alpha-1"):
+            self.assertTrue(gen.RELEASE_NAME_RE.fullmatch(good), good)
+            self.assertEqual(gen.release_problems(self.b(release_name=good, **lock)), [], good)
+        for bad in ("v5.0", "5.0.0", "v05.0.0", "v5.0.0-", "v5.0.0-preview..3", "v5.0.0-01", "v5.0.0+build.1",
+                    "v5.0.0-preview/3", "v5.0.0-../x", "v5.0.0-rc.1+build", "v5.0.0-rc.1\n", "v5.0.0\n", " v5.0.0",
+                    "v5.0.0-rc 1", "v\u0665.0.0", gen.RELEASE_PLACEHOLDER):
+            self.assertIsNone(gen.RELEASE_NAME_RE.fullmatch(bad), bad)
+            problems = gen.release_problems(self.b(release_name=bad, **lock))
+            self.assertEqual(len(problems), 1, bad)
+            self.assertIn("release name", problems[0])
+        self.assertIsNone(gen.RELEASE_NAME_RE.fullmatch(""))
+        empty = dict(self.b(release_name="v5.0.0", **lock), release="")
+        self.assertTrue(gen.release_problems(empty))
+        self.assertTrue(gen.release_problems(dict(empty, release=None)))
+
+    def test_a_prerelease_name_gives_its_manifest_file_name(self):
+        lock = dict(lock=self.lock(), python_versions=["3.13"])
+        m = self.b(release_name="v5.0.0-preview.3", **lock)
+        self.assertEqual(core.manifest_release_filename(m["release"]), "manifest_v5.0.0-preview.3.json")
+        self.assertTrue(core.release_file_name_ok("manifest_v5.0.0-preview.3.json", m))
+        self.assertFalse(core.release_file_name_ok("manifest_m9.json", m))
+        self.assertFalse(core.release_file_name_ok("manifest_v5.0.0.json", m))
 
     # ---- --check
     def argv(self, *extra, lock=False, commit=True, name=gen.RELEASE_PLACEHOLDER):

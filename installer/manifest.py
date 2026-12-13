@@ -49,7 +49,12 @@ from installer.core import (HERE, OPTIONAL_NULL, ROOT, catalogue_hash, find_null
                             parse_sha256sums, sha256_file)
 
 RELEASE_PLACEHOLDER = "UNNAMED-awaiting-D9"      # the release name is the Owner's decision D9; --release-build refuses it
-RELEASE_NAME_RE = re.compile(r"v\d+\.\d+\.\d+")
+# A SemVer 2.0 version after "v", with an optional prerelease suffix (v5.0.0, v5.0.0-preview.3, v5.0.0-rc.1).
+# No build metadata: the name becomes the file name installer/manifest_<release>.json, and a "+" must not reach it.
+# ASCII digits only. Always used with fullmatch.
+_SEMVER_NUM = r"(?:0|[1-9][0-9]*)"
+_SEMVER_PRE = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+RELEASE_NAME_RE = re.compile(r"v%s\.%s\.%s(?:-%s(?:\.%s)*)?" % (_SEMVER_NUM, _SEMVER_NUM, _SEMVER_NUM, _SEMVER_PRE, _SEMVER_PRE))
 PIP_FLAGS = ["--isolated", "--require-hashes", "--only-binary", ":all:"]   # the plan's pip command line (item 4), not a pin
 HEX40 = re.compile(r"[0-9a-f]{40}")
 OFFLINE_ENV = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
