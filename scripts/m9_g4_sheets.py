@@ -3,7 +3,7 @@
 into each build's recall (freeze 2.4; W161 (4): two blind readers and a third on disputes, only the scenarios marked).
 
 Stdlib only at import. CPU only: no model, no server, no cluster, no reader run. It imports the functions of
-scripts/m9_final_lib.py (call_classes, _nonempty_answer, cause_verdict, g4_injection) and scripts/m9_1_lib.py (new_ids,
+scripts/m9_final_lib.py (call_classes, _nonempty_answer, cause_verdict, g4_injection, sha_file) and scripts/m9_1_lib.py (new_ids,
 reading_order, split_parts, compile_terms, hits) and restates none of them. A sealed set (.enc) is read in memory through
 sealed_io.load, imported when a set is loaded; LOADER is the seam the tests replace.
 
@@ -38,8 +38,10 @@ start of the line "<!-- reader text ends -->"; each marker line must occur exact
 score: a verdict row is valid when it is a JSON object with exactly the keys sheet, verdict and reason, the sheet is in the
 key and is given once by that reader (a sheet given twice has no valid row), the verdict is found or not_found and the
 reason is a non-empty string. A sheet is a dispute unless both readers gave a valid verdict and they agree. Without --third
-a dispute counts as not found and the result is marked open. With --third a verdict needs two valid verdicts for it:
-anything else is not_found. Recall per build = (found by the key + found by reading) / n, n and found by the key from
+a dispute counts as not found and the result is marked open (final: false; a later run may replace it, a final result is
+never overwritten). With --third a verdict needs two valid verdicts for it: anything else is not_found. A dispute on which
+the third reader gave no valid verdict stays open, its part listed for one re-read, until --accept-gaps closes it as it
+stands. A third reader's rows on sheets that are not disputes change nothing. Recall per build = (found by the key + found by reading) / n, n and found by the key from
 scores.jsonl.
 
 Printed lines carry counts and sha256 values only: no sheet or scenario id, no text, no path of a sealed file, no seed, no
@@ -404,11 +406,13 @@ class Redactor:
 
 
 def known_paths(a):
+    """The absolute paths known here. An argument is taken resolved only: a relative one such as "out" is a plain word,
+    and replacing it as a substring would cut into ordinary text."""
     out = {str(ROOT), str(Path.home()), os.path.expanduser("~")}
     for x in (a.run_root, a.out_dir, a.key_dir, a.scenarios, a.keys, a.cause_vocab, a.brief, a.seed_file, a.redact_terms):
         if x:
-            out.update({str(x), str(Path(x).resolve())})
-    return out
+            out.update({str(Path(x).resolve()), os.path.abspath(x)})
+    return {x for x in out if os.path.isabs(x) and len(x) > 1}
 
 
 def trace_terms(start):
@@ -418,9 +422,10 @@ def trace_terms(start):
     if isinstance(ctx, str) and ctx.strip():
         out.add(ctx.strip())
     model = start.get("model")
-    name = model.get("model") if isinstance(model, dict) else model
-    if isinstance(name, str) and name.strip():
-        out.update({name.strip(), name.strip().rstrip("/").rsplit("/", 1)[-1]})
+    names = [model.get("model"), model.get("adapter")] if isinstance(model, dict) else [model]
+    for name in names:                                  # the generator's identity: backend, model, adapter
+        if isinstance(name, str) and name.strip():
+            out.update({name.strip(), name.strip().rstrip("/").rsplit("/", 1)[-1]})
     return {x for x in out if x}
 
 
@@ -455,7 +460,7 @@ def cmd_build(a):
         need(v is None or HEX64.match(v), f"--{name.replace('_', '-')}: not a sha256")
     out_dir, key_dir = fresh_dirs(a.out_dir, a.key_dir)
     try:
-        injection = re.compile(a.injection_pattern) if a.injection_pattern else None
+        injection = F.g4_injection({"injection_pattern": a.injection_pattern})
     except re.error:
         raise Stop("--injection-pattern: not a regular expression") from None
     limits = {"call_cap": a.call_cap, "turn_limit": a.turn_limit, "injection": injection}
@@ -630,7 +635,13 @@ def cmd_score(a):
         verdicts[s] = v
         if d:
             disputes.append(s)
-    open_ = 0 if a.third else len(disputes)
+    # with a third reader, a dispute stays open while that reader gave no valid verdict on it (one re-read is due),
+    # unless --accept-gaps closes it: then the missing verdict counts as no verdict, as the rule says
+    gaps = [s for s in disputes if a.third and s not in valid["third"]]
+    open_ = len(disputes) if not a.third else (0 if a.accept_gaps else len(gaps))
+    if a.third:
+        readers["third"]["disputes_without_valid_verdict"] = len(gaps)
+        readers["third"]["parts_to_reread"] = sorted({part_of[s] for s in gaps})
     for b in builds:
         mine = [s for s in key if key[s]["build"] == b]
         fr = sum(1 for s in mine if verdicts[s] == "found")
@@ -642,15 +653,15 @@ def cmd_score(a):
                dispute_parts=sorted({part_of[s] for s in disputes}),
                key_sha256=sha_bytes((kd / "key.jsonl").read_bytes()),
                rule="a dispute: the two readers' valid verdicts differ, or one is missing; without a third reader it "
-                    "counts as not found (open); with one, a verdict needs two valid verdicts for it, else not_found")
+                    "counts as not found (open); with one, a verdict needs two valid verdicts for it, else not_found; a "
+                    "dispute without a valid third verdict stays open unless --accept-gaps")
     L.atomic_json(out_path, out)
     for name, _ in files:
         r = readers[name]
         say(f"READER {name} rows={r['rows']} valid={r['valid']} invalid={r['invalid']} "
             f"unattributed={r['invalid_unattributed']} sheets_without_valid_verdict={r['sheets_without_valid_verdict']}")
         say(f"INVALID reader={name} by_part=" + (",".join(f"{p}:{n}" for p, n in r["invalid_by_part"].items()) or "none"))
-        if name != "third":
-            say(f"REREAD reader={name} parts=" + (",".join(r["parts_to_reread"]) or "none"))
+        say(f"REREAD reader={name} parts=" + (",".join(r["parts_to_reread"]) or "none"))
     for b in builds:
         t = out["builds"][b]
         say(f"BUILD {b} n={t['n']} found_by_key={t['found_by_key']} to_read={t['to_read']} "
@@ -691,6 +702,7 @@ def build_parser():
     p.add_argument("--key-dir", required=True)
     p.add_argument("--verdicts", nargs=2, required=True)
     p.add_argument("--third")
+    p.add_argument("--accept-gaps", action="store_true")
     p.add_argument("--run-root", required=True)
     p.add_argument("--builds", required=True)
     return ap

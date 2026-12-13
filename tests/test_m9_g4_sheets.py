@@ -9,6 +9,7 @@ import hashlib
 import io
 import itertools
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -280,6 +281,16 @@ class BuildTest(Base):
         self.assertGreaterEqual(scan["redactions"]["pem"], 4)
         self.assertIn("RESIDUAL sheets=0", out)
 
+    def test_relative_argument_is_not_redacted_as_a_word(self):
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.fx.tmp)
+        self.fx.out, self.fx.key = self.fx.tmp / "log", self.fx.tmp / "quota"
+        self.built(**{"--out-dir": "log", "--key-dir": "quota", "--run-root": "run"})
+        self.assertIn("The pod log shows an I/O error", self.fx.sheet_of(A, "dwq4")["reply"])
+        self.assertIn("The quota looks unusual", self.fx.sheet_of(B_, "dwq4")["reply"])
+        self.assertNotIn(str(self.fx.tmp), json.dumps(self.fx.sheets()))
+
     def test_short_secret_values_are_not_redacted(self):
         self.fx.scen[B_]["question"] = "Is abc the right topic?"
         self.built()
@@ -478,11 +489,12 @@ class ScoreTest(Base):
     def row(sheet, verdict="found", reason="The reply names the cause."):
         return {"sheet": sheet, "verdict": verdict, "reason": reason}
 
-    def score(self, a, b, third=None, rc=0):
+    def score(self, a, b, third=None, rc=0, extra=()):
         argv = ["score", "--key-dir", str(self.fx.key), "--run-root", str(self.fx.run), "--builds", "dwq4,bf16",
                 "--verdicts", str(self.verdicts("a", a)), str(self.verdicts("b", b))]
         if third is not None:
             argv += ["--third", str(self.verdicts("c", third))]
+        argv += list(extra)
         got, out = self.fx.run_main(argv)
         self.assertEqual(got, rc, out)
         for leak in list(self.key) + [A, B_, C, "names the cause"]:
@@ -536,7 +548,13 @@ class ScoreTest(Base):
         a = [self.row(self.a1), self.row(self.a2), self.row(self.b1)]
         b = [self.row(self.a1, "not_found"), self.row(self.a2, "not_found")]       # b1: one valid verdict only
         self.score(a, b)                                                           # open first; then the third reader
-        out, res = self.score(a, b, third=[self.row(self.a1), self.row(self.a2, "not_found")])
+        part_of = {s: p["part"] for p in json.loads((self.fx.key / "parts.json").read_text())["parts"] for s in p["sheets"]}
+        third = [self.row(self.a1), self.row(self.a2, "not_found")]
+        out, res = self.score(a, b, third=third + [self.row(self.b1, "perhaps")])  # an invalid third row: one re-read
+        self.assertEqual((res["disputes"], res["disputes_open"], res["final"]), (3, 1, False))
+        self.assertEqual(res["readers"]["third"]["parts_to_reread"], [part_of[self.b1]])
+        self.assertIn(f"REREAD reader=third parts={part_of[self.b1]}", out)
+        out, res = self.score(a, b, third=third, extra=["--accept-gaps"])
         self.assertEqual((res["disputes"], res["disputes_open"], res["final"]), (3, 0, True))
         d, f = res["builds"]["dwq4"], res["builds"]["bf16"]
         self.assertEqual((d["found_by_reading"], d["disputes"], d["found"]), (1, 2, 2))    # a1: 2 of 3; b1: no majority
