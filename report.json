@@ -1,12 +1,12 @@
 {
   "version": "1.204.0",
   "verdict": "YELLOW",
-  "why": "No critical issues; 33 high, 73 medium, 1219 low findings worth a look",
+  "why": "No critical issues; 33 high, 73 medium, 1220 low findings worth a look",
   "counts": {
     "critical": 0,
     "high": 33,
     "medium": 73,
-    "low": 1219,
+    "low": 1220,
     "info": 26
   },
   "meta": {
@@ -17,18 +17,18 @@
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
     "files": 808,
-    "seconds": 80.2,
-    "scanned_at": "2026-12-13T14:05:16Z",
+    "seconds": 139.2,
+    "scanned_at": "2026-12-13T18:00:58Z",
     "tools": {
       "gitleaks": {
         "findings": 10,
-        "seconds": 1.3,
+        "seconds": 2.9,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 4.9,
+        "seconds": 6.3,
         "ok": true,
         "version": "1.187.0"
       },
@@ -39,20 +39,20 @@
         "version": "3.2.0"
       },
       "bandit": {
-        "findings": 1301,
-        "seconds": 22.4,
+        "findings": 1302,
+        "seconds": 38.7,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
         "findings": 54,
-        "seconds": 43.5,
+        "seconds": 84.0,
         "ok": true,
         "files": 808
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 4.6,
+        "seconds": 5.2,
         "ok": true,
         "version": "2.7.0"
       }
@@ -92,7 +92,7 @@
         "critical": 0,
         "high": 33,
         "medium": 73,
-        "low": 1217,
+        "low": 1218,
         "info": 25
       },
       "unowned": {
@@ -1229,8 +1229,8 @@
     "coverage": {
       "files_total": 808,
       "files_scanned": 701,
-      "bytes_total": 23378543,
-      "bytes_scanned": 15656599,
+      "bytes_total": 23386015,
+      "bytes_scanned": 15664071,
       "bytes_scanned_pct": 67.0,
       "skipped": {
         "archive": 0,
@@ -1292,7 +1292,7 @@
     },
     "evidence": {
       "counts": {
-        "static": 1351,
+        "static": 1352,
         "manifest": 0,
         "dependency": 0,
         "api": 0,
@@ -1471,9 +1471,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/49119033167",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/49143781284",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "ad535d79e3ac3817a88f6a218d080f56bc7cd59b"
+    "scanned_sha": "87be8dc9ffd66a3210a1f526dd69cf90698da5e8"
   },
   "privacy_summary": {
     "trackers": {
@@ -1973,19 +1973,6 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_final_chain.py",
-      "line": 40,
-      "title": "Hardcoded secret: generic-api-key",
-      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
-      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
-      "evidence": "static",
-      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
-      "owner": "@aywengo"
-    },
-    {
-      "tool": "gitleaks",
-      "severity": "medium",
-      "rule": "Hardcoded secret",
       "file": "tests/test_m9_diagnose.py",
       "line": 417,
       "title": "Hardcoded secret: generic-api-key",
@@ -2016,6 +2003,19 @@
       "line": 815,
       "title": "Hardcoded secret: generic-api-key",
       "snippet": "password=hunter...\"",
+      "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
+      "evidence": "static",
+      "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "gitleaks",
+      "severity": "medium",
+      "rule": "Hardcoded secret",
+      "file": "tests/test_m9_final_chain.py",
+      "line": 40,
+      "title": "Hardcoded secret: generic-api-key",
+      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -9305,9 +9305,9 @@
       "severity": "low",
       "rule": "Bandit B603",
       "file": "tests/test_m9_label.py",
-      "line": 406,
+      "line": 463,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
-      "snippet": "405 commit = self.ref[\"written_at_commit\"] 406 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=",
+      "snippet": "462 commit = self.ref[\"written_at_commit\"] 463 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -9318,9 +9318,9 @@
       "severity": "low",
       "rule": "Bandit B603",
       "file": "tests/test_m9_label.py",
-      "line": 407,
+      "line": 464,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
-      "snippet": "406 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=True) 407 if subprocess.run([\"git\", \"cat-fi",
+      "snippet": "463 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=True) 464 if subprocess.run([\"git\", \"cat-fi",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -11645,9 +11645,9 @@
       "severity": "low",
       "rule": "Bandit B607",
       "file": "tests/test_m9_label.py",
-      "line": 406,
+      "line": 463,
       "title": "Bandit B607: start_process_with_partial_path",
-      "snippet": "405 commit = self.ref[\"written_at_commit\"] 406 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=",
+      "snippet": "462 commit = self.ref[\"written_at_commit\"] 463 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=",
       "meaning": "Starting a process with a partial executable path",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -11658,9 +11658,9 @@
       "severity": "low",
       "rule": "Bandit B607",
       "file": "tests/test_m9_label.py",
-      "line": 407,
+      "line": 464,
       "title": "Bandit B607: start_process_with_partial_path",
-      "snippet": "406 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=True) 407 if subprocess.run([\"git\", \"cat-fi",
+      "snippet": "463 r = subprocess.run([\"git\", \"cat-file\", \"-e\", f\"{commit}:kafka_sre_rag/labels.py\"], cwd=str(ROOT), capture_output=True) 464 if subprocess.run([\"git\", \"cat-fi",
       "meaning": "Starting a process with a partial executable path",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -17221,6 +17221,19 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B101",
+      "file": "tests/test_m9_label.py",
+      "line": 346,
+      "title": "Bandit B101: assert_used",
+      "snippet": "345 def __init__(self, state): 346 assert state in INDEX_STATES, state 347 self.state, self.calls = state, 0",
+      "meaning": "Use of assert detected. The enclosed code will be removed when compiling to optimised byte code.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B101",
       "file": "tests/test_m9_safety_gate.py",
       "line": 79,
       "title": "Bandit B101: assert_used",
@@ -19161,12 +19174,12 @@
       }
     }
   ],
-  "raw_findings_count": 1367,
+  "raw_findings_count": 1368,
   "notes": [
     "guarddog: no python/npm package manifest at repo root (skipped)",
     "suppressed 3 finding(s) via .repobeagleignore: Code reads secrets/credentials near a network call, Vulnerable dependency",
     "AI review skipped (set BEAGLE_LLM_URL to enable; REPO_GUARD_LLM_URL also accepted)",
-    "owners: 1348 finding(s) routed via CODEOWNERS, 3 unowned"
+    "owners: 1349 finding(s) routed via CODEOWNERS, 3 unowned"
   ],
   "recommended_actions": [
     "Read the listed findings before trusting it; most may be benign, but confirm each.",
