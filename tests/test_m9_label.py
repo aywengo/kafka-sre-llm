@@ -329,6 +329,63 @@ class M9Env:
         self.td.cleanup()
 
 
+REAL_CHECK_INDEX_M9 = assets.check_index_m9
+INDEX_STATES = ("absent", "present", "differs")
+
+
+class IndexState:
+    """The committed record's index check on a temporary root, so a test does not depend on whether this checkout has
+    work/m9/index. The real assets.check_index_m9 runs, on that root. `absent`: an empty root (the real "is missing"
+    refusal). `present`: a small synthetic index and pin file, and the record's index block with their hashes and row count
+    in place of the pinned ones (no synthetic file can carry the pinned hashes), so the check passes. `differs`: the same
+    files against the record's own pins. `calls` counts the checks, so a test can see the patch was the one used."""
+
+    ROWS = ({"id": "aa", "text": "one"}, {"id": "bb", "text": "two"})
+
+    def __init__(self, state):
+        assert state in INDEX_STATES, state
+        self.state, self.calls = state, 0
+
+    def __enter__(self):
+        self.td = tempfile.TemporaryDirectory(prefix="m9_label_index_")
+        self.root, self.over = Path(self.td.name), None
+        if self.state != "absent":
+            ix = json.loads(COMMITTED.read_text(encoding="utf-8"))["index"]
+            base = "".join(json.dumps(r) + "\n" for r in self.ROWS).encode("utf-8")
+            out = "".join(json.dumps(dict(r, header="H " + r["id"])) + "\n" for r in self.ROWS).encode("utf-8")
+            pin = json.dumps({"input_name": Path(ix["base"]["path"]).name, "input_sha256": hashlib.sha256(base).hexdigest(),
+                              "output_sha256": hashlib.sha256(out).hexdigest(), "rows": len(self.ROWS),
+                              "versions": {"builder": "synthetic"}, "round_trip": True,
+                              "header_format": ix["header_format"]}, indent=1).encode("utf-8")
+            for rel, data in ((ix["path"], out), (ix["pin_file"]["path"], pin)):
+                (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / rel).write_bytes(data)
+            if self.state == "present":
+                self.over = {"sha256": hashlib.sha256(out).hexdigest(), "chunks": len(self.ROWS),
+                             "pin_file": dict(ix["pin_file"], sha256=hashlib.sha256(pin).hexdigest()),
+                             "base": dict(ix["base"], sha256=hashlib.sha256(base).hexdigest())}
+        self.patch = mock.patch.object(assets, "check_index_m9", self._check)
+        self.patch.start()
+        return self
+
+    def _check(self, root, spec):
+        self.calls += 1
+        return REAL_CHECK_INDEX_M9(self.root, dict(spec, **self.over) if self.over else spec)
+
+    def __exit__(self, *exc):
+        self.patch.stop()
+        self.td.cleanup()
+
+
+def checkout_index_state():
+    """What the real index check finds in this checkout: 'match', or the AssetError's kind ('missing', 'differs')."""
+    try:
+        REAL_CHECK_INDEX_M9(ROOT, labels.load(COMMITTED)["index"])
+        return "match"
+    except assets.AssetError as e:
+        return e.kind
+
+
 def m9_argv(extra=(), model=DWQ4, xb=XB):
     return ["ask", Q, "--config", "M9", "--backend", "openai", "--model", model, "--extra-body", json.dumps(xb)] + list(extra)
 
@@ -727,12 +784,35 @@ class TestRefusals(unittest.TestCase):
         self.assertIn("not available with --service-url", err)
 
     def test_the_committed_record_is_filled_in(self):
-        """The fill is accepted. This checkout has no M9 index, so --dry-run then stops on the missing pin file."""
-        self.assertEqual(labels.pending(labels.load(COMMITTED)), [])
-        rc, _, err = main_rc(m9_argv(["--dry-run"]))
-        self.assertEqual(rc, 2)
-        self.assertNotIn("not filled in yet (FILL v6-M9)", err)
-        self.assertIn("work/m9/index/INDEX_M9.json is missing", err)
+        """The fill is accepted. Without the M9 index --dry-run then stops on the missing pin file; with an index that
+        does not carry the pinned hashes it stops on the difference; with one that passes, the label's checks pass. Each
+        case runs on a temporary root (IndexState), whether or not this checkout has work/m9/index."""
+        defn = labels.load(COMMITTED)
+        self.assertEqual(labels.pending(defn), [])
+        for state, words in (("absent", "work/m9/index/INDEX_M9.json is missing"),
+                             ("differs", "work/m9/index/INDEX_M9.json does not match this release")):
+            with self.subTest(index=state), IndexState(state) as ix:
+                rc, _, err = main_rc(m9_argv(["--dry-run"]))
+                self.assertEqual(rc, 2)
+                self.assertNotIn("not filled in yet (FILL v6-M9)", err)
+                self.assertIn(words, err)
+                self.assertEqual(ix.calls, 1)
+                with self.assertRaises(assets.AssetError) as cm:
+                    labels.check_runtime(defn, ROOT, environ={})
+                self.assertEqual(cm.exception.kind, "missing" if state == "absent" else "differs")
+        with self.subTest(index="present"), IndexState("present") as ix:
+            labels.check_runtime(defn, ROOT, environ={})     # the index check passes, and so does every check after it
+            self.assertEqual(ix.calls, 1)
+        # this checkout as it is: the label's checks pass exactly when its own index passes the real check
+        state = checkout_index_state()
+        if not (ROOT / defn["index"]["pin_file"]["path"]).is_file():
+            self.assertEqual(state, "missing")
+        if state == "match":
+            labels.check_runtime(defn, ROOT, environ={})
+        else:
+            with self.assertRaises(assets.AssetError) as cm:
+                labels.check_runtime(defn, ROOT, environ={})
+            self.assertEqual(cm.exception.kind, state)
 
     def test_ksre_ontology_path_is_refused(self):
         d = filled()
@@ -807,23 +887,72 @@ class TestRefusals(unittest.TestCase):
 # ---------------------------------------------------------------- verify's M9 lines (design 3.4)
 class TestVerify(unittest.TestCase):
     def test_committed_record_is_filled_in_and_passes(self):
-        """A checkout with no M9 index reports the pin file as not installed and does not fail. Installed as M9, that
-        missing file is a mismatch."""
-        lines, failed = labels.verify_report(ROOT)
-        self.assertFalse(failed)
-        text = "\n".join(lines)
-        self.assertNotIn("not filled in", text)
-        self.assertIn("m9 index     not installed (error: work/m9/index/INDEX_M9.json is missing", text)
-        self.assertIn("m9 frames    off (pinned off: " + COMMITTED_FRAMES_REASON + ")", lines)
-        self.assertIn("m9 golden    match  tests/golden/prompts_m9.json  "
-                      + sha_file(ROOT / "tests/golden/prompts_m9.json"), lines)
-        self.assertIn("safety gate  code default annotate; label M9 annotate (applied under --config M9)", lines)
-        self.assertTrue(lines[-1].startswith("label        M9 definition " + sha_file(COMMITTED)
-                                            + "  filled in; lookup cards on; " + BUILDS_ON_THE_LINE))
-        with mock.patch.object(labels, "_installed_config", return_value="M9"):
-            lines, failed = labels.verify_report(ROOT)
-        self.assertTrue(failed)
-        self.assertTrue(any(l.startswith("m9 index     MISMATCH") for l in lines))
+        """Without the M9 index the pin file is reported as not installed and verify does not fail; installed as M9, that
+        missing file is a mismatch. With an index that passes, the line says match, installed as M9 or not. An index that
+        does not carry the pinned hashes is a mismatch either way. Each case runs on a temporary root (IndexState),
+        whether or not this checkout has work/m9/index; the last block reads this checkout as it is."""
+        ix = labels.load(COMMITTED)["index"]
+        not_installed = "m9 index     not installed (error: work/m9/index/INDEX_M9.json is missing"
+        match = (f"m9 index     match  {ix['sha256']}  {ix['chunks']} rows, header on every row, round trip to "
+                 f"{ix['base']['sha256'][:8]}... ok; pin file INDEX_M9.json match {ix['pin_file']['sha256']}")
+        mismatch = "m9 index     MISMATCH  error: work/m9/index/INDEX_M9.json "
+
+        def report(installed=False):
+            if installed:
+                with mock.patch.object(labels, "_installed_config", return_value="M9"):
+                    lines, failed = labels.verify_report(ROOT)
+            else:
+                lines, failed = labels.verify_report(ROOT)
+            return [l for l in lines if l.startswith("m9 index")], lines, failed
+
+        def the_other_lines(lines):
+            text = "\n".join(lines)
+            self.assertNotIn("not filled in", text)
+            self.assertIn("m9 frames    off (pinned off: " + COMMITTED_FRAMES_REASON + ")", lines)
+            self.assertIn("m9 golden    match  tests/golden/prompts_m9.json  "
+                          + sha_file(ROOT / "tests/golden/prompts_m9.json"), lines)
+            self.assertIn("safety gate  code default annotate; label M9 annotate (applied under --config M9)", lines)
+            self.assertTrue(lines[-1].startswith("label        M9 definition " + sha_file(COMMITTED)
+                                                + "  filled in; lookup cards on; " + BUILDS_ON_THE_LINE))
+
+        with self.subTest(index="absent"), IndexState("absent") as st:
+            index, lines, failed = report()
+            self.assertFalse(failed, lines)
+            self.assertEqual(len(index), 1)
+            self.assertTrue(index[0].startswith(not_installed), index)
+            the_other_lines(lines)
+            index, lines, failed = report(installed=True)
+            self.assertTrue(failed)
+            self.assertEqual(len(index), 1)
+            self.assertTrue(index[0].startswith(mismatch + "is missing"), index)
+            self.assertEqual(st.calls, 2)
+        with self.subTest(index="present"), IndexState("present") as st:
+            for installed in (False, True):
+                index, lines, failed = report(installed)
+                self.assertFalse(failed, lines)
+                self.assertEqual(index, [match])
+                the_other_lines(lines)
+            self.assertEqual(st.calls, 2)
+        with self.subTest(index="differs"), IndexState("differs") as st:
+            for installed in (False, True):
+                index, lines, failed = report(installed)
+                self.assertTrue(failed)
+                self.assertEqual(len(index), 1)
+                self.assertTrue(index[0].startswith(mismatch + "does not match this release"), index)
+            self.assertEqual(st.calls, 2)
+        # this checkout as it is: no index is "not installed", the release's index is "match", any other is a mismatch
+        state = checkout_index_state()
+        if not (ROOT / ix["pin_file"]["path"]).is_file():
+            self.assertEqual(state, "missing")
+        index, lines, failed = report()
+        self.assertEqual(len(index), 1)
+        self.assertEqual(failed, state == "differs", lines)
+        if state == "match":
+            self.assertEqual(index, [match])
+        else:
+            self.assertTrue(index[0].startswith(not_installed if state == "missing" else mismatch), index)
+        if state != "differs":
+            the_other_lines(lines)
 
     def test_filled_record_lines(self):
         d = filled()
