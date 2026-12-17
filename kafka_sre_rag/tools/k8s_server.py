@@ -163,12 +163,15 @@ _VALUE_UNIT = re.compile(r"(?!<set to )(?:" + _SUBST + r"|[^\s\"',}])+")
 _OPENER = re.compile(r"\$\(|\$\{|`")
 _MARKER = re.compile(r"\[REDACTED[^\]\n]*\]")
 # A key that stage 2 (diagnose's credential pattern, 87be8dc's key words and separators) knows and stage 1 may not.
-# When a unit value runs over such a key glued after a substitution and stops inside its separator
-# (`$(x y)apikey='v'`), the value after that separator is hidden too, so the runtime's stage 2, which no longer sees
-# the key, hides no less than it did after 87be8dc's stage 1.
+# When a unit value runs over such a key glued after a substitution and stops inside that key, after its word or in
+# its separator (`$(x y)apikey='v'`, `$(x y)apikey   ='v'`), the value after that separator is hidden too, at any
+# distance (_grow_glued), so the runtime's stage 2, which no longer sees the key, hides no less than it did after
+# 87be8dc's stage 1.
 _GLUED_KEY = re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"
                         r"|private[_-]?key|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key|credentials?)"
                         r"[\"']?[ \t]*[:=][ \t]*[\"']?")
+_SEP_CHARS = frozenset(" \t\"':=")  # the characters of _GLUED_KEY's separator; no key word character is one of them
+_KEY_MAX = 17  # the longest key word of _GLUED_KEY (secret_access_key); a test checks it
 _M = "[REDACTED]"
 # (pattern, group of the value or 0 for the whole match, replacement, unit pattern of the value or None), in order.
 # _AUTHZ takes the unit too (the Owner's decision of 17 Dec 2026, item 96: basic-auth is in the preview.3 fix); _BEARER
@@ -228,22 +231,89 @@ def _cur_to_orig(marks):
     return start, end
 
 
+_SUBST_RE = re.compile(_SUBST)
+_WALKS = {}  # unit pattern text -> (start test, run of plain class characters, one class character), or None
+
+
+def _unit_walk(unit):
+    """For a unit of the form START(?:_SUBST|CLASS)+ (_VALUE_UNIT, diagnose's _CRED_UNIT_VALUE): its start test
+    START(?:_SUBST|CLASS) (the unit matches at s exactly when this does), a run of CLASS characters that cannot open a
+    substitution, and one CLASS character. None for a unit of another form (it is then matched as it is)."""
+    if unit.pattern not in _WALKS:
+        head, p = "(?:" + _SUBST + "|", unit.pattern
+        i = p.find(head)
+        walk = None
+        if i >= 0 and p.endswith(")+") and unit.flags == re.UNICODE:
+            start, cls = p[:i], p[i + len(head):-2]
+            walk = (re.compile(start + head + cls + ")"), re.compile("(?:(?![$`])" + cls + ")+"), re.compile(cls))
+        _WALKS[unit.pattern] = walk
+    return _WALKS[unit.pattern]
+
+
+def _unit_end(cur, s, walk, memo):
+    """unit.match(cur, s).end(), or None, without reading the same run again for every key in it (a chain of keys
+    such as `password=$(c d)password=$(c d)...`, where each key's unit runs to the end of the chain).
+
+    The unit's body (?:_SUBST|CLASS)+ is greedy and nothing follows it, so it never backtracks: from a position where a
+    token starts, the tokens (a substitution, which starts with `$` or a backtick and is unique where it matches, or
+    else one CLASS character) and so the end depend only on that position. memo holds that end for every token start a
+    walk has stepped from or over to a `$` or backtick, in the current text: a walk stops at the first one it meets.
+    Work, per step of _tracked: each position is stepped from at most once; a step reads a run of plain class
+    characters and at most one substitution; so the reads are those of one pass over each run, plus one more read of a
+    run's plain part for each key value or substitution end inside it, and the start test at each key."""
+    first, plain, single = walk
+    if not first.match(cur, s):
+        return None
+    path, n, p = [], len(cur), s
+    while True:
+        e = memo.get(p)
+        if e is not None:
+            break
+        path.append(p)
+        m = plain.match(cur, p)
+        q = m.end() if m else p
+        if q < n and cur[q] in "$`":
+            if q > p:  # a token starts at q too (a later key's value may start there)
+                e = memo.get(q)
+                if e is not None:
+                    break
+                path.append(q)
+            t = _SUBST_RE.match(cur, q)
+            if t:
+                p = t.end()
+                continue
+            if single.match(cur, q):
+                p = q + 1
+                continue
+        e = q
+        break
+    for x in path:
+        memo[x] = e
+    return e
+
+
 def _tracked(text, steps):
     """_plain, keeping for every replacement in the output the span of the given text it hides
     ([out_start, out_end, start, end]), and the spans of the unit values at the steps' keys that reach further than
-    the step's own value. Returns (output, replacements, unit spans, whether a replacement was cut)."""
+    the step's own value. Returns (output, replacements, unit spans, whether a replacement was cut). The unit ends
+    come from _unit_end, so a long chain of keys is read once per step."""
     cur, marks, units, cut = text, [], [], False
     for pat, group, repl, unit in steps:
         regions, start, end = [], None, None
+        walk, memo = (_unit_walk(unit) if unit is not None else None), {}
         for m in pat.finditer(cur):
             s = m.start(group) if group else m.start()
             regions.append((s, m.end()))
             if unit is not None and _OPENER.search(cur, s, m.end()):
-                u = unit.match(cur, s)
-                if u and u.end() > m.end():
+                if walk is None:
+                    u = unit.match(cur, s)
+                    ue = u.end() if u else None
+                else:
+                    ue = _unit_end(cur, s, walk, memo)
+                if ue is not None and ue > m.end():
                     if start is None:
                         start, end = _cur_to_orig(marks)
-                    units.append((start(s), end(u.end())))
+                    units.append((start(s), end(ue)))
         if not regions:
             continue
         if start is None:
@@ -312,20 +382,73 @@ def _covered(a, b, merged, starts):
 
 
 def _grow_glued(text, units, glued, value):
-    """Each unit span that ends inside the separator of a `glued` key it holds also takes that key's value."""
+    """Each unit span that ends inside a `glued` key it holds also takes that key's value, and again from the new end,
+    until no key crosses it: per round, a match of glued.finditer(text, s) that starts before the end e and ends at or
+    after it moves e to the end of value.match at the match's end (or to the match's end). No search window and no
+    round cap: the result equals that scan over the whole text (a test checks it on random texts).
+
+    How: a match of `glued` is a key word (at most _KEY_MAX characters, none of them in _SEP_CHARS) and a separator
+    made of _SEP_CHARS only. Let b be the start of the run of _SEP_CHARS that ends at e (b = e when the character
+    before e is not one of them). A match that crosses e has its key word end at b, or e lies inside its key word
+    (then b = e); either way it starts in [b - _KEY_MAX, b). All such matches have their key word end at the same
+    place, the first separator character after it, so they end at the same place; and the scan from s meets one of
+    them exactly when one starts at s or later (a match it meets first that covers that start has the same end).
+
+    Work, over all the units of one text: the walk back over a run steps over each character at most once; glued.match
+    runs at most once per position, only at the _KEY_MAX positions before a run start, and its separator part reads
+    the run after that start (a key word ends there for at most two starts: `secret_access_key` and `access_key`);
+    value.match runs at most once per value start; a unit that starts at least _KEY_MAX characters before a run start
+    takes the result from that end on as worked out once, so a chain of glued keys is followed once per text."""
+    runs, key_ends, value_ends, final = {}, {}, {}, {}
+
+    def run_start(e):
+        if e in runs:
+            return runs[e]
+        seen, b = [e], e
+        while b > 0 and text[b - 1] in _SEP_CHARS:
+            b -= 1
+            if b in runs:
+                b = runs[b]
+                break
+            seen.append(b)
+        for x in seen:
+            runs[x] = b
+        return b
+
+    def key_end(p):
+        x = key_ends.get(p)
+        if x is None:
+            m = glued.match(text, p)
+            x = key_ends[p] = m.end() if m else -1
+        return x
+
+    def step(e, s, b):  # one round: the new end (e when no key crosses e)
+        x = max((key_end(p) for p in range(max(s, b - _KEY_MAX, 0), b)), default=-1)
+        if x < e:
+            return e
+        v = value_ends.get(x)
+        if v is None:
+            u = value.match(text, x)
+            v = value_ends[x] = u.end() if u else x
+        return max(e, v)
+
     out = []
     for s, e in units:
-        for _ in range(8):
-            grown = e
-            for m in glued.finditer(text, s, min(len(text), e + 64)):
-                if m.start() >= e:
-                    break
-                if m.end() >= e:
-                    v = value.match(text, m.end())
-                    grown = max(grown, v.end() if v else m.end())
+        path = []
+        while True:
+            b = run_start(e)
+            free = s <= max(b - _KEY_MAX, 0)  # every start the round looks at is at s or later
+            if free and e in final:
+                e = final[e]
+                break
+            if free:  # from here on the unit's start no longer matters (the run starts only move right)
+                path.append(e)
+            grown = step(e, s, b)
             if grown == e:
                 break
             e = grown
+        for x in path:
+            final[x] = e
         out.append((s, e))
     return out
 
