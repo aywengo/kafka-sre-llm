@@ -9,7 +9,7 @@
  },
  "runtime": {
   "tag": "v5.0.0-preview.3",
-  "commit": "9a36c927c6ed9bb3bdd3913a5f04d6a0a765ebab",
+  "commit": "07dde458a70cc11115259f8f7ff30db17798d9ff",
   "label_commit": "9a36c927c6ed9bb3bdd3913a5f04d6a0a765ebab",
   "files": {
    "kafka_sre_rag/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -67,9 +67,9 @@
    "kafka_sre_rag/tools/allowlist_readonly.json": "0aad0ebf96adf72ae07a6b220d86c745b275b20b82f28430e395eecc28564261",
    "kafka_sre_rag/tools/cli.py": "e1193673d600b9a4b285d76457d6b4c8eed1b0ada7095f5e34db56039a549771",
    "kafka_sre_rag/tools/collectors.py": "7b96a6837b2f6c45b011b317191f1bc90e60b0c253e06348e9e76b67d7880ac1",
-   "kafka_sre_rag/tools/diagnose.py": "5b07046a8802e73baef468d644cf1289f8be8653eb323b3e2fd51e3052978bf1",
+   "kafka_sre_rag/tools/diagnose.py": "37222cdbafd27d51bde8d5c175d88362c88872b814814dc6e2bbe7478d2d7e9a",
    "kafka_sre_rag/tools/diagnose_scope.json": "f744e8ca6c8abb79815a2f300c1f81861085b02c4c4850deed03fcd13f6c8b2a",
-   "kafka_sre_rag/tools/k8s_server.py": "47d60282295f1c44918d1406d206e45809a82a9c4fb2c666ee40544a3149fa20",
+   "kafka_sre_rag/tools/k8s_server.py": "033662cf0dddb9e565c50c327047487ce0a3a14cdc76c76083c8525825ecdd36",
    "kafka_sre_rag/tools/kubectx.py": "c8a0a703459eed549bd34744b91352842a4187175bd85dae62f1d97ad86f6098",
    "kafka_sre_rag/tools/loop.py": "541f3ea255f016c4e5f9e38e500049723ea2d2cb9cfaaf2e2aec95c22b199a0b",
    "kafka_sre_rag/tools/mcp_client.py": "5c0bd272f839050be092e4ade4e7426470e881b7c0ff1c3efb49994c61fefb1f",
@@ -80,7 +80,22 @@
    "scripts/build_m9_index.py": "e94b176bb22b4205d5b08a9d65269df79822d0607d94dcc3734165b9646c6b5a",
    "scripts/retrieve.py": "7981b711a2c74e6205580a96f521531fcc2f8c1cc2c26063eac97d974d7829e8"
   },
-  "differs_from_label_pin": {}
+  "differs_from_label_pin": {
+   "kafka_sre_rag/tools/diagnose.py": {
+    "label_pin": "5b07046a8802e73baef468d644cf1289f8be8653eb323b3e2fd51e3052978bf1",
+    "shipped": "37222cdbafd27d51bde8d5c175d88362c88872b814814dc6e2bbe7478d2d7e9a",
+    "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
+    "measured_commit": "9a36c927c6ed9bb3bdd3913a5f04d6a0a765ebab",
+    "checked_commit": "07dde458a70cc11115259f8f7ff30db17798d9ff"
+   },
+   "kafka_sre_rag/tools/k8s_server.py": {
+    "label_pin": "47d60282295f1c44918d1406d206e45809a82a9c4fb2c666ee40544a3149fa20",
+    "shipped": "033662cf0dddb9e565c50c327047487ce0a3a14cdc76c76083c8525825ecdd36",
+    "bytecheck": "TOTAL PASS: (a) 60/60 identical; (b) ok; (c) ok",
+    "measured_commit": "9a36c927c6ed9bb3bdd3913a5f04d6a0a765ebab",
+    "checked_commit": "07dde458a70cc11115259f8f7ff30db17798d9ff"
+   }
+  }
  },
  "index": {
   "repo": "aywengo/kafka-sre-docs-index-v3",
