@@ -28,6 +28,7 @@ import math
 import os
 import sys
 import threading
+import unicodedata
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -110,7 +111,9 @@ def _no_constant(_name):
 
 
 def _plain_text(value: str) -> bool:
-    return all(ch.isprintable() or ch in "\n\t" for ch in value)
+    """No control character but line feed and tab, and no lone surrogate. Any other character,
+    including non-ASCII letters, joiners and soft hyphens the harness may send, is accepted."""
+    return all(ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cs") for ch in value)
 
 
 class ProbeService:

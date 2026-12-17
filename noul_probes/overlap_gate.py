@@ -3,8 +3,9 @@
 Runs the repository's own checker, scripts/m8_overlap.py (unchanged), as a subprocess on the
 built dataset's subjects, with the Layer-1 open-only sets file
 configs/noul_probes/overlap_sets_layer1.json and a chunks file for the BM25 IDF. The gate
-passes only when the checker ran, every open set was read with at least one item, and there is
-no hit. m8_overlap.py itself exits 0 with hits; this gate turns any hit into exit 1.
+passes only when the checker ran, every open set was read with exactly its recorded number of
+items (never 0), and there is no hit. B4 has no text field, so at Layer 1 only its family check
+can fire, and the #72 families never equal an eval family. m8_overlap.py itself exits 0 with hits; this gate turns any hit into exit 1.
 
 --inject-canary adds one synthetic candidate whose text is copied from the first item of the
 first open set: the gate must then fail, which proves that an injected overlap is caught.
@@ -155,8 +156,11 @@ def run_gate(dataset_dir: Path, *, sets: Path = LAYER1_SETS, chunks: Path = DEFA
         if m:
             items[m.group(1)] = int(m.group(2))
     for s in spec["sets"]:
-        if items.get(s["name"], 0) < 1:
+        got = items.get(s["name"], 0)
+        if got < 1:
             problems.append(f"open set {s['name']} was not read (0 items)")
+        elif got != s.get("n_items"):
+            problems.append(f"open set {s['name']} read {got} items, the sets file says {s.get('n_items')}")
     if hits:
         problems.append(f"{len(hits)} overlap hits")
     return GateResult(ok=not problems, candidates=len(cands), hits=hits, items_per_set=items,

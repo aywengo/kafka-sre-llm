@@ -12,7 +12,8 @@ and, when the folder is a git checkout, HEAD must be that commit. The runner fai
 
 Nothing of the harness is copied into this repository. The runner starts four servers on
 127.0.0.1 (a calibrated stub artifact, an uncalibrated one, one with no artifact loaded, and a
-fault responder for broken replies), writes a spec to a temporary folder, runs node with
+fault responder for broken replies, including a gated stall that sends the head and holds the
+body; the harness's injectable timer is fired after the head arrives, so no case sleeps), writes a spec to a temporary folder, runs node with
 scripts/noul_harness_e2e_driver.mjs, and checks every case:
 
   calibrated         server says calibrated: true -> the harness keeps the server's numbers
@@ -22,7 +23,7 @@ scripts/noul_harness_e2e_driver.mjs, and checks every case:
   read-only          a read sends only the 3 solves probes, in one request
   private, sandbox, sandbox-env, no-allow-remote
                      refused by the harness guards, 0 requests to any server
-  unloaded, http-500, incomplete, not-json, out-of-range, timeout
+  unloaded, http-500, incomplete, not-json, out-of-range, timeout, timeout-before-send
                      deterministic fallback with the closed fallback word, numbers equal to the
                      deterministic backend's, the same on a second run
 
@@ -130,7 +131,7 @@ class RecordingService(srv.ProbeService):
         return super().probes(body)
 
 
-def fault_handler(recorder: Recorder):
+def fault_handler(recorder: Recorder, release: threading.Event):
     class Fault(BaseHTTPRequestHandler):
         server_version = "noul-fault"
         sys_version = ""
@@ -144,6 +145,18 @@ def fault_handler(recorder: Recorder):
             mode = self.path.split("/")[1]
             ids = [p["id"] for p in json.loads(body)["probes"]]
             recorder.add("fault:" + mode, ids)
+            if mode == "stall":
+                # A gated stub: the head is sent, the body is held until the runner releases it
+                # (at its end). The harness's own request budget must end the wait.
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "64")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.flush()
+                release.wait(60)
+                self.close_connection = True
+                return
             if mode == "http500":
                 status, payload = 500, b'{"error":"scorer-error"}'
             elif mode == "incomplete":
@@ -194,14 +207,16 @@ def cases(urls: Dict[str, str]) -> List[dict]:
          "scorerOptions": dict(jev(urls["calibrated"]), env={"KAFKA_SRE_SANDBOX": "1"})},
         {"name": "no-allow-remote", "option": MUTATING, "context": CONTEXT,
          "scorerOptions": {"backend": "jev", "baseUrl": urls["calibrated"], "env": {}}},
-        {"name": "timeout", "option": MUTATING, "context": CONTEXT, "scorerOptions": jev(urls["calibrated"]),
+        {"name": "timeout", "option": MUTATING, "context": CONTEXT, "scorerOptions": jev(urls["fault"] + "/stall"),
+         "stallTimeout": True},
+        {"name": "timeout-before-send", "option": MUTATING, "context": CONTEXT, "scorerOptions": jev(urls["calibrated"]),
          "immediateTimeout": True},
     ]
     for name, url in fallbacks:
         out.append({"name": name, "option": MUTATING, "context": CONTEXT, "scorerOptions": jev(url)})
     # Every fallback once more: the fallback must give the same numbers on a second run.
     out += [dict(c, name=c["name"] + "#2") for c in list(out) if c["name"] in
-            {"private", "sandbox", "sandbox-env", "no-allow-remote", "timeout", *dict(fallbacks)}]
+            {"private", "sandbox", "sandbox-env", "no-allow-remote", "timeout", "timeout-before-send", *dict(fallbacks)}]
     return out
 
 
@@ -210,7 +225,8 @@ EXPECT_FALLBACK = {
     "sandbox": ("refused-sandbox", "probe-egress-refused", False),
     "sandbox-env": ("refused-sandbox", "probe-egress-refused", False),
     "no-allow-remote": ("remote-not-allowed", "probe-egress-refused", False),
-    "timeout": ("timeout", "probe-timeout", None),
+    "timeout": ("timeout", "probe-timeout", True),
+    "timeout-before-send": ("timeout", "probe-timeout", False),
     "unloaded": ("backend-http-error", "probe-invalid-response", True),
     "http-500": ("backend-http-error", "probe-invalid-response", True),
     "incomplete": ("missing-scores", "probe-incomplete-batch", True),
@@ -278,8 +294,10 @@ def run(harness_dir: Optional[str], node: str) -> int:
             "uncalibrated": srv.make_server("127.0.0.1", 0, unc_service),
             "unloaded": srv.make_server("127.0.0.1", 0, unl_service),
         }
-        from http.server import HTTPServer
-        fault = HTTPServer(("127.0.0.1", 0), fault_handler(recorder))
+        from http.server import ThreadingHTTPServer
+        release = threading.Event()
+        fault = ThreadingHTTPServer(("127.0.0.1", 0), fault_handler(recorder, release))
+        fault.daemon_threads = True
         servers["fault"] = fault
         for s in servers.values():
             start(s)
@@ -325,6 +343,7 @@ def run(harness_dir: Optional[str], node: str) -> int:
             for name, reqs in sorted(recorder.requests.items()):
                 print(f"noul-e2e: server {name}: {len(reqs)} requests: " + " ".join("[" + ",".join(r) + "]" for r in reqs))
         finally:
+            release.set()
             for s in servers.values():
                 s.shutdown()
                 s.server_close()

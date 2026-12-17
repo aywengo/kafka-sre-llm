@@ -54,6 +54,20 @@ console.log(JSON.stringify({
 for (const c of spec.cases) {
   const options = { ...c.scorerOptions, now: counterClock() };
   if (c.immediateTimeout) options.setTimer = immediateTimer;
+  if (c.stallTimeout) {
+    // The request budget runs out once the server has answered with a head and is holding the
+    // body: the stored timer is fired right after fetch resolves. No wall-clock wait.
+    const timers = [];
+    options.setTimer = (run) => {
+      timers.push(run);
+      return () => undefined;
+    };
+    options.fetchImpl = async (url, init) => {
+      const response = await fetch(url, init);
+      for (const run of timers.splice(0)) run();
+      return response;
+    };
+  }
   const scored = await scorer.scoreAskOption(c.option, c.context ?? {}, options);
   const rules = await scorer.scoreAskOption(c.option, c.context ?? {}, { backend: "deterministic" });
   console.log(JSON.stringify({ kind: "case", name: c.name, scored: pick(scored), deterministic: pick(rules) }));

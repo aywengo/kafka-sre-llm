@@ -59,6 +59,13 @@ class Gate(unittest.TestCase):
         self.assertFalse(r.ok)
         self.assertTrue(any("was not read" in p for p in r.problems))
 
+    def test_a_set_read_short_fails(self):
+        first = self.spec["sets"][0]
+        short = self.all_read.replace(f"items {first['n_items']:4d}", f"items {first['n_items'] - 1:4d}", 1)
+        r = og.run_gate(self.dataset, runner=fake_runner(short, lambda c: []))
+        self.assertFalse(r.ok)
+        self.assertTrue(any("the sets file says" in p for p in r.problems), r.problems)
+
     def test_a_failed_checker_fails(self):
         r = og.run_gate(self.dataset, runner=fake_runner(self.all_read, lambda c: [], returncode=1))
         self.assertFalse(r.ok)

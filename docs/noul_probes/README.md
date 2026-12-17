@@ -138,3 +138,14 @@ No harness runtime module is copied into this repository.
 6. **Footprint unit.** The 4 GB bar is read as 4,000,000,000 bytes.
 7. **CI.** The repository has no PR workflow, so the PR shows no checks. A CPU test workflow
    is a follow-up proposal and is not part of this change.
+8. **Split unit.** The splits are disjoint by causal component, so no finding, family or
+   subject is in two splits. The 8 actions and 9 read collectors are shared by every family,
+   though. All 30 ontology eval rows share their option lines (action label and description)
+   with train, calibration or selection, and the risk labels depend on the option alone. If
+   the splits must also be disjoint by option, the split unit has to change (component x
+   action, or a held-out set of actions), and with 8 actions that leaves little in each split.
+   The harness fixture rows share no content span with the other splits: the builder checks
+   this and fails closed. The only shared 8-word span is the fixed template line "Required
+   read-only checks observed: k of n."
+9. **B4 at Layer 1.** B4 has no text field, so only the family check can fire on it, and the
+   #72 families never equal an eval family. Its 30 items are read and counted all the same.

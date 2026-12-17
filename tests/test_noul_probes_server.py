@@ -133,6 +133,14 @@ class WireContract(Base):
             self.assertEqual(status, 200)
             self.assertEqual(sorted(body["scores"]), sorted(i for i, _ in pairs))
 
+    def test_non_ascii_subjects_the_harness_may_send_are_accepted(self):
+        subject = "Option kind: action.\nSummary: Caf\u00e9 \u2013 broker\u200dzero, soft\u00adhyphen, \u65e5\u672c\tend"
+        status, body, _, _ = self.live.post(body_of(SOLVES, subject=subject))
+        self.assertEqual(status, 200)
+        for bad in ("a\x00b", "a\x1bb", "a\rb", "a\x7fb", "a\ud800b"):
+            status, body, _, _ = self.live.post(body_of(SOLVES, subject=bad))
+            self.assertEqual((status, body), (400, {"error": "invalid-subject"}), repr(bad))
+
     def test_model_and_subject_are_optional(self):
         payload = json.dumps({"probes": [{"id": i, "question": q} for i, q in SOLVES]}).encode()
         status, body, _, _ = self.live.post(payload)
