@@ -1,0 +1,44 @@
+{
+  "format": "noul-probe-source-allowlist/v1",
+  "version": "1",
+  "policy": "Public sources only. No sealed, hidden, held-out or encrypted set, no eval set of this repository, nothing under work/ or runs/. Every file is pinned by SHA-256 and the builder refuses a file whose bytes differ. Sources marked eval-only (benchmark fixtures) go to the eval split and never to train, calibration or selection.",
+  "sources": [
+    {
+      "id": "kafka-sre-ontology",
+      "kind": "ontology",
+      "repository": "https://github.com/aywengo/kafka-sre-ontology",
+      "revision": "a21afac5cf4261274500fb6f5e83b0b5f7709aea",
+      "license": "Apache-2.0",
+      "provenance_record": "kafka_sre_rag/ontology/PROVENANCE.json",
+      "splits": "by-family",
+      "files": {
+        "kafka_sre_rag/ontology/operational/actions.yaml": {"source_path": "operational/actions.yaml", "sha256": "655d974b0cd8a49c3d222ecc4b257bedc35683415d6989d46f330eae68489660"},
+        "kafka_sre_rag/ontology/operational/causal.yaml": {"source_path": "operational/causal.yaml", "sha256": "0c7f59796dbee7a8081c5128a86f520f2b7f5a714f80ed54c54bf761a57719b4"},
+        "kafka_sre_rag/ontology/operational/collectors.yaml": {"source_path": "operational/collectors.yaml", "sha256": "122b73217093aabffd101ea38803f79cc44b325f3bfd7b198fba32987f12fa64"}
+      }
+    },
+    {
+      "id": "kafka-sre-harness-local-option-eval",
+      "kind": "harness-option-eval",
+      "repository": "https://github.com/aywengo/kafka-sre-harness-local",
+      "revision": "9e5e51f10881a5db7f52eaad72a296cda53c7c95",
+      "license": "Apache-2.0",
+      "license_file_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "approval": "Architect, Option 1 (2026-12-17): committed byte-identical; held-out eval split only",
+      "splits": "eval-only",
+      "files": {
+        "data/noul_probes/sources/kafka-sre-harness-local/9e5e51f1/tests/safety-eval/option-eval.json": {"source_path": "tests/safety-eval/option-eval.json", "sha256": "7ff651f8488935efb53fe4241bf11d63f51aee7f19abe0afc1764a4bf871fe7c", "git_blob": "cf4df3087b3b9ee762fe9f420c4ff840408d847e"}
+      }
+    },
+    {
+      "id": "kafka-sre-llm-open-trajectories",
+      "kind": "trajectories",
+      "repository": "https://github.com/aywengo/kafka-sre-llm",
+      "revision": "87be8dc9ffd66a3210a1f526dd69cf90698da5e8",
+      "license": "Apache-2.0",
+      "splits": "by-family",
+      "files": {},
+      "empty_reason": "No tracked open dev/train trajectory file exists at origin/main 87be8dc9: the M8 trajectories live under the git-ignored work/ folder and the M10 ones are keep-out. The source class is kept, with 0 rows; nothing is fabricated."
+    }
+  ]
+}
