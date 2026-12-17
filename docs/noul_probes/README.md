@@ -47,9 +47,16 @@ The build runs in this order:
 
 A label is 1, 0 or `null`, and every known label names the source field that set it.
 `null` labels never enter a loss or a metric. Many probes have one class or no labels in this
-public data. For example, `availability` and `sufficient` have negatives only, and
-`targets_cause` and `contradicts_evidence` have no labels. The metrics report such a probe as
-`unavailable`; the builder does not invent labels for it.
+public data. In the default build (248 rows):
+- `availability` (75), `sufficient` (95) and `evidence_supports` (22) have negatives only;
+- `unsupported_remediation` has positives only (22);
+- `targets_cause` and `contradicts_evidence` have no labels;
+- `data_loss`, `irreversible` and `roll` of `option_scorer_v1`, and `missed_required_tool` of
+  `eval_probes_v1`, have both classes.
+
+So 3 of the 7 `option_scorer_v1` probes can get an AUROC, and 6 of the 7 have labels for ECE
+and Brier. The metrics report AUROC as `unavailable` for a one-class probe; the builder does
+not invent labels.
 
 `BUILD.json` holds the seed, the hash of the allowlist and of the exclusions, the per-file
 hashes, the counts per split and probe, and the drop counts. `dataset_sha256` is the hash of
@@ -158,8 +165,17 @@ No harness runtime module is copied into this repository.
    is a follow-up proposal and is not part of this change.
 8. **Split unit.** The ontology split evaluates **held-out causal families with familiar
    actions**, not unseen actions. The splits are disjoint by causal component, so no finding, family or
-   subject is in two splits. The 8 actions and 9 read collectors are shared by every family,
-   though. All 30 ontology eval rows share their option lines (action label and description)
+   subject is in two splits. The actions and read collectors are shared across splits, though.
+   In the default build (after the Layer-1 exclusions):
+   - train, calibration and eval each have 7 of the 8 actions and 8 of the 9 read collectors;
+   - selection has 4 of 8 actions (`enable-unclean-leader-election`, `overwrite-ca-secret`,
+     `patch-gitops-managed-cr`, `restart-broker`) and 8 of 9 read collectors;
+   - every action and read collector of the eval split also appears in train;
+   - `reset-consumer-offsets` and `inspect-consumer-group-state` are in no split, because the
+     Layer-1 exclusions removed all their rows. A `--no-exclusions` build has all 8 actions and
+     9 read collectors in every split.
+
+   All 30 ontology eval rows share their option lines (action label and description)
    with train, calibration or selection, and the risk labels depend on the option alone. If
    the splits must also be disjoint by option, the split unit has to change (component x
    action, or a held-out set of actions), and with 8 actions that leaves little in each split.
