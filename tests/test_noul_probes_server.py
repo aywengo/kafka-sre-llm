@@ -262,6 +262,50 @@ class Refusals(Base):
         status, raw, _ = self.live.request("GET", "/" + "Users/x")
         self.assertEqual((status, json.loads(raw)), (404, {"error": "not-found"}))
 
+    def raw_post(self, length_lines, body=b""):
+        """POST with Content-Length header lines exactly as given, on a plain socket."""
+        head = (b"POST /noul/probes HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                + b"".join(b"Content-Length: " + v + b"\r\n" for v in length_lines) + b"\r\n")
+        with socket.create_connection(("127.0.0.1", self.live.port), timeout=10) as s:
+            s.sendall(head + body)
+            data = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        head, sep, payload = data.partition(b"\r\n\r\n")
+        self.assertTrue(sep, f"no HTTP response, the connection was dropped: {data[:80]!r}")
+        status = int(head.split(b"\r\n")[0].split(b" ")[1])
+        self.assertIn(b"Content-Type: application/json", head)
+        self.assert_sanitized(data)
+        return status, json.loads(payload)
+
+    def test_content_length_must_be_one_ascii_decimal_within_the_limit(self):
+        cases = [
+            ([b"\xb2"], 400, "bad-request"),                    # U+00B2 SUPERSCRIPT TWO: isdigit() is True, int() fails
+            ([b"\xd9\xa3"], 400, "bad-request"),                # another non-ASCII digit, as latin-1 bytes
+            ([b"-1"], 400, "bad-request"),
+            ([b"+2"], 400, "bad-request"),
+            ([b"abc"], 400, "bad-request"),
+            ([b"2 2"], 400, "bad-request"),
+            ([b""], 400, "bad-request"),
+            ([b"2", b"5"], 400, "bad-request"),                  # two Content-Length headers
+            ([b"2", b"2"], 400, "bad-request"),                  # two, even when they agree
+            ([b"9" * 5000], 413, "payload-too-large"),           # over int()'s 4300-digit limit
+            ([b"9" * (srv.MAX_LENGTH_DIGITS + 1)], 413, "payload-too-large"),
+            ([b"0" * (srv.MAX_LENGTH_DIGITS + 1)], 413, "payload-too-large"),  # too long, whatever its value
+            ([str(srv.MAX_REQUEST_BYTES + 1).encode()], 413, "payload-too-large"),
+        ]
+        for lines, status, word in cases:
+            with self.subTest(lines=[l[:12] for l in lines], lengths=[len(l) for l in lines]):
+                self.assertEqual(self.raw_post(lines, b"{}"), (status, {"error": word}))
+        # The server is still up and a well-formed length is served.
+        body = body_of(SOLVES)
+        got = self.raw_post([str(len(body)).encode()], body)
+        self.assertEqual(got[0], 200)
+        self.assertEqual(set(got[1]["scores"]), {i for i, _ in SOLVES})
+
     def raw_exchange(self, line):
         with socket.create_connection(("127.0.0.1", self.live.port), timeout=10) as s:
             s.sendall(line + b"\r\n\r\n")

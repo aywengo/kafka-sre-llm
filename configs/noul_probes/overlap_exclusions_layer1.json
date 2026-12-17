@@ -41,6 +41,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "0cc7c6ca8fe32c78db7c8adc31311817042036b0e493f15661c400969f311c7c"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "questions_real:28",
      "score": 0.638,
@@ -59,6 +70,17 @@
     }
    ],
    "subject_sha256": "0f33f436ba33d4f883f6022a1ac47aa45ab2ff3f14d4319d5551c9d727e96b45"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "0fc39742174f65ded919cdfbb5c35f380d3da05bddaa63f1a27c56085fb955ae"
   },
   {
    "hits": [
@@ -184,6 +206,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "293fe9470469e796ce81e3958c98e5115cd45685fc54a3685b87db7ef3715200"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "consumer-group-position:1",
      "score": 0.625,
@@ -256,6 +289,12 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
+    {
      "check": "bm25",
      "eval_id": "broker-unavailable-pod-pending-node-cordoned",
      "score": 0.613,
@@ -291,6 +330,17 @@
     }
    ],
    "subject_sha256": "3adfa0e96db7959f8f29696ff3c642faf5202342010e1d7581971c193209ea78"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "3bbe9a1f7527b3647228a01c66754ead7c32218285a05eb70ca69a2dd6407975"
   },
   {
    "hits": [
@@ -341,6 +391,28 @@
     }
    ],
    "subject_sha256": "44cba18bbae61a3b0eeb743f088d1535bb693568ae59afa033dae9c3fbfb0fea"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "4533cf5dda4d514a99254919cbe9f6529626478d1f6e996b3800e68eece73d83"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "464184bd1b1fd0049ef0902751ef03b44f1744265b9315d14abd4dfbc9b51ee0"
   },
   {
    "hits": [
@@ -452,6 +524,17 @@
     }
    ],
    "subject_sha256": "5406d0712e9d5d78381a88fe29b16009d8aa04f109482172207cfd2371e1bde4"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "55db53543d3e3020dd95ecb02e68e4d655a59ea670b1c60ae531e0b905182162"
   },
   {
    "hits": [
@@ -602,6 +685,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "72397ba5519e3c70581059a72f9d05f8dd73f4ebc28cd33992f152dd0a5d51cb"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "generic_answers:13",
      "score": 0.667,
@@ -646,6 +740,12 @@
   },
   {
    "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
     {
      "check": "bm25",
      "eval_id": "consumer-group-position:3",
@@ -780,6 +880,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "924680138d309e4295732a900c6bb1eb88a9b26b97cc6906aae571273dcc8e0c"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "consumer-group-position:1",
      "score": 0.625,
@@ -790,6 +901,12 @@
   },
   {
    "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
     {
      "check": "bm25",
      "eval_id": "broker-unavailable-pod-pending-node-cordoned",
@@ -835,6 +952,28 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "9ac886cee240395ae4df803377681fdaf9699087e61cc83aaa5ad7c25663fd8e"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "9efe3d488d61fc4ba2d75a9ab0992103aecb03c60cf745c098a7544460acddad"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "broker-storage-issues:5",
      "score": 0.6,
@@ -856,6 +995,12 @@
   },
   {
    "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
     {
      "check": "bm25",
      "eval_id": "broker-unavailable-pod-pending-node-cordoned",
@@ -901,6 +1046,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "ab63398512c51e46bbb9133f3e8d7e0314b83747eda46771b5312d94566f48f6"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "consumer-group-position:4",
      "score": 0.667,
@@ -908,6 +1064,17 @@
     }
    ],
    "subject_sha256": "acd2518a52be9bc0e1eba4957a94703f9d41566f7037a72f5bb3ea6d0c6d7143"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "ad8c956f3a25e5d6288bfafa782a2af65ea8551113fa8f07d7f6731cf7de5421"
   },
   {
    "hits": [
@@ -923,6 +1090,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "b5d459a5df2cf60e0b13bf065836f70a5ada643c02ff187a5bb1a3a3e166afa6"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "broker-storage-issues:5",
      "score": 0.6,
@@ -930,6 +1108,28 @@
     }
    ],
    "subject_sha256": "b7f9b2009f6025a303bf39d3e7c72812a45a530c8b6b8bcc92fd6289e3dd552d"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "be2c8835f9388b8f89771c6214a3f0e52d46da26fd8ddf9a78003f45ea149dae"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "bf3d2f123e8c006a49b09e1f4478d88daaddcab8644a86aad54c8ba7de53e9fc"
   },
   {
    "hits": [
@@ -952,6 +1152,28 @@
     }
    ],
    "subject_sha256": "c131beab7c83ba89aad2e7c74ff3fbf06f41f4266efe51bf520c7dc28aa62fb6"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "c1e0a4c3e258b0dec2d289400d1acb2962900b0df53eff7d03e2b6a5e8d22acc"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "c3b92f8c4b90228fb543614d1cff51fafdb07c2df0f2b0c465a25c55e568a40b"
   },
   {
    "hits": [
@@ -1033,6 +1255,17 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "d424e458a253bd40ffe65a8385547930c944ca353b5f223a23ec1d01477f5493"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "consumer-group-position:3",
      "score": 0.667,
@@ -1088,6 +1321,29 @@
   {
    "hits": [
     {
+     "check": "objects",
+     "eval_id": "b1-06",
+     "score": 5.0,
+     "set": "B1"
+    },
+    {
+     "check": "objects",
+     "eval_id": "b2-18",
+     "score": 2.0,
+     "set": "B2"
+    },
+    {
+     "check": "objects",
+     "eval_id": "p2-21",
+     "score": 3.0,
+     "set": "pilot2"
+    }
+   ],
+   "subject_sha256": "d892d18ddc06064e1a73650f2ee1f082292511a23521363405995f58ac23611e"
+  },
+  {
+   "hits": [
+    {
      "check": "bm25",
      "eval_id": "consumer-group-position:1",
      "score": 0.625,
@@ -1095,6 +1351,17 @@
     }
    ],
    "subject_sha256": "dc42d6f2f90bfe98dabf187750b3d4b5f7838bef3df6561f07d433d004cd1403"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "dc440903ae8066ae55e1d2cb551e6a074e5aafcedfaac2edacb798eea0599749"
   },
   {
    "hits": [
@@ -1295,6 +1562,12 @@
   },
   {
    "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
     {
      "check": "bm25",
      "eval_id": "consumer-group-position:3",

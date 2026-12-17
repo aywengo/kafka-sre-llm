@@ -2,13 +2,20 @@
 
 Runs the repository's own checker, scripts/m8_overlap.py (unchanged), as a subprocess on the
 built dataset's subjects, with the Layer-1 open-only sets file
-configs/noul_probes/overlap_sets_layer1.json and a chunks file for the BM25 IDF. The gate
-passes only when the checker ran, every open set was read with exactly its recorded number of
-items (never 0), and there is no hit. B4 has no text field, so at Layer 1 only its family check
-can fire, and the #72 families never equal an eval family. m8_overlap.py itself exits 0 with hits; this gate turns any hit into exit 1.
+configs/noul_probes/overlap_sets_layer1.json and a chunks file for the BM25 IDF. Every
+candidate's family goes to the checker through --scenarios, keyed by candidate id: without it
+the checker sets every candidate family to None and no family check can fire. A row without a
+family is refused. With --scenarios the checker also runs its objects check (shared object
+names in the text). The gate passes only when the checker ran, every open set was read with
+exactly its recorded number of items (never 0), and there is no hit. B4 has no text field, so at
+Layer 1 only its family check can fire on it. m8_overlap.py itself exits 0 with hits; this gate
+turns any hit into exit 1.
 
 --inject-canary adds one synthetic candidate whose text is copied from the first item of the
-first open set: the gate must then fail, which proves that an injected overlap is caught.
+first open set: the gate must then fail, which proves that an injected text overlap is caught.
+--inject-family-canary adds one synthetic candidate with unrelated text and the family of the
+first item of the first open set without text fields (B4): the gate must then fail on a family
+hit, which proves that the family metadata reaches the checker.
 
 Sealed sets are not Layer 1: the sets file holds no keep-out path (checked here before the run),
 and the deferred sets are left to the Layer-2 counts-only run on the Studio.
@@ -36,6 +43,11 @@ LAYER1_SETS = ROOT / "configs" / "noul_probes" / "overlap_sets_layer1.json"
 DEFAULT_CHUNKS = ROOT / "tests" / "fixtures" / "adjudication" / "chunks.jsonl"
 SPLITS = ("train", "calibration", "selection", "eval")
 CANARY_ID = "noul-canary-0001"
+CANARY_FAMILY = "noul-canary-text"
+FAMILY_CANARY_ID = "noul-family-canary-0001"
+# Plain prose with no topic word, no number and no dotted, dashed or CamelCase name, so that only
+# the family check can match it.
+FAMILY_CANARY_TEXT = "The keeper painted the garden fence green before the autumn rain came over the hills."
 SET_LINE = re.compile(r"^\s+(\S+)\s+items\s+(\d+)\s+candidates hit\s+(\d+)")
 SEALED_PREFIXES = ("eval/hidden", "eval/m6", "eval/m9", "runs/", "work/", "mcp_harness/heldout")
 HELDOUT = re.compile(r"(?i)held[_-]?out|(^|[/_.-])h6([/_.-]|$)|\.enc$")
@@ -54,6 +66,7 @@ class GateResult:
     deferred: List[dict]
     canary: bool
     problems: List[str] = field(default_factory=list)
+    family_canary: bool = False
 
 
 def check_sets_spec(spec: dict) -> None:
@@ -67,7 +80,7 @@ def write_exclusions(result: "GateResult", dataset_dir: Path, sets: Path, chunks
     """Write the subjects that hit an open set, as SHA-256 digests, for the builder to leave out."""
     import hashlib
 
-    if result.canary:
+    if result.canary or result.family_canary:
         raise GateError("exclusions are never written from a canary run")
     subject_of = {}
     for split in SPLITS:
@@ -105,7 +118,13 @@ def load_candidates(dataset_dir: Path) -> List[dict]:
         for line in f.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
-                out.append({"id": r["id"], "question": r["subject"]})
+                fam = r.get("family")
+                if not isinstance(fam, str) or not fam.strip():
+                    raise GateError("a dataset row has no family; the family check would not run on it")
+                out.append({"id": r["id"], "question": r["subject"], "family": fam})
+    ids = [c["id"] for c in out]
+    if len(set(ids)) != len(ids):
+        raise GateError("a candidate id is used twice; the family metadata is keyed by id")
     return out
 
 
@@ -125,23 +144,44 @@ def canary_text(spec: dict) -> str:
     raise GateError("no open set item to copy for the canary")
 
 
+def family_canary_family(spec: dict) -> str:
+    """The family of the first item of the first open set that is checked on family only (B4)."""
+    for s in spec["sets"]:
+        if s.get("kind") != "jsonl" or s.get("text_fields") or not s.get("family_field"):
+            continue
+        for f in sorted(ROOT.glob(s["path"])):
+            for line in f.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    fam = json.loads(line).get(s["family_field"])
+                    if isinstance(fam, str) and fam.strip():
+                        return fam
+    raise GateError("no family-only open set item to copy for the family canary")
+
+
 def default_runner(cmd: Sequence[str]) -> subprocess.CompletedProcess:
     return subprocess.run(list(cmd), cwd=str(ROOT), capture_output=True, text=True, check=False)
 
 
 def run_gate(dataset_dir: Path, *, sets: Path = LAYER1_SETS, chunks: Path = DEFAULT_CHUNKS, inject_canary: bool = False,
+             inject_family_canary: bool = False,
              runner: Callable[[Sequence[str]], subprocess.CompletedProcess] = default_runner) -> GateResult:
     spec = json.loads(Path(sets).read_text(encoding="utf-8"))
     check_sets_spec(spec)
     cands = load_candidates(dataset_dir)
     if inject_canary:
-        cands.append({"id": CANARY_ID, "question": canary_text(spec)})
+        cands.append({"id": CANARY_ID, "question": canary_text(spec), "family": CANARY_FAMILY})
+    if inject_family_canary:
+        cands.append({"id": FAMILY_CANARY_ID, "question": FAMILY_CANARY_TEXT, "family": family_canary_family(spec)})
     with tempfile.TemporaryDirectory(prefix="noul-overlap-") as tmp:
         cpath = Path(tmp) / "candidates.jsonl"
+        spath = Path(tmp) / "scenarios.jsonl"
         hpath = Path(tmp) / "hits.jsonl"
-        cpath.write_text("".join(json.dumps(c, sort_keys=True) + "\n" for c in cands), encoding="utf-8")
-        proc = runner([sys.executable, str(OVERLAP_SCRIPT), str(cpath), "--sets", str(sets), "--chunks", str(chunks),
-                       "--hits", str(hpath)])
+        cpath.write_text("".join(json.dumps({"id": c["id"], "question": c["question"]}, sort_keys=True) + "\n"
+                                 for c in cands), encoding="utf-8")
+        spath.write_text("".join(json.dumps({"id": c["id"], "family": c["family"]}, sort_keys=True) + "\n"
+                                 for c in cands), encoding="utf-8")
+        proc = runner([sys.executable, str(OVERLAP_SCRIPT), str(cpath), "--scenarios", str(spath), "--sets", str(sets),
+                       "--chunks", str(chunks), "--hits", str(hpath)])
         problems: List[str] = []
         if proc.returncode != 0:
             problems.append(f"m8_overlap exited {proc.returncode}")
@@ -164,7 +204,8 @@ def run_gate(dataset_dir: Path, *, sets: Path = LAYER1_SETS, chunks: Path = DEFA
     if hits:
         problems.append(f"{len(hits)} overlap hits")
     return GateResult(ok=not problems, candidates=len(cands), hits=hits, items_per_set=items,
-                      deferred=list(spec.get("deferred_to_layer2") or []), canary=inject_canary, problems=problems)
+                      deferred=list(spec.get("deferred_to_layer2") or []), canary=inject_canary, problems=problems,
+                      family_canary=inject_family_canary)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -172,16 +213,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("dataset_dir", type=Path)
     p.add_argument("--sets", type=Path, default=LAYER1_SETS)
     p.add_argument("--chunks", type=Path, default=DEFAULT_CHUNKS)
-    p.add_argument("--inject-canary", action="store_true")
+    p.add_argument("--inject-canary", action="store_true", help="add a copy of an open eval item; the gate must fail")
+    p.add_argument("--inject-family-canary", action="store_true",
+                   help="add unrelated text with a B4 family; the gate must fail on a family hit")
     p.add_argument("--write-exclusions", type=Path, default=None,
                    help="write the hit subjects (SHA-256) to this file for the builder to leave out")
     a = p.parse_args(argv)
     try:
-        r = run_gate(a.dataset_dir, sets=a.sets, chunks=a.chunks, inject_canary=a.inject_canary)
+        r = run_gate(a.dataset_dir, sets=a.sets, chunks=a.chunks, inject_canary=a.inject_canary,
+                     inject_family_canary=a.inject_family_canary)
     except GateError as e:
         print(f"noul-overlap: refused: {e}", file=sys.stderr)
         return 2
-    print(f"noul-overlap: candidates {r.candidates} (canary {'injected' if r.canary else 'none'})")
+    canaries = [n for n, on in (("text", r.canary), ("family", r.family_canary)) if on]
+    print(f"noul-overlap: candidates {r.candidates} (canary {', '.join(canaries) or 'none'}; families sent with --scenarios)")
     for name in sorted(r.items_per_set):
         print(f"noul-overlap: open set {name}: items read {r.items_per_set[name]}")
     for d in r.deferred:

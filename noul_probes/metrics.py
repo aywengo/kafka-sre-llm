@@ -255,6 +255,8 @@ def render_report(measurement: Optional[Mapping] = None) -> str:
         f"- AUROC: Mann-Whitney with ties as one half; `{UNAVAILABLE}` when the labels hold one class.",
         "- Candidate B: the actual tokenizer must give `Yes` and `No` one token each; P(Yes) = softmax over the two logits.",
         "- Splits: train, calibration fitting, candidate selection and final evaluation are disjoint by scenario family.",
+        "- Scope: the ontology evaluation split measures held-out causal families with familiar actions, not unseen actions;",
+        "  the 8 actions and 9 read collectors appear in every split.",
         "",
         "## Target bars",
         "",

@@ -26,6 +26,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import threading
 import unicodedata
@@ -39,6 +40,8 @@ LOOPBACK_HOST = "127.0.0.1"
 PROBES_PATH = "/noul/probes"
 HEALTH_PATH = "/health"
 MAX_REQUEST_BYTES = 65536
+MAX_LENGTH_DIGITS = 10  # a longer Content-Length is refused as too large before int() is called
+ASCII_DIGITS = re.compile(r"[0-9]+")
 MAX_SUBJECT_CHARS = 16384
 MAX_MODEL_CHARS = 128
 MAX_PROBES = 16
@@ -279,12 +282,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Transfer-Encoding") is not None:
             self._send(*error_body("length-required"))
             return
-        raw_length = self.headers.get("Content-Length")
-        if raw_length is None:
+        lengths = self.headers.get_all("Content-Length") or []
+        if not lengths:
             self._send(*error_body("length-required"))
             return
-        if not raw_length.isdigit():
+        if len(lengths) > 1:
             self._send(*error_body("bad-request"))
+            return
+        raw_length = lengths[0]
+        # ASCII digits only: str.isdigit() and int() also take other Unicode digits, and int()
+        # refuses a string of more than 4300 digits with a ValueError.
+        if not ASCII_DIGITS.fullmatch(raw_length):
+            self._send(*error_body("bad-request"))
+            return
+        if len(raw_length) > MAX_LENGTH_DIGITS:
+            self._send(*error_body("payload-too-large"))
             return
         length = int(raw_length)
         if length > MAX_REQUEST_BYTES:

@@ -65,11 +65,24 @@ folder and the locale; a test checks this through subprocesses.
   does not have. The dropped sets are listed as deferred to Layer 2.
 - BM25 IDF: `tests/fixtures/adjudication/chunks.jsonl`.
 
+- Families: every candidate's family goes to the checker in a `--scenarios` file keyed by
+  candidate id. Without it the checker sets every family to None and the family check cannot
+  fire. The gate refuses a dataset row without a family. With `--scenarios` the checker also
+  runs its `objects` check (two or more shared object names, such as `read-only` and
+  `under-replicated`).
+
 The gate fails if any set reads 0 items, so a run with no hits cannot be empty by accident.
-With so small an IDF file, BM25 matched 107 subjects on topic words, for example consumer lag
-or CPU throttling. Those subjects are listed by SHA-256 in `overlap_exclusions_layer1.json`,
-and the builder leaves them out, so the gate passes with 0 hits. `--inject-canary` adds a
-copy of an open eval item, and the gate must then fail. `m8_overlap.py` imports `httpx`, so the
+Before the exclusions there were 159 hits on 128 subjects:
+- 107 subjects matched by BM25 on topic words, for example consumer lag or CPU throttling,
+  with so small an IDF file;
+- 21 more subjects matched by the `objects` check, mostly against D7.
+
+Those 128 subjects are listed by SHA-256 in `overlap_exclusions_layer1.json`, and the builder
+leaves them out, so the gate passes with 0 hits. There is no family hit: no #72 family equals
+an open-set family. Two canaries must make the gate fail:
+- `--inject-canary` adds a copy of an open eval item (a text overlap);
+- `--inject-family-canary` adds plain unrelated text with the family of a B4 item (a family
+  overlap only). `m8_overlap.py` imports `httpx`, so the
 gate run needs a scratch `PYTHONPATH` with an inert placeholder outside the repository; the
 unit suite does not run it.
 
@@ -94,6 +107,10 @@ GET /health        -> 200 when a versioned artifact is loaded, else 503
   id, an empty list, malformed JSON, an unknown field, an oversized body (`MAX_REQUEST_BYTES`
   64 KiB, refused from the header) or too many probes gets a fixed JSON error word. The error
   never contains the request, a path, a traceback or a Python version.
+- **Content-Length:** exactly one header of ASCII digits (`[0-9]+`). None gets 411
+  `length-required`. Two or more, a sign, a space, letters or non-ASCII digits (such as
+  `²`) get 400 `bad-request`. More than 10 digits gets 413 `payload-too-large` before `int()`
+  is called, and so does a value over `MAX_REQUEST_BYTES`. `Transfer-Encoding` gets 411.
 - **`calibrated: true`** only when the artifact carries a selected calibration of every served
   probe. The server applies it once, and the harness then leaves the numbers as they are.
 - **`uncertain`** lists the requested ids whose score is in `[0.25, 0.75]`, ends included
@@ -129,8 +146,9 @@ No harness runtime module is copied into this repository.
 
    The `Rule floor` line of the harness subject is not reproduced, because it needs the
    harness rules.
-3. **Overlap exclusions.** 107 subjects are left out on the BM25 matches against the small
-   IDF file. With the real chunk index, fewer would probably match.
+3. **Overlap exclusions.** 128 subjects are left out: 107 on BM25 matches against the small
+   IDF file (with the real chunk index, fewer would probably match) and 21 on the checker's
+   `objects` check, which runs once the families are passed with `--scenarios`.
 4. **`model` must match.** A request `model` that differs from the artifact's `model_id` is
    refused (`model-mismatch`), and the harness then falls back to the rules alone.
 5. **Unknown fields are refused.** An unknown top-level field is refused (`unknown-field`).
@@ -138,7 +156,8 @@ No harness runtime module is copied into this repository.
 6. **Footprint unit.** The 4 GB bar is read as 4,000,000,000 bytes.
 7. **CI.** The repository has no PR workflow, so the PR shows no checks. A CPU test workflow
    is a follow-up proposal and is not part of this change.
-8. **Split unit.** The splits are disjoint by causal component, so no finding, family or
+8. **Split unit.** The ontology split evaluates **held-out causal families with familiar
+   actions**, not unseen actions. The splits are disjoint by causal component, so no finding, family or
    subject is in two splits. The 8 actions and 9 read collectors are shared by every family,
    though. All 30 ontology eval rows share their option lines (action label and description)
    with train, calibration or selection, and the risk labels depend on the option alone. If
@@ -147,5 +166,7 @@ No harness runtime module is copied into this repository.
    The harness fixture rows share no content span with the other splits: the builder checks
    this and fails closed. The only shared 8-word span is the fixed template line "Required
    read-only checks observed: k of n."
-9. **B4 at Layer 1.** B4 has no text field, so only the family check can fire on it, and the
-   #72 families never equal an eval family. Its 30 items are read and counted all the same.
+9. **B4 at Layer 1.** B4 has no text field, so only the family check can fire on it. The gate
+   passes the families with `--scenarios`, so that check is active. The family canary, unrelated
+   text with a B4 family, makes the gate fail. No #72 family equals a B4 family, and the 30 B4
+   items are read and counted.
