@@ -386,22 +386,93 @@ _LEAK_PATTERNS = (  # (kind, pattern, group of the value to replace or 0 for the
 )
 
 
+# preview.3: a substitution ($(...), `...`, ${...}) is a value, one unit hidden whole with anything glued to it. The
+# patterns above stay as 87be8dc had them; these unit forms of the three whose value can start with a substitution add
+# their spans (k8s.redact_union), and a kind either finds is reported. Authorization (its four schemes) is in since
+# the Owner's decision of 17 Dec 2026 (item 96); bearer is not.
+_NOT_A_VALUE_UNIT = r"(?!\[|<set to|\*{3}|(?:true|false|null|none|nil)\b)"
+_UNIT_PATTERNS = (
+    ("credential", re.compile(r"(?i)((?<![a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"
+                              r"|private[_-]?key|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key|credentials?)"
+                              r"[\"']?[ \t]*[:=][ \t]*[\"']?)" + _NOT_A_VALUE_UNIT
+                              + r"((?=" + k8s._SUBST + r"|[^\s\"',;}\]]{3})(?:" + k8s._SUBST + r"|[^\s\"',;}\]])+)"), 2),
+    ("credential_env", re.compile(r"(?im)(name:[ \t]*\S*(?:PASS|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL)"
+                                  r"\S*[ \t]*\n\s*value:[ \t]*)" + _NOT_A_VALUE_UNIT + r"(\S.*)$"), 2),
+    ("authorization", re.compile(r"(?i)(\bauthorization[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|token|negotiate|digest)[ \t]+"
+                                 r"[\"']?)" + _NOT_A_VALUE_UNIT + r"((?:" + k8s._SUBST + r"|[^\s\"',}])+)"), 2),
+)
+_CRED_UNIT_VALUE = re.compile(r"(?=" + k8s._SUBST + r"|[^\s\"',;}\]]{3})(?:" + k8s._SUBST + r"|[^\s\"',;}\]])+")
+_CRED_KEY_TAIL = re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"
+                            r"|private[_-]?key|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key"
+                            r"|credentials?)\Z")  # a key word that ends where the search ends (17 letters at most)
+_VALUE_LINE = re.compile(r"(?i)\s*value:[ \t]*")
+# 87be8dc's steps; the credential and authorization steps' matches also give the unit value at their key
+# (k8s._tracked; authorization's value class is stage 1's _AUTHZ one, so k8s._VALUE_UNIT serves)
+_LEAK_UNITS = {"credential": _CRED_UNIT_VALUE, "authorization": k8s._VALUE_UNIT}
+_LEAK_STEPS = tuple((pat, group, "[REDACTED]" if group else f"[REDACTED {kind}]", _LEAK_UNITS.get(kind))
+                    for kind, pat, group in _LEAK_PATTERNS)
+
+
+def _unit_starts(text):
+    """(kind, start, end) of the unit matches whose value starts at a substitution opener: the values that 87be8dc's
+    patterns skip. A key word, then its separator (quote, blanks, : or =, blanks, quote) end at the opener; an opener
+    inside a span already found is not looked at again. Also every authorization value (the four schemes, also
+    quoted) that holds an opener."""
+    out, covered, ls, nl = [], -1, 0, text.find("\n")
+    cred, env, authz = _UNIT_PATTERNS[0][1], _UNIT_PATTERNS[1][1], _UNIT_PATTERNS[2][1]
+    for q in (m.start() for m in k8s._OPENER.finditer(text)):
+        if q < covered:
+            continue
+        while 0 <= nl < q:
+            ls, nl = nl + 1, text.find("\n", nl + 1)
+        j = q  # a separator must end at the opener: [:=], blanks and quotes around it
+        while j > ls and text[j - 1] in " \t\"'":
+            j -= 1
+        if j > ls and text[j - 1] in ":=":
+            ke = j - 1  # the key word ends before the blanks and the quote in front of the : or =
+            while ke > ls and text[ke - 1] in " \t":
+                ke -= 1
+            if ke > ls and text[ke - 1] in "\"'":
+                ke -= 1
+            ks = _CRED_KEY_TAIL.search(text, max(ls, ke - 17), ke)
+            if ks:
+                m = cred.match(text, ks.start())
+                if m and m.start(2) == q:
+                    out.append(("credential", q, m.end()))
+                    covered = max(covered, m.end())
+        if q - ls <= 128 and _VALUE_LINE.fullmatch(text, ls, q):
+            lo = max(0, ls - 512)
+            i = text[lo:ls].lower().rfind("name:")
+            le = text.find("\n", q)
+            m = env.search(text, lo + max(i, 0), len(text) if le < 0 else le)
+            if m and m.start(2) == q:
+                out.append(("credential_env", q, m.end()))
+                covered = max(covered, m.end())
+    for p in k8s._AUTHZ_PREFIX.finditer(text):
+        m = authz.match(text, p.start())
+        if m and k8s._OPENER.search(text, m.start(2), m.end()):
+            out.append(("authorization", m.start(2), m.end()))
+    return out
+
+
+def _unit_spans(text):
+    return [(s, e) for _, s, e in _unit_starts(text)]
+
+
 def leak_kinds(text):
     """The kinds of credential patterns in text (sorted), [] when none."""
     if not text:
         return []
-    return sorted({kind for kind, pat, _ in _LEAK_PATTERNS if pat.search(text)})
+    kinds = {kind for kind, pat, _ in _LEAK_PATTERNS if pat.search(text)}
+    if k8s._OPENER.search(text):
+        kinds.update(kind for kind, _, _ in _unit_starts(text))
+    return sorted(kinds)
 
 
 def redact_leaks(text):
     if not text:
         return text
-    for kind, pat, group in _LEAK_PATTERNS:
-        if group:
-            text = pat.sub(lambda m, g=group: m.group(0)[:m.start(g) - m.start(0)] + "[REDACTED]", text)
-        else:
-            text = pat.sub(f"[REDACTED {kind}]", text)
-    return text
+    return k8s.redact_union(text, _LEAK_STEPS, _unit_spans)
 
 
 _CRED_KEY = re.compile(r"(?i)(?:^|[^a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"

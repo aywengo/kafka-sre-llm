@@ -14,6 +14,7 @@ to the given file), so no API key or other secret of the caller's environment re
 network call of its own beyond kubectl's.
 """
 import argparse
+import bisect
 import json
 import os
 import re
@@ -150,6 +151,35 @@ _ENV_LINE = re.compile(r"(?m)(\b[A-Z0-9_]*(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|T
 _BEARER = re.compile(r"(?i)(\bbearer[ \t]+)([A-Za-z0-9._~+/=-]{8,})")
 _AUTHZ = re.compile(r"(?i)(\bauthorization[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|token|negotiate|digest)[ \t]+)([^\s\"',}]+)")
 _BLOB = re.compile(r"(?m)^(\s*(?:[a-z0-9_.-]+\.(?:key|p12|jks|password)|tls\.key|ca\.key)\s*:\s*)(\S{16,})$")
+# preview.3: a shell substitution inside a credential's value is one unit, hidden whole with anything glued to it
+# (87be8dc hid only its first word: `$(echo` of `$(echo X | base64 -d)`): $(...) with one nested level, a backtick
+# substitution and ${...} with one nested level, each on one line. The patterns above stay exactly as 87be8dc had
+# them; redact() hides the union of what they hide, in their order, and of the unit value at each of their keys
+# (redact_union below).
+_SUBST = (r"\$\((?:[^()\n]|\([^()\n]*\))*\)"
+          r"|`[^`\n]*`"
+          r"|\$\{(?:[^{}\n]|\{[^{}\n]*\})*\}")
+_VALUE_UNIT = re.compile(r"(?!<set to )(?:" + _SUBST + r"|[^\s\"',}])+")
+_OPENER = re.compile(r"\$\(|\$\{|`")
+_MARKER = re.compile(r"\[REDACTED[^\]\n]*\]")
+# A key that stage 2 (diagnose's credential pattern, 87be8dc's key words and separators) knows and stage 1 may not.
+# When a unit value runs over such a key glued after a substitution and stops inside its separator
+# (`$(x y)apikey='v'`), the value after that separator is hidden too, so the runtime's stage 2, which no longer sees
+# the key, hides no less than it did after 87be8dc's stage 1.
+_GLUED_KEY = re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"
+                        r"|private[_-]?key|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key|credentials?)"
+                        r"[\"']?[ \t]*[:=][ \t]*[\"']?")
+_M = "[REDACTED]"
+# (pattern, group of the value or 0 for the whole match, replacement, unit pattern of the value or None), in order.
+# _AUTHZ takes the unit too (the Owner's decision of 17 Dec 2026, item 96: basic-auth is in the preview.3 fix); _BEARER
+# does not.
+_STEPS = ((_ENV, 2, _M, None), (_ENV_JSON, 2, _M, None), (_ENV_LINE, 2, _M, _VALUE_UNIT), (_BLOB, 2, _M, None),
+          (_BEARER, 2, _M, None), (_AUTHZ, 2, _M, _VALUE_UNIT), (_KV, 2, _M, _VALUE_UNIT))
+# An authorization value of the schemes _AUTHZ names that holds an opener, also after a quote
+# (`Authorization: Basic "$(...)"`, which _AUTHZ's value cannot start with): found from each header, by both stages.
+_AUTHZ_PREFIX = re.compile(r"(?i)\bauthorization[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|token|negotiate|digest)[ \t]+[\"']?")
+_AUTHZ_UNIT = re.compile(r"(?i)(\bauthorization[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|token|negotiate|digest)[ \t]+[\"']?)"
+                         r"((?:" + _SUBST + r"|[^\s\"',}])+)")
 _LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 _LAST_APPLIED_JSON = re.compile(r"(\"" + re.escape(_LAST_APPLIED) + r"\"\s*:\s*)\"(?:[^\"\\]|\\.)*\"")
 
@@ -174,13 +204,200 @@ def drop_last_applied(text):
     return "\n".join(out)
 
 
+def _plain(text, steps):
+    """The steps as 87be8dc ran them: each pattern's sub over the text the previous one left."""
+    for pat, group, repl, _unit in steps:
+        text = pat.sub((lambda m, g=group, r=repl: m.group(0)[:m.start(g) - m.start()] + r) if group
+                       else (lambda m, r=repl: r), text)
+    return text
+
+
+def _cur_to_orig(marks):
+    """Maps of a position in the current text to the given text, through the replacements made so far."""
+    starts, pre = [m[0] for m in marks], [0]
+    for c0, c1, o0, o1 in marks:
+        pre.append(pre[-1] + (c1 - c0) - (o1 - o0))
+
+    def start(x):  # a position inside a replacement maps to the start of what it replaced
+        i = bisect.bisect_right(starts, x) - 1
+        return marks[i][2] if i >= 0 and x < marks[i][1] else x - pre[i + 1]
+
+    def end(x):  # ... and as an end, to the end of what it replaced
+        i = bisect.bisect_left(starts, x) - 1
+        return marks[i][3] if i >= 0 and x < marks[i][1] else x - pre[i + 1]
+    return start, end
+
+
+def _tracked(text, steps):
+    """_plain, keeping for every replacement in the output the span of the given text it hides
+    ([out_start, out_end, start, end]), and the spans of the unit values at the steps' keys that reach further than
+    the step's own value. Returns (output, replacements, unit spans, whether a replacement was cut)."""
+    cur, marks, units, cut = text, [], [], False
+    for pat, group, repl, unit in steps:
+        regions, start, end = [], None, None
+        for m in pat.finditer(cur):
+            s = m.start(group) if group else m.start()
+            regions.append((s, m.end()))
+            if unit is not None and _OPENER.search(cur, s, m.end()):
+                u = unit.match(cur, s)
+                if u and u.end() > m.end():
+                    if start is None:
+                        start, end = _cur_to_orig(marks)
+                    units.append((start(s), end(u.end())))
+        if not regions:
+            continue
+        if start is None:
+            start, end = _cur_to_orig(marks)
+        parts, kept, pos, shift, k, grp = [], [], 0, 0, 0, None
+        for s, e in regions:
+            o0 = start(s)
+            o1 = end(e) if e > s else o0
+            if grp is not None and s >= grp[1]:  # grp: [cur start, cur end, start, end, shift at its start]
+                kept.append([grp[0] + grp[4], grp[1] + shift, grp[2], grp[3]])
+                grp = None
+            while k < len(marks) and marks[k][1] <= s:
+                c0, c1, a, b = marks[k]
+                kept.append([c0 + shift, c1 + shift, a, b])
+                k += 1
+            lo, hi = s, e
+            while k < len(marks) and (marks[k][0] < e or (s == e and marks[k][0] < s)):
+                # a replacement that cuts an earlier marker leaves the rest of that marker in the output (87be8dc's
+                # bytes); that rest is tracked with the replacement, so later positions still map to the given text
+                cut = cut or marks[k][0] < s or marks[k][1] > e
+                lo, hi = min(lo, marks[k][0]), max(hi, marks[k][1])
+                k += 1
+            if grp is not None:  # starts inside the rest of a marker that the previous replacement cut
+                grp = [min(grp[0], lo), max(grp[1], hi), min(grp[2], o0), max(grp[3], o1), grp[4]]
+            else:
+                grp = [lo, hi, o0, o1, shift]
+            parts += [cur[pos:s], repl]
+            shift += len(repl) - (e - s)
+            pos = e
+        if grp is not None:
+            kept.append([grp[0] + grp[4], grp[1] + shift, grp[2], grp[3]])
+        kept += [[c0 + shift, c1 + shift, a, b] for c0, c1, a, b in marks[k:]]
+        parts.append(cur[pos:])
+        cur, marks = "".join(parts), kept
+    return cur, marks, units, cut
+
+
+def _merge(spans):
+    """Overlapping spans join; spans that only touch stay apart (each keeps its marker, as 87be8dc printed them);
+    an empty span (an inserted marker) inside or at the end of another joins it."""
+    out = []
+    for s, e in sorted(tuple(x) for x in spans):
+        if out and (s < out[-1][1] or (s == e and s <= out[-1][1] and out[-1][0] < out[-1][1])):
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return out
+
+
+def _covered(a, b, merged, starts):
+    """Whether merged (sorted spans, apart or touching; starts = their starts) covers [a, b]; an empty span is covered
+    when it lies in one."""
+    k = bisect.bisect_right(starts, a) - 1
+    if a == b:
+        return k >= 0 and a <= merged[k][1]
+    pos, k = a, max(k, 0)
+    while k < len(merged):
+        s, e = merged[k]
+        if s > pos:
+            return False
+        pos = max(pos, e)
+        if pos >= b:
+            return True
+        k += 1
+    return False
+
+
+def _grow_glued(text, units, glued, value):
+    """Each unit span that ends inside the separator of a `glued` key it holds also takes that key's value."""
+    out = []
+    for s, e in units:
+        for _ in range(8):
+            grown = e
+            for m in glued.finditer(text, s, min(len(text), e + 64)):
+                if m.start() >= e:
+                    break
+                if m.end() >= e:
+                    v = value.match(text, m.end())
+                    grown = max(grown, v.end() if v else m.end())
+            if grown == e:
+                break
+            e = grown
+        out.append((s, e))
+    return out
+
+
+def redact_union(text, steps, extra=None, glued=None):
+    """The steps' output as 87be8dc gave it, with more hidden only where a unit span shows text it showed.
+
+    Without a substitution opener the result is _plain (87be8dc's output, byte for byte). Otherwise the spans of the
+    text that 87be8dc's steps hide (followed through every replacement) are joined with the unit spans (the unit value
+    at a step's key, and each `extra` (pattern, group) match on the text that holds an opener); every joined span that
+    holds text 87be8dc showed is replaced, in 87be8dc's output, by one [REDACTED]. The rest stays byte for byte.
+    `extra(text)` gives more unit spans on the text as given (stage 2: values that start with a substitution)."""
+    if not _OPENER.search(text):
+        return _plain(text, steps)
+    out, marks, units, cut = _tracked(text, steps)
+    if extra is not None:
+        units += extra(text)
+    if not units:
+        return out
+    if glued is not None:
+        units = _grow_glued(text, units, *glued)
+    tokens = [(m.start(), m.end()) for m in _MARKER.finditer(text)]
+    if tokens:  # a unit span that ends or starts inside a marker of the given text takes the whole marker
+        firsts = [a for a, _ in tokens]
+
+        def widen(x, i):
+            j = bisect.bisect_right(firsts, x) - 1
+            return tokens[j][i] if j >= 0 and tokens[j][0] < x < tokens[j][1] else x
+        units = [(widen(s, 0), widen(e, 1)) for s, e in units]
+    old = _merge([(m[2], m[3]) for m in marks])
+    starts, ends, pre = [s for s, _ in old], [m[3] for m in marks], [0]
+    for c0, c1, o0, o1 in marks:
+        pre.append(pre[-1] + (c1 - c0) - (o1 - o0))
+    parts, pos = [], 0
+    for a, b in _merge(old + units):
+        if not _covered(a, b, old, starts):
+            ca, cb = _orig_to_out(a, marks, True, ends, pre), _orig_to_out(b, marks, False, ends, pre)
+            parts += [out[pos:ca], _M]
+            pos = cb
+    return "".join(parts) + out[pos:] if parts else out
+
+
+def _orig_to_out(p, marks, is_start, ends, pre):
+    """The output position of position p of the given text: inside a replacement, its start or end; elsewhere p moved
+    by the replacements before it. ends: the marks' end positions in the given text (in order); pre: their summed
+    length changes."""
+    k = bisect.bisect_left(ends, p)  # the marks before k end before p: none holds it, each moves it
+    while k < len(marks):
+        c0, c1, o0, o1 = marks[k]
+        if o0 < o1 and (o0 <= p < o1 if is_start else o0 < p <= o1):
+            return c0 if is_start else c1
+        if o1 > p:
+            break
+        k += 1
+    return p + pre[k]
+
+
+def _authz_units(text):
+    """Spans of the authorization values (_AUTHZ's schemes, also quoted) that hold a substitution opener, each one
+    unit. Every header is looked at, also one inside an earlier value."""
+    out = []
+    for p in _AUTHZ_PREFIX.finditer(text):
+        m = _AUTHZ_UNIT.match(text, p.start())
+        if m and _OPENER.search(text, m.start(2), m.end()):
+            out.append((m.start(2), m.end()))
+    return out
+
+
 def redact(text):
     text = drop_last_applied(text)
     text = _PEM.sub("[REDACTED private key]", text)
-    sub = lambda m: m.group(1) + "[REDACTED]"  # noqa: E731
-    for pattern in (_ENV, _ENV_JSON, _ENV_LINE, _BLOB, _BEARER, _AUTHZ):
-        text = pattern.sub(sub, text)
-    return _KV.sub(sub, text)
+    return redact_union(text, _STEPS, extra=_authz_units, glued=(_GLUED_KEY, _VALUE_UNIT))
 
 
 class ToolError(Exception):
