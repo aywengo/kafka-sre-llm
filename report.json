@@ -1,12 +1,12 @@
 {
   "version": "1.204.0",
   "verdict": "YELLOW",
-  "why": "No critical issues; 33 high, 73 medium, 1220 low findings worth a look",
+  "why": "No critical issues; 33 high, 75 medium, 1234 low findings worth a look",
   "counts": {
     "critical": 0,
     "high": 33,
-    "medium": 73,
-    "low": 1220,
+    "medium": 75,
+    "low": 1234,
     "info": 26
   },
   "meta": {
@@ -16,19 +16,19 @@
     "fetched_via": "local path (copied)",
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
-    "files": 808,
-    "seconds": 139.2,
-    "scanned_at": "2026-12-13T18:00:58Z",
+    "files": 833,
+    "seconds": 91.0,
+    "scanned_at": "2026-12-18T06:55:30Z",
     "tools": {
       "gitleaks": {
         "findings": 10,
-        "seconds": 2.9,
+        "seconds": 1.8,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 6.3,
+        "seconds": 6.8,
         "ok": true,
         "version": "1.187.0"
       },
@@ -39,20 +39,20 @@
         "version": "3.2.0"
       },
       "bandit": {
-        "findings": 1302,
-        "seconds": 38.7,
+        "findings": 1318,
+        "seconds": 26.4,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
         "findings": 54,
-        "seconds": 84.0,
+        "seconds": 52.1,
         "ok": true,
-        "files": 808
+        "files": 833
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 5.2,
+        "seconds": 3.7,
         "ok": true,
         "version": "2.7.0"
       }
@@ -91,8 +91,8 @@
       "@aywengo": {
         "critical": 0,
         "high": 33,
-        "medium": 73,
-        "low": 1218,
+        "medium": 75,
+        "low": 1232,
         "info": 25
       },
       "unowned": {
@@ -104,7 +104,7 @@
       }
     },
     "capabilities": {
-      "files": 808,
+      "files": 833,
       "network": [
         {
           "value": "strimzi.io",
@@ -120,7 +120,7 @@
           "value": "github.com",
           "file": "CONTRIBUTING.md",
           "line": 27,
-          "count": 188,
+          "count": 193,
           "doc": true,
           "test": false,
           "verified": false,
@@ -564,7 +564,7 @@
           "value": "subprocess.run",
           "file": "data/runbooks/tools/check_runbooks.py",
           "line": 310,
-          "count": 372,
+          "count": 378,
           "doc": false,
           "test": false,
           "verified": false,
@@ -633,20 +633,20 @@
           "source": "static"
         },
         {
-          "value": "OMLX_API_KEY",
-          "file": "kafka_sre_rag/assets.py",
-          "line": 149,
-          "count": 15,
+          "value": "PATH",
+          "file": "kafka_sre_rag/tools/k8s_server.py",
+          "line": 193,
+          "count": 16,
           "doc": false,
           "test": false,
           "verified": false,
           "source": "static"
         },
         {
-          "value": "PATH",
-          "file": "kafka_sre_rag/tools/k8s_server.py",
-          "line": 193,
-          "count": 14,
+          "value": "OMLX_API_KEY",
+          "file": "kafka_sre_rag/assets.py",
+          "line": 149,
+          "count": 15,
           "doc": false,
           "test": false,
           "verified": false,
@@ -1053,6 +1053,26 @@
           "source": "static"
         },
         {
+          "value": "KAFKA_SRE_HARNESS_DIR",
+          "file": "scripts/noul_harness_e2e.py",
+          "line": 357,
+          "count": 1,
+          "doc": false,
+          "test": false,
+          "verified": false,
+          "source": "static"
+        },
+        {
+          "value": "KAFKA_SRE_SANDBOX",
+          "file": "scripts/noul_harness_e2e_driver.mjs",
+          "line": 48,
+          "count": 1,
+          "doc": false,
+          "test": false,
+          "verified": false,
+          "source": "static"
+        },
+        {
           "value": "KB_STUB_WRONG_MODEL_AFTER",
           "file": "scripts/kb_write_entries.py",
           "line": 144,
@@ -1191,26 +1211,6 @@
           "test": true,
           "verified": false,
           "source": "static"
-        },
-        {
-          "value": "M9_1_UNTIL",
-          "file": "scripts/m9_1_lib.py",
-          "line": 402,
-          "count": 1,
-          "doc": false,
-          "test": false,
-          "verified": false,
-          "source": "static"
-        },
-        {
-          "value": "M9_FINAL_PINS",
-          "file": "scripts/m9_final_lib.py",
-          "line": 171,
-          "count": 1,
-          "doc": false,
-          "test": false,
-          "verified": false,
-          "source": "static"
         }
       ],
       "storage": [
@@ -1227,11 +1227,11 @@
       ]
     },
     "coverage": {
-      "files_total": 808,
-      "files_scanned": 701,
-      "bytes_total": 23386015,
-      "bytes_scanned": 15664071,
-      "bytes_scanned_pct": 67.0,
+      "files_total": 833,
+      "files_scanned": 726,
+      "bytes_total": 23654670,
+      "bytes_scanned": 15932726,
+      "bytes_scanned_pct": 67.4,
       "skipped": {
         "archive": 0,
         "binary": 0,
@@ -1283,16 +1283,17 @@
       ],
       "languages": {
         "inspected": {
-          "Python": 426,
+          "Python": 442,
           "Shell": 83,
-          "Java": 1
+          "Java": 1,
+          "JavaScript": 1
         },
         "no_rules": {}
       }
     },
     "evidence": {
       "counts": {
-        "static": 1352,
+        "static": 1368,
         "manifest": 0,
         "dependency": 0,
         "api": 0,
@@ -1370,7 +1371,7 @@
     "checks": {
       "gha-curl-pipe-shell": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no workflow pipes a downloaded script into a shell",
@@ -1379,7 +1380,7 @@
       },
       "gha-unpinned-action": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no action is referenced by a moving tag/branch instead of a commit SHA",
@@ -1388,7 +1389,7 @@
       },
       "gha-pwn-request": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no pull_request_target/workflow_run workflow checks out the PR head with secrets",
@@ -1397,7 +1398,7 @@
       },
       "npm lifecycle script 'postinstall' runs automatically on install": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no npm lifecycle hook runs automatically on install",
@@ -1406,7 +1407,7 @@
       },
       "Download-and-execute": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no installer/script is downloaded and executed",
@@ -1415,7 +1416,7 @@
       },
       "gguf-chat-template-command": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no GGUF chat template makes the model print a shell command",
@@ -1424,7 +1425,7 @@
       },
       "Code reads secrets/credentials near a network call": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 1,
         "negative": "no credential file is read next to a network sink",
@@ -1433,7 +1434,7 @@
       },
       "import-time-network": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no network call runs at module scope",
@@ -1442,7 +1443,7 @@
       },
       "third-party-script": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no script is loaded from a third-party host",
@@ -1451,7 +1452,7 @@
       },
       "cookie-flags": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 1,
         "suppressed": 0,
         "negative": "no cookie is written without Secure/SameSite where it matters",
@@ -1460,7 +1461,7 @@
       },
       "pii-in-url": {
         "evaluated": true,
-        "files": 808,
+        "files": 833,
         "hits": 0,
         "suppressed": 0,
         "negative": "no PII is placed in URL query parameters",
@@ -1471,9 +1472,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/49143781284",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/50243585650",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "87be8dc9ffd66a3210a1f526dd69cf90698da5e8"
+    "scanned_sha": "25831293c6fc5e56b36a60d62950f390071a3c4e"
   },
   "privacy_summary": {
     "trackers": {
@@ -2012,10 +2013,10 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_final_chain.py",
-      "line": 40,
+      "file": "tests/test_m9_collectors.py",
+      "line": 554,
       "title": "Hardcoded secret: generic-api-key",
-      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
+      "snippet": "token: bearer...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -2025,10 +2026,10 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_collectors.py",
-      "line": 554,
+      "file": "tests/test_m9_final_chain.py",
+      "line": 40,
       "title": "Hardcoded secret: generic-api-key",
-      "snippet": "token: bearer...\"",
+      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -2818,6 +2819,32 @@
       "tool": "bandit",
       "severity": "medium",
       "rule": "Bandit B104",
+      "file": "tests/test_noul_probes_server.py",
+      "line": 452,
+      "title": "Bandit B104: hardcoded_bind_all_interfaces",
+      "snippet": "451 service = srv.ProbeService(None) 452 for host in (\"localhost\", \"::1\", \"0.0.0.0\", \"\", \"127.0.0.2\", \"127.1\", \" 127.0.0.1\", \"example.invalid\"): 453 with self.a",
+      "meaning": "Possible binding to all interfaces.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "medium",
+      "rule": "Bandit B104",
+      "file": "tests/test_noul_probes_server.py",
+      "line": 457,
+      "title": "Bandit B104: hardcoded_bind_all_interfaces",
+      "snippet": "456 def test_cli_refuses_a_non_loopback_host_before_binding(self): 457 self.assertEqual(srv.main([\"--host\", \"0.0.0.0\", \"--port\", \"0\"]), 2) 458",
+      "meaning": "Possible binding to all interfaces.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "medium",
+      "rule": "Bandit B104",
       "file": "tests/test_service.py",
       "line": 187,
       "title": "Bandit B104: hardcoded_bind_all_interfaces",
@@ -3042,6 +3069,19 @@
       "line": 19,
       "title": "Bandit B404: blacklist",
       "snippet": "18 import re 19 import subprocess 20 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
+      "file": "noul_probes/overlap_gate.py",
+      "line": 33,
+      "title": "Bandit B404: blacklist",
+      "snippet": "32 import re 33 import subprocess 34 import sys",
       "meaning": "Consider possible security implications associated with the subprocess module.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -3432,6 +3472,19 @@
       "line": 33,
       "title": "Bandit B404: blacklist",
       "snippet": "32 import shutil 33 import subprocess 34 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
+      "file": "scripts/noul_harness_e2e.py",
+      "line": 41,
+      "title": "Bandit B404: blacklist",
+      "snippet": "40 import shutil 41 import subprocess 42 import sys",
       "meaning": "Consider possible security implications associated with the subprocess module.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -4429,6 +4482,45 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B404",
+      "file": "tests/test_noul_hygiene.py",
+      "line": 6,
+      "title": "Bandit B404: blacklist",
+      "snippet": "5 import json 6 import subprocess 7 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
+      "file": "tests/test_noul_overlap_gate.py",
+      "line": 15,
+      "title": "Bandit B404: blacklist",
+      "snippet": "14 import re 15 import subprocess 16 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
+      "file": "tests/test_noul_probe_dataset.py",
+      "line": 6,
+      "title": "Bandit B404: blacklist",
+      "snippet": "5 import os 6 import subprocess 7 import sys",
+      "meaning": "Consider possible security implications associated with the subprocess module.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B404",
       "file": "tests/test_offline_guard.py",
       "line": 4,
       "title": "Bandit B404: blacklist",
@@ -4589,6 +4681,19 @@
       "line": 178,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
       "snippet": "177 def sh(cmd, env, timeout): 178 p = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=timeout) 179 return p.returncode, (p.stdou",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "noul_probes/overlap_gate.py",
+      "line": 162,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "161 def default_runner(cmd: Sequence[str]) -> subprocess.CompletedProcess: 162 return subprocess.run(list(cmd), cwd=str(ROOT), capture_output=True, text=True, c",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -5577,6 +5682,32 @@
       "line": 387,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
       "snippet": "386 \"--cache-dir\", str(work / \"cache\"), \"-o\", str(out)] 387 p = subprocess.run(cmd, capture_output=True, text=True) 388 if p.returncode != 0:",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "scripts/noul_harness_e2e.py",
+      "line": 91,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "90 if (hdir / \".git\").exists(): 91 proc = subprocess.run([\"git\", \"-C\", str(hdir), \"rev-parse\", \"HEAD\"], capture_output=True, text=True, check=False) 92 head = p",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "scripts/noul_harness_e2e.py",
+      "line": 317,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "316 before = recorder.count() 317 proc = subprocess.run([info[\"node\"], str(DRIVER), str(one)], capture_output=True, text=True, 318 env=env, cwd=tmp, timeout=120",
       "meaning": "subprocess call - check for execution of untrusted input.",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -9512,6 +9643,45 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B603",
+      "file": "tests/test_noul_hygiene.py",
+      "line": 53,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "52 def test_no_harness_local_module_is_in_the_tree(self): 53 proc = subprocess.run([\"git\", \"-C\", str(ROOT), \"ls-files\", \"*.mjs\"], capture_output=True, text=True",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "tests/test_noul_hygiene.py",
+      "line": 66,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "65 env[\"KAFKA_SRE_HARNESS_DIR\"] = env_dir 66 return subprocess.run([sys.executable, str(RUNNER), *args], capture_output=True, text=True, env=env, 67 cwd=str(ROO",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
+      "file": "tests/test_noul_probe_dataset.py",
+      "line": 127,
+      "title": "Bandit B603: subprocess_without_shell_equals_true",
+      "snippet": "126 env = {\"PATH\": os.environ.get(\"PATH\", \"\"), \"PYTHONPATH\": str(ROOT), **env_extra} 127 proc = subprocess.run([sys.executable, \"-m\", \"noul_probes.dataset\", \"--",
+      "meaning": "subprocess call - check for execution of untrusted input.",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B603",
       "file": "tests/test_offline_guard.py",
       "line": 24,
       "title": "Bandit B603: subprocess_without_shell_equals_true",
@@ -10127,6 +10297,19 @@
       "line": 449,
       "title": "Bandit B607: start_process_with_partial_path",
       "snippet": "448 try: 449 r = subprocess.run([\"git\", \"-C\", str(ROOT), \"rev-parse\", \"HEAD\"], capture_output=True, text=True, timeout=30) 450 return r.stdout.strip() if r.retu",
+      "meaning": "Starting a process with a partial executable path",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B607",
+      "file": "scripts/noul_harness_e2e.py",
+      "line": 91,
+      "title": "Bandit B607: start_process_with_partial_path",
+      "snippet": "90 if (hdir / \".git\").exists(): 91 proc = subprocess.run([\"git\", \"-C\", str(hdir), \"rev-parse\", \"HEAD\"], capture_output=True, text=True, check=False) 92 head = p",
       "meaning": "Starting a process with a partial executable path",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
@@ -11735,6 +11918,19 @@
       "tool": "bandit",
       "severity": "low",
       "rule": "Bandit B607",
+      "file": "tests/test_noul_hygiene.py",
+      "line": 53,
+      "title": "Bandit B607: start_process_with_partial_path",
+      "snippet": "52 def test_no_harness_local_module_is_in_the_tree(self): 53 proc = subprocess.run([\"git\", \"-C\", str(ROOT), \"ls-files\", \"*.mjs\"], capture_output=True, text=True",
+      "meaning": "Starting a process with a partial executable path",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B607",
       "file": "tests/test_verify_public_tree.py",
       "line": 33,
       "title": "Bandit B607: start_process_with_partial_path",
@@ -12104,6 +12300,19 @@
       "title": "Bandit B105: hardcoded_password_string",
       "snippet": "766 MAX_TOKENS) 767 rec[\"first_pass_text\"] = \"\" 768 rec[\"r2\"].update(status=\"no_draft\", reasons=[\"the draft was cut by the token limit while thinking\"])",
       "meaning": "Possible hardcoded password: ''",
+      "evidence": "static",
+      "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
+      "owner": "@aywengo"
+    },
+    {
+      "tool": "bandit",
+      "severity": "low",
+      "rule": "Bandit B105",
+      "file": "noul_probes/dataset.py",
+      "line": 420,
+      "title": "Bandit B105: hardcoded_password_string",
+      "snippet": "419 excluded, exclusions_sha = load_exclusions(exclusions) 420 dropped = {\"harness_text_only\": 0, \"harness_secret_marker\": 0, \"harness_blocked\": 0, 421 \"no_know",
+      "meaning": "Possible hardcoded password: '0'",
       "evidence": "static",
       "remediation": "read the bandit rule documentation for the flagged call and fix the call site",
       "owner": "@aywengo"
@@ -18972,7 +19181,7 @@
       "line": 322,
       "title": "upload-limit: size cap",
       "snippet": "if capped: # the reading stopped at the answer limit: a cut, as max_tokens would have made it; the server sent no usage yet",
-      "meaning": "A request/upload size cap is set (data-minimization guard). Seen 75 times.",
+      "meaning": "A request/upload size cap is set (data-minimization guard). Seen 77 times.",
       "evidence": "static",
       "remediation": "state and enforce the upload size/type limit",
       "owner": "@aywengo"
@@ -19009,7 +19218,7 @@
       "line": 21,
       "title": "external-endpoint: github.com",
       "snippet": "repo: https://github.com/strimzi/strimzi-kafka-operator.git",
-      "meaning": "Network destination github.com (known platform/infrastructure). Seen 99 times.",
+      "meaning": "Network destination github.com (known platform/infrastructure). Seen 104 times.",
       "evidence": "static",
       "owner": "@aywengo"
     },
@@ -19174,12 +19383,12 @@
       }
     }
   ],
-  "raw_findings_count": 1368,
+  "raw_findings_count": 1384,
   "notes": [
     "guarddog: no python/npm package manifest at repo root (skipped)",
     "suppressed 3 finding(s) via .repobeagleignore: Code reads secrets/credentials near a network call, Vulnerable dependency",
     "AI review skipped (set BEAGLE_LLM_URL to enable; REPO_GUARD_LLM_URL also accepted)",
-    "owners: 1349 finding(s) routed via CODEOWNERS, 3 unowned"
+    "owners: 1365 finding(s) routed via CODEOWNERS, 3 unowned"
   ],
   "recommended_actions": [
     "Read the listed findings before trusting it; most may be benign, but confirm each.",
