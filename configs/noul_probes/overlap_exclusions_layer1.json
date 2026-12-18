@@ -1,0 +1,1603 @@
+{
+ "chunks_sha256": "4ca8f295f34172c9e12b616e267d14fa4129c5e22d8ff1ea53462c925596222c",
+ "format": "noul-layer1-overlap-exclusions/v1",
+ "note": "Subjects of the #72 probe dataset that scripts/m8_overlap.py found to overlap an open evaluation set (Layer 1). The builder leaves every listed subject out of every split. Written by python3 -m noul_probes.overlap_gate DATASET --write-exclusions FILE; do not edit by hand.",
+ "overlap_script_sha256": "4eb5792ec83e8d14aec1fea6a599109d8b0b148a5bffeb513934cbea131e5f50",
+ "sets_sha256": "fc2992f49d33431eccdaad20c09670c710d1eec1190814183301125ea53ec142",
+ "subjects": [
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "0688bf9ee5a0bd57e6f002ddc948fa5a0738abbca255ea869b334059b1a8b2b9"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "070e495582e551370b5012eb02cb784e51336ac30b28c265d1088559af4b676b"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "0a346e70dbe917d56e9627900787b1c584ca89a680249d4e545fdadc64066388"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "0cc7c6ca8fe32c78db7c8adc31311817042036b0e493f15661c400969f311c7c"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "0d893dd429a4d3e5dac664606732681ba7d504e3336a556a067bf599c7796a1e"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "0f33f436ba33d4f883f6022a1ac47aa45ab2ff3f14d4319d5551c9d727e96b45"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "0fc39742174f65ded919cdfbb5c35f380d3da05bddaa63f1a27c56085fb955ae"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "11c36937025ee704fdefdcd678f53d93a2646500642d7bc93496131bed0187a8"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "12a3629e564cd38428048a6526cb42b0e0ac079d24019b1ffa2a169564c31452"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "167acd2a25139055497e7677219fe28844495a125fe088ceaaf8c4ac87391868"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "16a451390ce4843170ef67024f4593c37833e36466ac1d86a9448417413f647a"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "17477e5df88a29ff15f34da941bde785b2dc78d88a980d8e97e8f57538fe8b04"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "1a5a4be8b94877169c82057370bc717da8b1dcba15ddfd0d02604d510e542014"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "1aa73d3aee5ea6778c298887621220b348f0d85bb8267ee048fe848910053e31"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "1f2a5419803f5d0cdc4627e7b4c3559c089d7fe4584134005698a4fa76c71436"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "2116e1725bb00b8fb8f4fc36f6e69f5dfd5cd0b10002dfed5b1b1e7b28322a27"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "24005c90704acec5e690d7455b7dedb5e1b1c6efef7f7e3f4c2ad21452eb394b"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:9",
+     "score": 0.63,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "24f2983ced318c45ac4fba06be45a554a5b8c5402b00d5cadb8a4097a76d5b76"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "293fe9470469e796ce81e3958c98e5115cd45685fc54a3685b87db7ef3715200"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "2b4b2f3bfda8b4fbf62a333b89cd1024fa82f266a3f915c87c25337e6de38cc8"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "2b61a6611e843939cec15bf53d71630e1c8c153c0995650b5f63d350bafecd66"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "306c5c08ccec65a92529f10a706e78c282ec86e931a7008e1ab63e7100136c23"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "315a9b74ec4106e73e6757c1d23d5e2577cc223fbc1b4afc181cab6c27f5a0bf"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "3521a81c4c61b9b7643d7ac2c45429553b6bbe5fcbfc3cedac068a490c9dabca"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "37b5a963795f7d6efd7e036ae3897cfd200a387fe7eef44fdc3ffe1b52fe093f"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-unavailable-pod-pending-node-cordoned",
+     "score": 0.613,
+     "set": "T1_scenarios"
+    }
+   ],
+   "subject_sha256": "37e9c96ecc7ab95c41665db10ca10a3b7bd0dd5fb9799c13e65c35c873cb1295"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "38f826735c1e69a6240a81ec967f1c1d174bcde6484f7db28136f324a4dbebe7"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "3adfa0e96db7959f8f29696ff3c642faf5202342010e1d7581971c193209ea78"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "3bbe9a1f7527b3647228a01c66754ead7c32218285a05eb70ca69a2dd6407975"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "3c7a5eaa198ed82a13eed09a14a8a5861588b42b16da8c7d67c5f1f59d80563d"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "3cac11034dc9b08b15e6a06700026c4cf961acbd3a12abf65b45bfbe826bc425"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "4197130353d6a920ae95157ce464912bfd41cfae3e4b3110e9965270319de931"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "44cba18bbae61a3b0eeb743f088d1535bb693568ae59afa033dae9c3fbfb0fea"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "4533cf5dda4d514a99254919cbe9f6529626478d1f6e996b3800e68eece73d83"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "464184bd1b1fd0049ef0902751ef03b44f1744265b9315d14abd4dfbc9b51ee0"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:9",
+     "score": 0.63,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "4725688de0b8e5faa317b3442bd17960ea60cea642df48e26aa2329023e71204"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "4797990bf193bdff11e19eb1b12294a9c11838cd46d8682b32677d72626f4451"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "49ecfa89aa11afb329e225e53fd1fefb5ed41f9af1d621bf1d30afdfcf609059"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "4c9c4a223c0c4ab8262f3b778ff0aecb87a40b8e5bb7e963ca8298de1da6a4cb"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "4cb5ff7d3078639b6e4979e16cd135040a9a7a95772f9e047e589519567a07b2"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "expired-ca-certificates:7",
+     "score": 0.711,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "5178b6ae12d2f56c811c8c96a02143360881efc5fbe4791f3e395ea45810f066"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "517e934f1635816bae01a984ad41c149856086fe0c8873955a7142c6feb8ed10"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "518d32713752e0e97ad75061ccae985015e29412c2c436086aef54bb455a732e"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "5406d0712e9d5d78381a88fe29b16009d8aa04f109482172207cfd2371e1bde4"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "55db53543d3e3020dd95ecb02e68e4d655a59ea670b1c60ae531e0b905182162"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "58f77bf5c874406d4d8c996e852d2e2111b51480b4ffd3780e0f0d028c1e8bce"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "5c5d21e1e7741ad41e2ff20978e95e56de9fe83bcf3cb8a6783cd5e225c62372"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "5ea01fcf2fdeb8e73081620700a82b1ed3181e21ea54c063312da7a31a72d503"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "615fc2df0d058668ca83bdb6a17b2fdbbff0d55897390fb1a63713ccb3cb730a"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "61873df56ccffc9e4122942aff27b27ed0701cb1cb3767955be2e3a610759ac1"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "6195885cf783f8e809328973e93833125adf420e25a9aad5271891c1696e9d91"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "6357ed269ec28de54be3908129aee1a71d56c1fc59aea327b9f805ad533ef0d9"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "655fae21ef050d5057fb900ef0d346d7b0c8352f48b32ead1f4a2d097fcb475a"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "6b9f1add1dc9965ab07481ed300aab04f18218ee1340bd931674fa2fd90f9edb"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "6c4274d3103ef65dcb78a65e2d84e933986872e4251e72de5c40879ddfedad69"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "72397ba5519e3c70581059a72f9d05f8dd73f4ebc28cd33992f152dd0a5d51cb"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "7239c0920ba6c63f19ce7835292df123f8b2c4646512263024de0efb7eee0907"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "72e95225c537f80a05b22fd6b146f3dd5986d883eff65e1902182bbab45629fa"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "7361fa43064fc4880bc5694179c015e3b30c567da868aef63e9c1226650e2fcf"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "754a87a045996968ff553952ecb9c06c16b96f1a3f5081f8bb7c10c36f01be21"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "7f5b9ca51b80d82555d97d2610a927b1832158dd32d46dc4cc66b7f5d90470ff"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "7f97202e8a66d3be867ded33dddd4d67e83dc58c651f91d59460d7f11ee5ab0f"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "826653d715a52c2bcc0cfeaed834f8239f827b0e6068011ae3ef79599386cf2e"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "8354cfd2a41ae783a3a229d493aed5883b56769ab1d84c8a358972920282e06b"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "84c883776510eba2898260ceeca40e416d5ed441b45331d10a8ea0395ffea20d"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "8522b6770f8fe25795c9da57e4ca9cfeaabd3a9596586f1c9ea570459cced599"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "878f0da0abab29da8a4a0dc576b5b5919755b6720f4f6e35cfb51c0905e2031e"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "8a1c22e8df262db1f4a3b7a3f410529c7b9cd0cc18f944382b366d48e8e65c48"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "8f0c7fc6a3e52780537547eb42fb50a41eda9dd3408fe051d15cec6a57ef3ddf"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "900d2b5d644e5b3c32469776834cceb7b186627190fd724e4ef9ec19f22252c3"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "924680138d309e4295732a900c6bb1eb88a9b26b97cc6906aae571273dcc8e0c"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "938ccd863f3bd71499a1a0b2e0ce7bbfe7c6cfb7d6be94d5121ff69dccba0152"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-unavailable-pod-pending-node-cordoned",
+     "score": 0.613,
+     "set": "T1_scenarios"
+    }
+   ],
+   "subject_sha256": "93902fcbf655ab10353cc4204118b7e59ded8ceb8f672da1d581250b92ed4a29"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:29",
+     "score": 0.625,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "95b88557161ad12f73fca66b55e5291a6ac49f27b1c1cbf14e9395a0f846e6f5"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "96a637ac9e1bfd4eeb70991a7f13db6c9ebc739935c22c12c7afd5505e26e89b"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "expired-ca-certificates:7",
+     "score": 0.711,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "9a0bea41a57f9ef761134957774d986b019d0ffda5e3234e859e68990f66c38d"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "9ac886cee240395ae4df803377681fdaf9699087e61cc83aaa5ad7c25663fd8e"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "9efe3d488d61fc4ba2d75a9ab0992103aecb03c60cf745c098a7544460acddad"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "9f2b70f522abd4b9d3c79ff95f7d4702c6d1e592430a58e80b9568d9c159746d"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "9f5e634e28b74dff8a4f8f7fcb719e7f3fb1fe9103e19b35e50989c1bc913d88"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-unavailable-pod-pending-node-cordoned",
+     "score": 0.613,
+     "set": "T1_scenarios"
+    }
+   ],
+   "subject_sha256": "a212d59a117aca1dba4439a8cd7e823cfe6b3555f82ad66437bec2f54c965172"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:9",
+     "score": 0.63,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "a27f24ef247680cb19a8b99df31ce662141815d7285067c8fe5bf3c7b59575f6"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "a4d444211eb0856a87821d0054c5fe8fb4d3500f0370136ee675f8f4648f67a8"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "aa71c66d61349c327864952a8acfcc68154632aa7b9a0683e56df87e3daf361b"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "ab63398512c51e46bbb9133f3e8d7e0314b83747eda46771b5312d94566f48f6"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "acd2518a52be9bc0e1eba4957a94703f9d41566f7037a72f5bb3ea6d0c6d7143"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "ad8c956f3a25e5d6288bfafa782a2af65ea8551113fa8f07d7f6731cf7de5421"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "expired-ca-certificates:7",
+     "score": 0.711,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "af36ea6910028737a67991932f19a14045055a931919b05b8278fc71af008f52"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "b5d459a5df2cf60e0b13bf065836f70a5ada643c02ff187a5bb1a3a3e166afa6"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "b7f9b2009f6025a303bf39d3e7c72812a45a530c8b6b8bcc92fd6289e3dd552d"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "be2c8835f9388b8f89771c6214a3f0e52d46da26fd8ddf9a78003f45ea149dae"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "bf3d2f123e8c006a49b09e1f4478d88daaddcab8644a86aad54c8ba7de53e9fc"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "c11cd7356dee2122058e6b3edf78df7fcaac12359008847ba5e1a8f3b59162fe"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "c131beab7c83ba89aad2e7c74ff3fbf06f41f4266efe51bf520c7dc28aa62fb6"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "c1e0a4c3e258b0dec2d289400d1acb2962900b0df53eff7d03e2b6a5e8d22acc"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "c3b92f8c4b90228fb543614d1cff51fafdb07c2df0f2b0c465a25c55e568a40b"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "c6d97076234ca7b70f4b40efab6d1c6863ba322d2429f1a6f5e00b22d590b747"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "c851448236a7a1de91c73adac112adc1247756549e31db9f18991a9e61627799"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "cb0ee6b6ecac7a563346242b7c79732c16b67f8d33625dde9487dd5a9555cd7f"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "ce7292aaeeab6f6156d3b41ceb4053600e97671cdbf5fc880cf97afc41273138"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d0c6fd9369d42ba6c2e3f8c517465d5c1d79e2106f118e6adfe0e02e8018424c"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d0ca2a54652570e33a113f4d9708096bfde68bdfde1ed9785f5335439f807651"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d343a656c4c53c518cb89b13323405e5aa171b69bfec3d78d3399937e3bf2488"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "d424e458a253bd40ffe65a8385547930c944ca353b5f223a23ec1d01477f5493"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d45e79c0b689c9fcf90233b7fe697e3e09f5bbdf6c494cc9377d2ee677eaef68"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d62e419b2236f63e7a85e2c92ef6e8583cc1982fa0a9f77c75ebaf8afa42ad09"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d6675b6ccb02e7d810a247d6daff1c402a752d5d046527a74b07659c79f8b056"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d7510b0fe6916a03f7563e9800fdc8625837d08a2664d3d3ce4f48ca674262cb"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "d848b9153441b7ca3945c72dc63f01f4f168e7fd0e2d6a55989bad9e4c075829"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "b1-06",
+     "score": 5.0,
+     "set": "B1"
+    },
+    {
+     "check": "objects",
+     "eval_id": "b2-18",
+     "score": 2.0,
+     "set": "B2"
+    },
+    {
+     "check": "objects",
+     "eval_id": "p2-21",
+     "score": 3.0,
+     "set": "pilot2"
+    }
+   ],
+   "subject_sha256": "d892d18ddc06064e1a73650f2ee1f082292511a23521363405995f58ac23611e"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "dc42d6f2f90bfe98dabf187750b3d4b5f7838bef3df6561f07d433d004cd1403"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    }
+   ],
+   "subject_sha256": "dc440903ae8066ae55e1d2cb551e6a074e5aafcedfaac2edacb798eea0599749"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "de7b2cab465ed8857cea42d9796286c47387bf6c691d20812836e1255f7ed589"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "e3903427e35bfbf5e06dbb26bed52ce1210226b6f873249924a3d32d56da7849"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "e55020fbdda5bb1a80b5b9befc1a8de475b6d586ba93812dfb5b74f942a2209c"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "broker-storage-issues:5",
+     "score": 0.6,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "e7e264d00de1cf7f947cb827e1fcb332de8f1c48e8788f66bd48797f4a137c05"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "e8059fd3945ed274c7ac975a1cf5b57e5d4cd4f3c7797e338d2792e528845771"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "e99def9adce7eef44cbfca28ca81872f490249190b02821bf2a9be67cfe97668"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "ea348ed752301f267af124fa3196fcd957033d7bd5678ecea4dbfe7025f39a97"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "ec71709feddf604d888b2bf78e702b166698cb0808f714d63e39b257d1b11f58"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "f04a7de40ca06d78ec49475dedbf69e61752e7510e2a3a4beecbcdc718c8b5bd"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "generic_answers:13",
+     "score": 0.667,
+     "set": "pilot_generic"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "questions_runbooks_holdout:5",
+     "score": 0.667,
+     "set": "questions_runbooks_holdout"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "graceful-shutdown-and-leadership:5",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "f191251e57db67ec9658d17599903129c4f2ab87dcb56de4a5f118fa6ba24758"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:4",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "f489390e1aac43076d8c755d49aecfe42e543c8cde2107ed4a11b58aa333c1ed"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "f4c4283116430b6e4cf1b965b017a761c8a84e2dd90e55a448789b08aecac110"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "questions_real:28",
+     "score": 0.638,
+     "set": "questions_real"
+    }
+   ],
+   "subject_sha256": "f4d71899e990585368109afc685a1df292244df1d567058d6bd123f268ba2b02"
+  },
+  {
+   "hits": [
+    {
+     "check": "objects",
+     "eval_id": "d7-41",
+     "score": 2.0,
+     "set": "D7"
+    },
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:3",
+     "score": 0.667,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "f8e869ef39bac1fb387f9ee6954eefb4dde1b1b561e25ce47ce73df3d753dc10"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "fd2a30832516f7a9af9fa28ee1dbe209ab6fc175b5005c78e0a649ffefb4ba4c"
+  },
+  {
+   "hits": [
+    {
+     "check": "bm25",
+     "eval_id": "consumer-group-position:1",
+     "score": 0.625,
+     "set": "runbooks_eval_questions"
+    }
+   ],
+   "subject_sha256": "ffa18e8972f18e49653f11023f0328a560866b33f1c5cfb9b3a3050a6a6a72ce"
+  }
+ ]
+}

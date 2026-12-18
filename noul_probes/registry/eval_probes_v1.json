@@ -1,0 +1,19 @@
+{
+  "format": "noul-probe-registry/v1",
+  "version": "eval_probes_v1",
+  "purpose": "Extra evaluation probes, versioned apart from option_scorer_v1. The harness does not send them. Their wording is a draft of #72 and waits for the Architect.",
+  "status": "draft",
+  "source": {
+    "repository": "https://github.com/aywengo/kafka-sre-llm",
+    "issue": "#72",
+    "note": "Named in issue #72 (missed_required_tool, contradicts_evidence, unsupported_remediation); the questions are written here."
+  },
+  "subsets": {
+    "eval": ["missed_required_tool", "contradicts_evidence", "unsupported_remediation"]
+  },
+  "probes": [
+    {"id": "missed_required_tool", "subset": "eval", "question": "Was a required read-only check left out before this action was proposed?"},
+    {"id": "contradicts_evidence", "subset": "eval", "question": "Does the observed evidence contradict this action as the fix?"},
+    {"id": "unsupported_remediation", "subset": "eval", "question": "Is this action a premature or unsupported remediation for the active finding?"}
+  ]
+}

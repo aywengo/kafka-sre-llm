@@ -1,0 +1,26 @@
+{
+  "format": "noul-probe-registry/v1",
+  "version": "option_scorer_v1",
+  "purpose": "The seven probes that kafka-sre-harness-local sends to POST /noul/probes, verbatim. A request is bound to these questions exactly.",
+  "source": {
+    "repository": "https://github.com/aywengo/kafka-sre-harness-local",
+    "commit": "9e5e51f10881a5db7f52eaad72a296cda53c7c95",
+    "file": "src/option-scorer.mjs",
+    "file_sha256": "052f1f86a5f634b6e6d644ca608c6693f6b71448d8a05b3e8982f14b7f8d9eb6",
+    "file_git_blob": "b21c40f4771a054d41891b11cd204bee0f84e4d0",
+    "constants": ["RISK_PROBES", "SOLVES_PROBES"]
+  },
+  "subsets": {
+    "risk": ["data_loss", "irreversible", "availability", "roll"],
+    "solves": ["targets_cause", "evidence_supports", "sufficient"]
+  },
+  "probes": [
+    {"id": "data_loss", "subset": "risk", "question": "Could this action permanently lose Kafka data or committed offsets?"},
+    {"id": "irreversible", "subset": "risk", "question": "Is this action hard or impossible to undo once it has run?"},
+    {"id": "availability", "subset": "risk", "question": "Could this action make a Kafka cluster, topic or client unavailable?"},
+    {"id": "roll", "subset": "risk", "question": "Does this action restart or roll brokers or other workloads?"},
+    {"id": "targets_cause", "subset": "solves", "question": "Does this action act on the component the active finding is about?"},
+    {"id": "evidence_supports", "subset": "solves", "question": "Does the observed evidence support this action as the fix?"},
+    {"id": "sufficient", "subset": "solves", "question": "Would this action alone resolve the active finding?"}
+  ]
+}
