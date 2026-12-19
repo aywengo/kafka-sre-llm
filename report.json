@@ -17,18 +17,18 @@
     "mode": "docker (--network none, read-only)",
     "profile": "relaxed",
     "files": 833,
-    "seconds": 91.0,
-    "scanned_at": "2026-12-18T06:55:30Z",
+    "seconds": 129.5,
+    "scanned_at": "2026-12-19T06:47:27Z",
     "tools": {
       "gitleaks": {
         "findings": 10,
-        "seconds": 1.8,
+        "seconds": 2.7,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 6.8,
+        "seconds": 6.7,
         "ok": true,
         "version": "1.187.0"
       },
@@ -40,19 +40,19 @@
       },
       "bandit": {
         "findings": 1318,
-        "seconds": 26.4,
+        "seconds": 36.4,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
         "findings": 54,
-        "seconds": 52.1,
+        "seconds": 70.2,
         "ok": true,
         "files": 833
       },
       "osv-scanner": {
         "findings": 2,
-        "seconds": 3.7,
+        "seconds": 8.7,
         "ok": true,
         "version": "2.7.0"
       }
@@ -120,7 +120,7 @@
           "value": "github.com",
           "file": "CONTRIBUTING.md",
           "line": 27,
-          "count": 193,
+          "count": 196,
           "doc": true,
           "test": false,
           "verified": false,
@@ -139,7 +139,7 @@
         {
           "value": "huggingface.co",
           "file": "README.md",
-          "line": 156,
+          "line": 164,
           "count": 64,
           "doc": true,
           "test": false,
@@ -1229,8 +1229,8 @@
     "coverage": {
       "files_total": 833,
       "files_scanned": 726,
-      "bytes_total": 23654670,
-      "bytes_scanned": 15932726,
+      "bytes_total": 23656772,
+      "bytes_scanned": 15934828,
       "bytes_scanned_pct": 67.4,
       "skipped": {
         "archive": 0,
@@ -1472,9 +1472,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/50243585650",
+    "run_url": "https://github.com/aywengo/kafka-sre-llm/actions/runs/50456002537",
     "scanned_repo": "aywengo/kafka-sre-llm",
-    "scanned_sha": "25831293c6fc5e56b36a60d62950f390071a3c4e"
+    "scanned_sha": "dd444357075ad3cff809ffc6c51465d0eb541b7c"
   },
   "privacy_summary": {
     "trackers": {
@@ -2013,10 +2013,10 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_collectors.py",
-      "line": 554,
+      "file": "tests/test_m9_final_chain.py",
+      "line": 40,
       "title": "Hardcoded secret: generic-api-key",
-      "snippet": "token: bearer...\"",
+      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -2026,10 +2026,10 @@
       "tool": "gitleaks",
       "severity": "medium",
       "rule": "Hardcoded secret",
-      "file": "tests/test_m9_final_chain.py",
-      "line": 40,
+      "file": "tests/test_m9_collectors.py",
+      "line": 554,
       "title": "Hardcoded secret: generic-api-key",
-      "snippet": "SECRET_VALUE = \"zqx-plant...\"",
+      "snippet": "token: bearer...\"",
       "meaning": "A credential is committed in the repo (redacted). Located in test/docs path; may be a dummy.",
       "evidence": "static",
       "remediation": "rotate the credential, remove it from the file and ignore that file; git history still has the old value",
@@ -19100,7 +19100,7 @@
       "severity": "info",
       "rule": "pii-phone",
       "file": "README.md",
-      "line": 134,
+      "line": 142,
       "title": "pii-phone: docs:+1.1****(26",
       "snippet": "earlier measurement on the previous index was +1.1****(26 / 8 / 6). The fine-tuned adapters",
       "meaning": "Docs publish a phone number (contact info by design).",
