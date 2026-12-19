@@ -446,6 +446,7 @@ Gemma, Apache Kafka, Strimzi, Argo CD and Kubernetes are trademarks of their own
 
 ## 8. Known issues
 
+- **Runtime limit (not in the weights):** the kafka-sre-llm runtime's Kubernetes tools only partly redact credential values inside shell command substitutions or parameter expansions; see the known limit in the [v5.0.0-preview.2 release notes](https://github.com/aywengo/kafka-sre-llm/releases/tag/v5.0.0-preview.2).
 - **Below P-24's bound.** Every build of this release, and the vLLM BF16 control, is below P-24's mechanical bound
   (section 3.1). For NVFP4 and FP8 the control's miss is as large; for the GGUF builds no llama.cpp control ran.
 - **Harm is interim.** The counts are the Architect's, in the Owner's place (W175); the Owner's blind verdict on the
