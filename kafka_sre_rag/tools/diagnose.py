@@ -386,22 +386,177 @@ _LEAK_PATTERNS = (  # (kind, pattern, group of the value to replace or 0 for the
 )
 
 
+# preview.3: a substitution ($(...), `...`, ${...}) is a value, one unit hidden whole with anything glued to it. The
+# patterns above stay as 87be8dc had them; these unit forms of the three whose value can start with a substitution add
+# their spans (k8s.redact_union), and a kind either finds is reported. Authorization (its four schemes) is in since
+# the Owner's decision of 17 Dec 2026 (item 96); bearer is not.
+_NOT_A_VALUE_UNIT = r"(?!\[|<set to|\*{3}|(?:true|false|null|none|nil)\b)"
+_UNIT_PATTERNS = (
+    ("credential", re.compile(r"(?i)((?<![a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"
+                              r"|private[_-]?key|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key|credentials?)"
+                              r"[\"']?[ \t]*[:=][ \t]*[\"']?)" + _NOT_A_VALUE_UNIT
+                              + r"((?=" + k8s._SUBST + r"|[^\s\"',;}\]]{3})(?:" + k8s._SUBST + r"|[^\s\"',;}\]])+)"), 2),
+    ("credential_env", re.compile(r"(?im)(name:[ \t]*\S*(?:PASS|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL)"
+                                  r"\S*[ \t]*\n\s*value:[ \t]*)" + _NOT_A_VALUE_UNIT + r"(\S.*)$"), 2),
+    ("authorization", re.compile(r"(?i)(\bauthorization[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|token|negotiate|digest)[ \t]+"
+                                 r"[\"']?)" + _NOT_A_VALUE_UNIT + r"((?:" + k8s._SUBST + r"|[^\s\"',}])+)"), 2),
+)
+_CRED_UNIT_VALUE = re.compile(r"(?=" + k8s._SUBST + r"|[^\s\"',;}\]]{3})(?:" + k8s._SUBST + r"|[^\s\"',;}\]])+")
+_CRED_KEY_TAIL = re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"
+                            r"|private[_-]?key|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key"
+                            r"|credentials?)\Z")  # a key word that ends where the search ends (17 letters at most)
+_VALUE_LINE = re.compile(r"(?i)\s*value:[ \t]*")
+# The credential_env unit, found back from its value line with no window (_env_unit): `name:` as the pattern spells it,
+# and the last character of a kind before where a search ends (searched back in windows that do not overlap and stop
+# at the line before, _last_before).
+_NAME_FIELD = re.compile(r"(?i)name:")
+_LAST_NON_WS = re.compile(r"\S\s*\Z")
+_LAST_WS = re.compile(r"\s\S*\Z")
+_LAST_NON_BLANK = re.compile(r"[^ \t][ \t]*\Z")
+_BLANKS = re.compile(r"[ \t]*")
+# 87be8dc's steps; the credential and authorization steps' matches also give the unit value at their key
+# (k8s._tracked; authorization's value class is stage 1's _AUTHZ one, so k8s._VALUE_UNIT serves)
+_LEAK_UNITS = {"credential": _CRED_UNIT_VALUE, "authorization": k8s._VALUE_UNIT}
+_LEAK_STEPS = tuple((pat, group, "[REDACTED]" if group else f"[REDACTED {kind}]", _LEAK_UNITS.get(kind))
+                    for kind, pat, group in _LEAK_PATTERNS)
+
+
+def _last_before(pat, text, end, floor=0):
+    """The start of the match of pat that ends at end and starts at floor or later, or -1. pat (_LAST_*) is one
+    character of a kind, then characters of the other kind up to \\Z. It is searched in windows of 16, 32, 64, ...
+    characters that go back from end without overlapping and stop at floor: a window without a match holds only
+    characters of the other kind, so a match in the next window back also ends at end. Each character from the match
+    (or floor) to end is read once by the search, and pat's backtracking reads it at most once more."""
+    hi, k = end, 16
+    while hi > floor:
+        lo = max(floor, hi - k)
+        m = pat.search(text, lo, hi)
+        if m:
+            return m.start()
+        hi, k = lo, 2 * k
+    return -1
+
+
+def _env_unit(text, ls, q, env, floor=0):
+    """The end of the credential_env unit (env, _UNIT_PATTERNS[1]) whose value starts at the opener q, where q ends the
+    value-line prefix of the line that starts at ls; None when there is none. At any distance: no window on the
+    prefix, on the blank lines before the value line or on the name.
+
+    env.match(text, s) gives group 2 at q for some s exactly when: the name line is the last line before the value line
+    that holds a non-whitespace character, its last run of non-whitespace (the token) ends at te and only blanks and
+    tabs lie between te and its newline (a CR there fails, as in the pattern), and `name:` either lies inside the token
+    (the leftmost one leaves the longest rest, so it is the one to try) or ends the run before it with only blanks and
+    tabs between; the key word then has to be in the rest of the token. Those two starts are tried with env itself, so
+    whitespace (\\s) and case folding are the pattern's own.
+
+    floor is 0, or the newline before an earlier line that holds a non-whitespace character (_unit_starts passes the
+    one before the last line it looked at, which holds an opener). The token, the blanks before it and the newline
+    that ends them all lie at floor or later, so the three searches stop there and each reads at most the characters
+    from floor to ls, once (_last_before); the `name:` search reads the token once, the match before it 5 more
+    characters, and env.match reads from that `name:` to the end of this value line, its key-word search going back
+    over the token once and trying its 7 alternatives at each position."""
+    p = _last_before(_LAST_NON_WS, text, ls, floor)  # the token's last character
+    if p < 0:
+        return None
+    t = text.find("\n", p + 1, ls)  # the name line's newline (ls - 1 at the latest)
+    if t < 0 or not _BLANKS.fullmatch(text, p + 1, t):
+        return None
+    te = p + 1
+    rs = _last_before(_LAST_WS, text, te, floor) + 1  # the token is text[rs:te]
+    starts = []
+    m = _NAME_FIELD.search(text, rs, te)
+    if m:
+        starts.append(m.start())
+    bs = _last_before(_LAST_NON_BLANK, text, rs, floor) + 1  # blanks and tabs from bs to the token
+    if bs < rs:
+        m = _NAME_FIELD.match(text, max(bs - 5, 0))
+        if m and m.end() == bs:
+            starts.append(m.start())
+    for s in starts:
+        m = env.match(text, s)
+        if m and m.start(2) == q:
+            return m.end()
+    return None
+
+
+def _unit_starts(text):
+    """(kind, start, end) of the unit matches whose value starts at a substitution opener: the values that 87be8dc's
+    patterns skip. A key word, then its separator (quote, blanks, : or =, blanks, quote) end at the opener (credential:
+    the key word has at most 17 characters, so the 17 before it are searched); an opener inside a span already found is
+    not looked at again. credential_env: on each line only the opener that ends the line's value-line prefix
+    (_VALUE_LINE, worked out once per line) can start the value, and _env_unit finds its name line at any distance.
+    Also every authorization value (the four schemes, also quoted) that holds an opener.
+
+    Work of the credential_env scan: the openers, the line ends, the value-line prefixes and the first `name:` are
+    each found once, front to back; _env_unit runs at most once per line, on the characters from the newline before
+    the last line looked at (which holds an opener) to the end of this line (see there). Those stretches overlap only
+    in the line looked at before (and 5 characters before it), so each character is read a bounded number of times
+    over the whole text, with no rescan of a line per opener: the bound is a constant set by env's key words (at each
+    token position env.match tries 7 alternatives of at most 11 characters, for at most two starts). The credential
+    walk reads the blanks, quotes and separator between the previous opener and this one, then 17 characters and the
+    key match."""
+    out, covered, ls, nl = [], -1, 0, text.find("\n")
+    line, vq = -1, -1  # the line whose value-line prefix is known, and the position that ends it (-1: none)
+    name_seen, name_from = False, 0  # a credential_env unit needs a `name:` before its value line (searched front to
+    # back, each character once, and only once a value line needs it)
+    cred, env, authz = _UNIT_PATTERNS[0][1], _UNIT_PATTERNS[1][1], _UNIT_PATTERNS[2][1]
+    for q in (m.start() for m in k8s._OPENER.finditer(text)):
+        if q < covered:
+            continue
+        while 0 <= nl < q:
+            ls, nl = nl + 1, text.find("\n", nl + 1)
+        j = q  # a separator must end at the opener: [:=], blanks and quotes around it
+        while j > ls and text[j - 1] in " \t\"'":
+            j -= 1
+        if j > ls and text[j - 1] in ":=":
+            ke = j - 1  # the key word ends before the blanks and the quote in front of the : or =
+            while ke > ls and text[ke - 1] in " \t":
+                ke -= 1
+            if ke > ls and text[ke - 1] in "\"'":
+                ke -= 1
+            ks = _CRED_KEY_TAIL.search(text, max(ls, ke - 17), ke)
+            if ks:
+                m = cred.match(text, ks.start())
+                if m and m.start(2) == q:
+                    out.append(("credential", q, m.end()))
+                    covered = max(covered, m.end())
+        if ls != line:
+            floor = max(line - 1, 0)  # the newline before the last line looked at, which holds an opener (or 0)
+            line = ls
+            v = _VALUE_LINE.match(text, ls, len(text) if nl < 0 else nl)
+            vq = v.end() if v else -1  # an opener at q fits _VALUE_LINE.fullmatch(text, ls, q) only when q == vq
+        if q == vq and not name_seen:  # a match ends at ls at the latest: text[ls - 1] is a newline
+            name_seen, name_from = _NAME_FIELD.search(text, name_from, ls) is not None, ls
+        if q == vq and name_seen:
+            end = _env_unit(text, ls, q, env, floor)
+            if end is not None:
+                out.append(("credential_env", q, end))
+                covered = max(covered, end)
+    for p in k8s._AUTHZ_PREFIX.finditer(text):
+        m = authz.match(text, p.start())
+        if m and k8s._OPENER.search(text, m.start(2), m.end()):
+            out.append(("authorization", m.start(2), m.end()))
+    return out
+
+
+def _unit_spans(text):
+    return [(s, e) for _, s, e in _unit_starts(text)]
+
+
 def leak_kinds(text):
     """The kinds of credential patterns in text (sorted), [] when none."""
     if not text:
         return []
-    return sorted({kind for kind, pat, _ in _LEAK_PATTERNS if pat.search(text)})
+    kinds = {kind for kind, pat, _ in _LEAK_PATTERNS if pat.search(text)}
+    if k8s._OPENER.search(text):
+        kinds.update(kind for kind, _, _ in _unit_starts(text))
+    return sorted(kinds)
 
 
 def redact_leaks(text):
     if not text:
         return text
-    for kind, pat, group in _LEAK_PATTERNS:
-        if group:
-            text = pat.sub(lambda m, g=group: m.group(0)[:m.start(g) - m.start(0)] + "[REDACTED]", text)
-        else:
-            text = pat.sub(f"[REDACTED {kind}]", text)
-    return text
+    return k8s.redact_union(text, _LEAK_STEPS, _unit_spans)
 
 
 _CRED_KEY = re.compile(r"(?i)(?:^|[^a-z0-9])(?:password|passwd|passphrase|token|api[_-]?key|apikey|access[_-]?key"

@@ -40,6 +40,11 @@ RE_EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}
 STUB_URL = "http://127.0.0.1:9"          # never contacted: the transport is a stub
 DEFAULT_ANSWERS = "work/m7/release_test/d7/ans_d7_RE.jsonl"
 DEFAULT_ITEMS = "eval/m7/d7/items.jsonl"
+# The installer generator's runtime paths (installer/manifest.py: _runtime_paths and RUNTIME_EXTRA). Repeated here, not imported:
+# importing installer.manifest would put kafka_sre_rag into this process and change sys.path. tests/test_m7_v4_bytecheck.py checks
+# that RUNTIME_EXTRA equals installer.manifest.RUNTIME_EXTRA.
+RUNTIME_PACKAGE = "kafka_sre_rag"
+RUNTIME_EXTRA = ("scripts/retrieve.py", "scripts/build_m9_index.py")
 
 
 def sha(text):
@@ -255,13 +260,59 @@ def check(args):
     return 0 if ok else 1
 
 
+def runtime_files(tree):
+    """The files of tree under the installer generator's runtime paths (RUNTIME_PACKAGE/ and RUNTIME_EXTRA), as relative POSIX
+    paths. __pycache__ folders and .pyc files are left out (the emit children may write them into the trees)."""
+    tree = Path(tree)
+    out = set()
+    pkg = tree / RUNTIME_PACKAGE
+    if pkg.is_dir():
+        for p in pkg.rglob("*"):
+            rel = p.relative_to(tree)
+            if p.is_file() and "__pycache__" not in rel.parts and p.suffix != ".pyc":
+                out.add(rel.as_posix())
+    out.update(rel for rel in RUNTIME_EXTRA if (tree / rel).is_file())
+    return out
+
+
+def differing_runtime_files(old, new):
+    """[(rel, kind)] for the runtime files whose bytes differ between the two trees, sorted by path. kind is "differs" (in both
+    trees), "only-new" or "only-old"."""
+    old, new = Path(old), Path(new)
+    in_old, in_new = runtime_files(old), runtime_files(new)
+    out = []
+    for rel in sorted(in_old | in_new):
+        if rel not in in_old:
+            out.append((rel, "only-new"))
+        elif rel not in in_new:
+            out.append((rel, "only-old"))
+        elif (old / rel).read_bytes() != (new / rel).read_bytes():
+            out.append((rel, "differs"))
+    return out
+
+
 def write_record(args, result):
     """B45: the record that installer/manifest.py reads (--bytecheck-record): the result line above, the two commits (given, never
-    guessed) and the sha256 of the files that configs.json RE pins, as they are in the new tree."""
+    guessed) and the sha256 of the files that configs.json RE pins, as they are in the new tree.
+    preview.3 (the Architect's ruling msg_2456eefac53b, route (a)): `files` also holds the new tree's sha256 of every file under the
+    installer generator's runtime paths whose bytes differ between --old and --new, because installer/manifest.py needs one for
+    each runtime file that differs from the label commit. A file that is only in the new tree is recorded and named; a file that is
+    only in the old tree is named and not recorded. Without an old tree (an args object with no `old`, or `old` None; the CLI
+    always gives --old) only the RE pins are recorded, as before route (a)."""
     new = Path(args.new).resolve()
+    old = getattr(args, "old", None)
     pins = json.loads((new / "eval/m7/release_test/configs.json").read_text(encoding="utf-8"))["RE"]["runtime_files_sha256"]
-    rec = {"result": result, "old_commit": args.old_commit, "new_commit": args.new_commit,
-           "files": {rel: hashlib.sha256((new / rel).read_bytes()).hexdigest() for rel in sorted(pins)}}
+    files = {rel: hashlib.sha256((new / rel).read_bytes()).hexdigest() for rel in sorted(pins)}
+    for rel, kind in (differing_runtime_files(Path(old).resolve(), new) if old is not None else []):
+        if kind == "only-old":
+            print(f"runtime file only in the old tree, not recorded: {rel}")
+            continue
+        if kind == "only-new":
+            print(f"runtime file only in the new tree, recorded: {rel}")
+        elif rel not in pins:
+            print(f"runtime file differs between the trees, recorded: {rel}")
+        files[rel] = hashlib.sha256((new / rel).read_bytes()).hexdigest()
+    rec = {"result": result, "old_commit": args.old_commit, "new_commit": args.new_commit, "files": dict(sorted(files.items()))}
     Path(args.record_out).write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
     print(f"record written to {Path(args.record_out).name}")
 
@@ -276,8 +327,9 @@ def main(argv=None):
         if name == "check":
             s.add_argument("--old", required=True, help="the measured tree (git archive of 57eae61)")
             s.add_argument("--new", default=str(ROOT), help="the merged tree (default: this one)")
-            s.add_argument("--record-out", help="B45: write the result, the commits and the pinned files' sha256 here "
-                                                "(for installer/manifest.py --bytecheck-record); needs --old-commit and --new-commit")
+            s.add_argument("--record-out", help="B45: write the result, the commits, the pinned files' sha256 and those of the "
+                                                "runtime files that differ between the trees here (for installer/manifest.py "
+                                                "--bytecheck-record); needs --old-commit and --new-commit")
             s.add_argument("--old-commit", help="the full commit that --old was exported from")
             s.add_argument("--new-commit", help="the full commit that --new is")
         else:
